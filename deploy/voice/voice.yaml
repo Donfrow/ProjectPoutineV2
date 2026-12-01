@@ -1,0 +1,265 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: voice-switch
+  namespace: projectpoutine-v2
+  labels: {projectpoutine.version: v2}
+data:
+  freeswitch.xml: |
+    <document type="freeswitch/xml">
+      <section name="configuration" description="ProjectPoutine V2 local voice">
+        <configuration name="switch.conf" description="Voice lab limits">
+          <settings>
+            <param name="max-sessions" value="8"/>
+            <param name="sessions-per-second" value="2"/>
+            <param name="rtp-start-port" value="16384"/>
+            <param name="rtp-end-port" value="16407"/>
+          </settings>
+        </configuration>
+        <configuration name="modules.conf" description="Voice lab modules">
+          <modules>
+            <load module="mod_console"/>
+            <load module="mod_commands"/>
+            <load module="mod_dptools"/>
+            <load module="mod_dialplan_xml"/>
+            <load module="mod_sofia"/>
+            <load module="mod_event_socket"/>
+          </modules>
+        </configuration>
+        <configuration name="event_socket.conf" description="Local ESL">
+          <settings>
+            <param name="listen-ip" value="127.0.0.1"/>
+            <param name="listen-port" value="8021"/>
+            <param name="password" value="__VOICE_ESL_PASSWORD__"/>
+            <param name="apply-inbound-acl" value="loopback.auto"/>
+            <param name="stop-on-bind-error" value="true"/>
+            <param name="nat-map" value="false"/>
+          </settings>
+        </configuration>
+        <configuration name="sofia.conf" description="Local SIP">
+          <profiles>
+            <profile name="voice-switch">
+              <settings>
+                <param name="sip-ip" value="127.0.0.1"/>
+                <param name="sip-port" value="5060"/>
+                <param name="rtp-ip" value="127.0.0.1"/>
+                <param name="ext-sip-ip" value="127.0.0.1"/>
+                <param name="ext-rtp-ip" value="127.0.0.1"/>
+                <param name="context" value="voice-switch"/>
+                <param name="dialplan" value="XML"/>
+                <param name="apply-inbound-acl" value="loopback.auto"/>
+                <param name="local-network-acl" value="loopback.auto"/>
+                <param name="auth-calls" value="false"/>
+                <param name="disable-register" value="true"/>
+                <param name="disable-transfer" value="true"/>
+                <param name="manage-presence" value="false"/>
+                <param name="inbound-codec-prefs" value="PCMU"/>
+                <param name="outbound-codec-prefs" value="PCMU"/>
+              </settings>
+            </profile>
+          </profiles>
+        </configuration>
+      </section>
+      <section name="dialplan" description="Local synthetic destination">
+        <context name="voice-switch">
+          <extension name="voice-switch-echo">
+            <condition field="destination_number" expression="^7001$">
+              <action application="answer"/>
+              <action application="echo"/>
+            </condition>
+          </extension>
+          <extension name="voice-switch-observation">
+            <condition field="destination_number" expression="^7002$">
+              <action application="set" data="poutine_voice_observer=v2-park"/>
+              <action application="set" data="park_timeout=20"/>
+              <action application="answer"/>
+              <action application="park"/>
+            </condition>
+          </extension>
+          <extension name="voice-switch-admission">
+            <condition field="destination_number" expression="^7003$">
+              <action application="set" data="poutine_voice_observer=v2-admission"/>
+              <action application="set" data="sip_copy_custom_headers=false"/>
+              <action application="set" data="hangup_after_bridge=true"/>
+              <action application="set" data="park_timeout=20:ALLOTTED_TIMEOUT"/>
+              <action application="answer"/>
+              <action application="sched_hangup" data="+45 ALLOTTED_TIMEOUT"/>
+              <action application="park"/>
+            </condition>
+          </extension>
+          <extension name="voice-switch-station">
+            <condition field="destination_number" expression="^7004$">
+              <action application="set" data="poutine_voice_observer=v2-station"/>
+              <action application="set" data="sip_copy_custom_headers=false"/>
+              <action application="set" data="hangup_after_bridge=true"/>
+              <action application="set" data="park_timeout=8:ALLOTTED_TIMEOUT"/>
+              <action application="answer"/>
+              <action application="sched_hangup" data="+45 ALLOTTED_TIMEOUT"/>
+              <action application="park"/>
+            </condition>
+          </extension>
+        </context>
+      </section>
+    </document>
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: voice-observations
+  namespace: projectpoutine-v2
+  labels: {projectpoutine.version: v2}
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: local-path
+  resources:
+    requests: {storage: 64Mi}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: voice-switch
+  namespace: projectpoutine-v2
+  labels: {projectpoutine.version: v2}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  revisionHistoryLimit: 2
+  selector:
+    matchLabels: {app.kubernetes.io/name: voice-switch}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: voice-switch, projectpoutine.version: v2}
+      annotations: {projectpoutine.voice-media: 'v2'}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: voice-switch
+          image: projectpoutine-v2/voice:resolve-local-digest
+          imagePullPolicy: Never
+          command: ["/bin/sh", "-ec"]
+          args:
+            - |
+              case "$ESL_PASSWORD" in
+                ''|*[!0-9a-f]*) echo 'Invalid voice-switch ESL credential.' >&2; exit 1 ;;
+              esac
+              [ "${#ESL_PASSWORD}" -eq 64 ] || { echo 'Invalid voice-switch ESL credential length.' >&2; exit 1; }
+              umask 077
+              mkdir -p "$HOME/conf" "$HOME/log" "$HOME/run" "$HOME/db" "$HOME/temp" "$HOME/cache" "$HOME/storage" "$HOME/recordings"
+              sed "s/__VOICE_ESL_PASSWORD__/$ESL_PASSWORD/" /voice-config/freeswitch.xml > "$HOME/conf/freeswitch.xml"
+              printf '[voice-switch]\nhost => 127.0.0.1\nport => 8021\npassword => %s\n' "$ESL_PASSWORD" > "$HOME/.fs_cli_conf"
+              unset ESL_PASSWORD
+              exec /opt/freeswitch/bin/freeswitch -nf -nc -nonat -nonatmap \
+                -base "$HOME" -conf "$HOME/conf" -mod /opt/freeswitch/mod -log "$HOME/log" -run "$HOME/run" \
+                -db "$HOME/db" -temp "$HOME/temp" -cache "$HOME/cache" -storage "$HOME/storage" -recordings "$HOME/recordings"
+          env:
+            - {name: HOME, value: /voice-runtime}
+            - {name: TMPDIR, value: /voice-runtime/temp}
+            - name: ESL_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: voice-switch-esl, key: password}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          startupProbe:
+            exec:
+              command: ["/bin/sh", "-ec", "/opt/freeswitch/bin/fs_cli -n -x status voice-switch | grep -q '^UP '"]
+            timeoutSeconds: 3
+            periodSeconds: 3
+            failureThreshold: 30
+          readinessProbe:
+            exec:
+              command: ["/bin/sh", "-ec", "/opt/freeswitch/bin/fs_cli -n -x 'sofia status' voice-switch | grep -Eqi 'voice-switch[[:space:]].*RUNNING'"]
+            timeoutSeconds: 3
+            periodSeconds: 5
+          livenessProbe:
+            exec:
+              command: ["/bin/sh", "-ec", "/opt/freeswitch/bin/fs_cli -n -x status voice-switch | grep -q '^UP '"]
+            timeoutSeconds: 3
+            periodSeconds: 10
+          resources:
+            requests: {cpu: 100m, memory: 96Mi, ephemeral-storage: 32Mi}
+            limits: {cpu: 1, memory: 384Mi, ephemeral-storage: 256Mi}
+          volumeMounts:
+            - {name: config, mountPath: /voice-config, readOnly: true}
+            - {name: runtime, mountPath: /voice-runtime}
+        - name: voice-observer
+          image: projectpoutine-v2/voice:resolve-local-digest
+          imagePullPolicy: Never
+          command: ["/opt/freeswitch/bin/voicewatch", "run"]
+          env:
+            - name: ESL_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: voice-switch-esl, key: password}
+            - name: VOICE_BINDING_GENERATION
+              valueFrom:
+                configMapKeyRef: {name: voice-route-config, key: generation, optional: true}
+            - name: VOICE_INGRESS_ADDRESS
+              valueFrom:
+                configMapKeyRef: {name: voice-route-config, key: ingressAddress, optional: true}
+            - name: VOICE_MEDIA_ENABLED
+              valueFrom:
+                configMapKeyRef: {name: voice-route-config, key: mediaEnabled, optional: true}
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65533
+            runAsGroup: 65533
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          readinessProbe:
+            exec: {command: ["/opt/freeswitch/bin/voicewatch", "health"]}
+            periodSeconds: 5
+            timeoutSeconds: 2
+          resources:
+            requests: {cpu: 20m, memory: 16Mi, ephemeral-storage: 4Mi}
+            limits: {cpu: 200m, memory: 64Mi, ephemeral-storage: 16Mi}
+          volumeMounts:
+            - {name: observations, mountPath: /voice-observations}
+            - {name: ingress-identity, mountPath: /voice-ingress-tls, readOnly: true}
+      volumes:
+        - name: config
+          configMap: {name: voice-switch}
+        - name: runtime
+          emptyDir: {sizeLimit: 128Mi}
+        - name: observations
+          persistentVolumeClaim: {claimName: voice-observations}
+        - name: ingress-identity
+          secret: {secretName: voice-ingress-client, defaultMode: 288, optional: true}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: voice-switch
+  namespace: projectpoutine-v2
+  labels: {projectpoutine.version: v2}
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: voice-switch, projectpoutine.version: v2}
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress: []
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: voice-switch-ingress-client
+  namespace: projectpoutine-v2
+  labels: {projectpoutine.version: v2}
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: voice-switch, projectpoutine.version: v2}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/name: platform-tenant, projectpoutine.version: v2}
+      ports:
+        - {protocol: TCP, port: 9443}

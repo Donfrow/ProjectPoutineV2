@@ -1,0 +1,247 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: platform-system
+  namespace: projectpoutine-v2
+  labels: {projectpoutine.version: v2}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 2
+  selector:
+    matchLabels: {app.kubernetes.io/name: platform-system}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: platform-system, app.kubernetes.io/part-of: platform, projectpoutine.version: v2}
+      annotations: {projectpoutine.tls-generation: 'resolve-local-ca'}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: platform
+          image: projectpoutine-v2/platform:resolve-local-digest
+          imagePullPolicy: Never
+          env:
+            - {name: PLATFORM_MODE, value: system}
+            - name: IDENTITY_DB
+              valueFrom:
+                secretKeyRef: {name: platform-operator, key: dsn}
+            - name: OPERATOR_TOKEN
+              valueFrom:
+                secretKeyRef: {name: platform-operator, key: token}
+          ports:
+            - {name: https, containerPort: 8443}
+          readinessProbe:
+            httpGet: {scheme: HTTPS, path: /healthz, port: https}
+            periodSeconds: 3
+            timeoutSeconds: 2
+          livenessProbe:
+            tcpSocket: {port: https}
+            periodSeconds: 10
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 50m, memory: 48Mi}
+            limits: {cpu: 500m, memory: 192Mi}
+          volumeMounts:
+            - {name: tls, mountPath: /tls, readOnly: true}
+      volumes:
+        - name: tls
+          secret: {secretName: platform-system-tls, defaultMode: 288}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: platform-tenant
+  namespace: projectpoutine-v2
+  labels: {projectpoutine.version: v2}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 2
+  selector:
+    matchLabels: {app.kubernetes.io/name: platform-tenant}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: platform-tenant, app.kubernetes.io/part-of: platform, projectpoutine.version: v2}
+      annotations: {projectpoutine.tls-generation: 'resolve-local-ca', projectpoutine.voice-tls-generation: 'resolve-voice-ca', projectpoutine.voice-media: 'v2'}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: platform
+          image: projectpoutine-v2/platform:resolve-local-digest
+          imagePullPolicy: Never
+          env:
+            - {name: PLATFORM_MODE, value: tenant}
+            - {name: VOICE_INGRESS_ENABLED, value: 'true'}
+            - name: IDENTITY_DB
+              valueFrom:
+                secretKeyRef: {name: platform-tenant-db, key: identity}
+            - name: ROUTING_DB
+              valueFrom:
+                secretKeyRef: {name: platform-tenant-db, key: routing}
+            - {name: MATCH_REDIS_ADDR, value: 'redis.projectpoutine-v2.svc.cluster.local:6379'}
+            - name: MATCH_REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: platform-matcher-redis, key: password}
+            - name: WORKFLOW_DB
+              valueFrom:
+                secretKeyRef: {name: platform-workflow-db, key: dsn}
+            - name: WORKFLOW_RUN_KEY
+              valueFrom:
+                secretKeyRef: {name: platform-workflow-runs, key: key}
+            - name: CHAT_DB
+              valueFrom:
+                secretKeyRef: {name: platform-chat-db, key: dsn}
+            - name: OPS_SCOPE_DB
+              valueFrom:
+                secretKeyRef: {name: platform-operations-db, key: scope}
+            - name: OPS_SUPERVISOR_DB
+              valueFrom:
+                secretKeyRef: {name: platform-operations-db, key: supervisor}
+            - name: OPS_REPORTING_DB
+              valueFrom:
+                secretKeyRef: {name: platform-operations-db, key: reporting}
+            - name: QUALITY_DB
+              valueFrom:
+                secretKeyRef: {name: platform-quality-db, key: dsn}
+            - name: SMS_DB
+              valueFrom:
+                secretKeyRef: {name: platform-sms-fixture, key: dsn}
+            - name: SMS_FIXTURE_KEY
+              valueFrom:
+                secretKeyRef: {name: platform-sms-fixture, key: key}
+          ports:
+            - {name: https, containerPort: 8443}
+            - {name: voice-https, containerPort: 9443}
+          readinessProbe:
+            httpGet: {scheme: HTTPS, path: /healthz, port: https}
+            periodSeconds: 3
+            timeoutSeconds: 2
+          livenessProbe:
+            tcpSocket: {port: https}
+            periodSeconds: 10
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 50m, memory: 48Mi}
+            limits: {cpu: 500m, memory: 192Mi}
+          volumeMounts:
+            - {name: tls, mountPath: /tls, readOnly: true}
+            - {name: voice-tls, mountPath: /voice-receiver-tls, readOnly: true}
+      volumes:
+        - name: tls
+          secret: {secretName: platform-tenant-tls, defaultMode: 288}
+        - name: voice-tls
+          secret: {secretName: voice-ingress-server, defaultMode: 288}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: platform-system
+  namespace: projectpoutine-v2
+  labels: {projectpoutine.version: v2}
+spec:
+  type: ClusterIP
+  selector: {app.kubernetes.io/name: platform-system}
+  ports:
+    - {name: https, port: 8443, targetPort: https}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: platform-tenant
+  namespace: projectpoutine-v2
+  labels: {projectpoutine.version: v2}
+spec:
+  type: ClusterIP
+  selector: {app.kubernetes.io/name: platform-tenant}
+  ports:
+    - {name: https, port: 8443, targetPort: https}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: voice-ingress
+  namespace: projectpoutine-v2
+  labels: {projectpoutine.version: v2}
+spec:
+  type: ClusterIP
+  selector: {app.kubernetes.io/name: platform-tenant, projectpoutine.version: v2}
+  ports:
+    - {name: voice-https, port: 9443, targetPort: voice-https}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: voice-ingress
+  namespace: projectpoutine-v2
+  labels: {projectpoutine.version: v2}
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: platform-tenant, projectpoutine.version: v2}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/name: voice-switch, projectpoutine.version: v2}
+      ports:
+        - {protocol: TCP, port: 9443}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: platform-private
+  namespace: projectpoutine-v2
+  labels: {projectpoutine.version: v2}
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/part-of: platform}
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress:
+    - to:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/name: postgres, app.kubernetes.io/component: foundation-data}
+      ports:
+        - {protocol: TCP, port: 5432}
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+          podSelector:
+            matchLabels: {k8s-app: kube-dns}
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: platform-postgres
+  namespace: projectpoutine-v2
+  labels: {projectpoutine.version: v2}
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: postgres, app.kubernetes.io/component: foundation-data}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/part-of: platform}
+      ports:
+        - {protocol: TCP, port: 5432}

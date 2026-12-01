@@ -1,0 +1,27 @@
+{
+  "platform": "linux/amd64",
+  "baseImage": "docker.io/library/debian:trixie-slim@sha256:ab3b3c8c5159eebfca4376430132d53c4d425f869c765ecbe47177a030da575d",
+  "archives": [
+    {
+      "file": "freeswitch.tar.gz",
+      "version": "1.11.4",
+      "url": "https://codeload.github.com/signalwire/freeswitch/tar.gz/795228ad43ecc8ebd679d15fc189e66de94c252a",
+      "commit": "795228ad43ecc8ebd679d15fc189e66de94c252a",
+      "sha256": "127c8204e7c06330a931ef49f18226c69ef0020c9c0ea041698a1b2db7e1c0d2"
+    },
+    {
+      "file": "sofia-sip.tar.gz",
+      "version": "1.13.19",
+      "url": "https://codeload.github.com/freeswitch/sofia-sip/tar.gz/6dce59d35535e6dd3945c7b0f76dbf1ba884202d",
+      "commit": "6dce59d35535e6dd3945c7b0f76dbf1ba884202d",
+      "sha256": "0683c6a08750bd89780d8679c504b67b4c54de2e03beb62ae32c8c985562eeab"
+    },
+    {
+      "file": "spandsp.tar.gz",
+      "version": "3.1.1",
+      "url": "https://codeload.github.com/freeswitch/spandsp/tar.gz/8f1e1646bdec99eac5fd2cd92c35563f736b9b89",
+      "commit": "8f1e1646bdec99eac5fd2cd92c35563f736b9b89",
+      "sha256": "1cb9a0ee3a68a20e84db9702cb82ac643b27e15820e74eb5a69511952dfa27b2"
+    }
+  ]
+}

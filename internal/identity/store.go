@@ -1,0 +1,381 @@
+package identity
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/pbkdf2"
+	"crypto/rand"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"net/mail"
+	"regexp"
+	"strings"
+	"unicode/utf8"
+)
+
+var (
+	ErrInvalid  = errors.New("check the tenant, name, email, and password")
+	ErrLogin    = errors.New("tenant, email, or password is incorrect")
+	ErrSession  = errors.New("sign in to continue")
+	ErrConflict = errors.New("that tenant or email already exists")
+	slugPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$`)
+	idPattern   = regexp.MustCompile(`^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$`)
+)
+
+type Store struct {
+	db *sql.DB
+}
+
+func New(db *sql.DB) *Store { return &Store{db: db} }
+
+type Tenant struct {
+	ID   string `json:"id"`
+	Slug string `json:"slug"`
+	Name string `json:"name"`
+}
+
+type User struct {
+	ID          string `json:"id"`
+	Email       string `json:"email"`
+	DisplayName string `json:"displayName"`
+}
+
+type Staff struct {
+	User
+	Role string `json:"role"`
+}
+
+type Session struct {
+	UserID      string `json:"userId"`
+	Email       string `json:"email"`
+	DisplayName string `json:"displayName"`
+	Role        string `json:"role"`
+	TenantID    string `json:"tenantId"`
+	TenantSlug  string `json:"tenantSlug"`
+	TenantName  string `json:"tenantName"`
+}
+
+type AccountInput struct {
+	Email       string `json:"email"`
+	DisplayName string `json:"displayName"`
+	Password    string `json:"password"`
+}
+
+type TenantInput struct {
+	Slug        string `json:"slug"`
+	Name        string `json:"name"`
+	Email       string `json:"email"`
+	DisplayName string `json:"displayName"`
+	Password    string `json:"password"`
+}
+
+func Normalize(value string) string { return strings.ToLower(strings.TrimSpace(value)) }
+
+func validAccount(input *AccountInput) bool {
+	input.Email = Normalize(input.Email)
+	input.DisplayName = strings.TrimSpace(input.DisplayName)
+	address, err := mail.ParseAddress(input.Email)
+	return err == nil && address.Address == input.Email && len(input.Email) <= 254 &&
+		validName(input.DisplayName) && len(input.Password) >= 12 && len(input.Password) <= 256
+}
+
+func validName(name string) bool {
+	return len(name) <= 120 && utf8.RuneCountInString(name) > 0 && !strings.ContainsAny(name, "\r\n\x00")
+}
+
+func hashPassword(password string, salt []byte) ([]byte, error) {
+	return pbkdf2.Key(sha256.New, password, salt, 600000, 32)
+}
+
+func credential(password string) (salt, hash []byte, err error) {
+	salt = make([]byte, 16)
+	if _, err = rand.Read(salt); err != nil {
+		return nil, nil, err
+	}
+	hash, err = hashPassword(password, salt)
+	return salt, hash, err
+}
+
+func setTenant(ctx context.Context, tx *sql.Tx, tenant string) error {
+	_, err := tx.ExecContext(ctx, `SELECT set_config('app.current_tenant', $1, true)`, tenant)
+	return err
+}
+
+func (s *Store) CreateTenant(ctx context.Context, input TenantInput, key []byte) (Tenant, error) {
+	input.Slug = Normalize(input.Slug)
+	input.Name = strings.TrimSpace(input.Name)
+	account := AccountInput{Email: input.Email, DisplayName: input.DisplayName, Password: input.Password}
+	if !slugPattern.MatchString(input.Slug) || !validName(input.Name) || !validAccount(&account) {
+		return Tenant{}, ErrInvalid
+	}
+	input.Email, input.DisplayName = account.Email, account.DisplayName
+	canonical, err := json.Marshal(input)
+	if err != nil {
+		return Tenant{}, err
+	}
+	mac := hmac.New(sha256.New, key)
+	_, _ = mac.Write(canonical)
+	fingerprint := mac.Sum(nil)
+	salt, hash, err := credential(input.Password)
+	if err != nil {
+		return Tenant{}, err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Tenant{}, err
+	}
+	defer tx.Rollback()
+	t := Tenant{Slug: input.Slug, Name: input.Name}
+	err = tx.QueryRowContext(ctx, `INSERT INTO v2_identity.tenants (slug,name,provision_digest)
+		VALUES ($1,$2,$3) ON CONFLICT (slug) DO NOTHING RETURNING id::text`, t.Slug, t.Name, fingerprint).Scan(&t.ID)
+	if errors.Is(err, sql.ErrNoRows) {
+		var previous []byte
+		err = tx.QueryRowContext(ctx, `SELECT id::text, name, provision_digest FROM v2_identity.tenants WHERE slug=$1`, t.Slug).
+			Scan(&t.ID, &t.Name, &previous)
+		if err != nil {
+			return Tenant{}, err
+		}
+		if !hmac.Equal(previous, fingerprint) {
+			return Tenant{}, ErrConflict
+		}
+		return t, tx.Commit()
+	}
+	if err != nil {
+		return Tenant{}, err
+	}
+	if err = setTenant(ctx, tx, t.ID); err != nil {
+		return Tenant{}, err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO v2_identity.users (tenant_id,email,display_name,role,salt,password_hash)
+		VALUES ($1,$2,$3,'admin',$4,$5)`, t.ID, input.Email, input.DisplayName, salt, hash)
+	if err != nil {
+		return Tenant{}, err
+	}
+	return t, tx.Commit()
+}
+
+func (s *Store) Tenants(ctx context.Context) ([]Tenant, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id::text,slug,name FROM v2_identity.tenants ORDER BY slug LIMIT 100`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := make([]Tenant, 0)
+	for rows.Next() {
+		var item Tenant
+		if err := rows.Scan(&item.ID, &item.Slug, &item.Name); err != nil {
+			return nil, err
+		}
+		result = append(result, item)
+	}
+	return result, rows.Err()
+}
+
+func (s *Store) CreateAgent(ctx context.Context, tenant string, input AccountInput) (User, error) {
+	return s.createUser(ctx, tenant, input, "agent")
+}
+
+func (s *Store) CreateStaff(ctx context.Context, tenant string, input AccountInput, role string) (Staff, error) {
+	if role != "supervisor" && role != "reporting" && role != "quality" {
+		return Staff{}, ErrInvalid
+	}
+	user, err := s.createUser(ctx, tenant, input, role)
+	return Staff{User: user, Role: role}, err
+}
+
+func (s *Store) createUser(ctx context.Context, tenant string, input AccountInput, role string) (User, error) {
+	if !validAccount(&input) {
+		return User{}, ErrInvalid
+	}
+	salt, hash, err := credential(input.Password)
+	if err != nil {
+		return User{}, err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return User{}, err
+	}
+	defer tx.Rollback()
+	if err := setTenant(ctx, tx, tenant); err != nil {
+		return User{}, err
+	}
+	u := User{Email: input.Email, DisplayName: input.DisplayName}
+	err = tx.QueryRowContext(ctx, `INSERT INTO v2_identity.users (tenant_id,email,display_name,role,salt,password_hash)
+		VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (tenant_id,email) DO NOTHING RETURNING id::text`,
+		tenant, input.Email, input.DisplayName, role, salt, hash).Scan(&u.ID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return User{}, ErrConflict
+	}
+	if err != nil {
+		return User{}, err
+	}
+	return u, tx.Commit()
+}
+
+func (s *Store) Staff(ctx context.Context, tenant string) ([]Staff, error) {
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	if err := setTenant(ctx, tx, tenant); err != nil {
+		return nil, err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT id::text,email,display_name,role FROM v2_identity.users
+		WHERE tenant_id=$1 AND active AND role IN ('supervisor','reporting','quality') ORDER BY display_name,id LIMIT 100`, tenant)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	staff := make([]Staff, 0)
+	for rows.Next() {
+		var person Staff
+		if err := rows.Scan(&person.ID, &person.Email, &person.DisplayName, &person.Role); err != nil {
+			return nil, err
+		}
+		staff = append(staff, person)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return staff, tx.Commit()
+}
+
+func (s *Store) Agents(ctx context.Context, tenant string) ([]User, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	if err := setTenant(ctx, tx, tenant); err != nil {
+		return nil, err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT id::text,email,display_name FROM v2_identity.users
+		WHERE tenant_id=$1 AND role='agent' AND active ORDER BY display_name,id LIMIT 100`, tenant)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := make([]User, 0)
+	for rows.Next() {
+		var u User
+		if err := rows.Scan(&u.ID, &u.Email, &u.DisplayName); err != nil {
+			return nil, err
+		}
+		result = append(result, u)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return result, tx.Commit()
+}
+
+func (s *Store) Login(ctx context.Context, slug, email, password string) (Session, string, error) {
+	slug, email = Normalize(slug), Normalize(email)
+	if !slugPattern.MatchString(slug) || len(email) > 254 || len(password) > 256 {
+		return Session{}, "", ErrLogin
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Session{}, "", err
+	}
+	defer tx.Rollback()
+	var session Session
+	session.TenantSlug = slug
+	err = tx.QueryRowContext(ctx, `SELECT id::text,name FROM v2_identity.tenants WHERE slug=$1 AND active`, slug).
+		Scan(&session.TenantID, &session.TenantName)
+	foundTenant := err == nil
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return Session{}, "", err
+	}
+	salt, expected := make([]byte, 16), make([]byte, 32)
+	if foundTenant {
+		if err := setTenant(ctx, tx, session.TenantID); err != nil {
+			return Session{}, "", err
+		}
+		err = tx.QueryRowContext(ctx, `SELECT id::text,email,display_name,role,salt,password_hash FROM v2_identity.users
+			WHERE tenant_id=$1 AND email=$2 AND active`, session.TenantID, email).
+			Scan(&session.UserID, &session.Email, &session.DisplayName, &session.Role, &salt, &expected)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return Session{}, "", err
+		}
+	}
+	hash, err := hashPassword(password, salt)
+	if err != nil {
+		return Session{}, "", err
+	}
+	if !hmac.Equal(hash, expected) || session.UserID == "" {
+		return Session{}, "", ErrLogin
+	}
+	secret := make([]byte, 32)
+	if _, err := rand.Read(secret); err != nil {
+		return Session{}, "", err
+	}
+	token := session.TenantID + "." + base64.RawURLEncoding.EncodeToString(secret)
+	tokenHash := sha256.Sum256([]byte(token))
+	// Clear expired sessions from this tenant in the same scoped transaction.
+	if _, err := tx.ExecContext(ctx, `DELETE FROM v2_identity.sessions WHERE tenant_id=$1 AND expires_at<=clock_timestamp()`, session.TenantID); err != nil {
+		return Session{}, "", err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO v2_identity.sessions (tenant_id,token_hash,user_id,expires_at)
+		VALUES ($1,$2,$3,clock_timestamp()+interval '8 hours')`, session.TenantID, tokenHash[:], session.UserID)
+	if err != nil {
+		return Session{}, "", err
+	}
+	return session, token, tx.Commit()
+}
+
+func sessionKey(token string) (string, [32]byte, bool) {
+	tenant, key, ok := strings.Cut(token, ".")
+	return tenant, sha256.Sum256([]byte(token)), ok && idPattern.MatchString(tenant) && len(key) == 43
+}
+
+func (s *Store) Session(ctx context.Context, token string) (Session, error) {
+	tenant, hash, ok := sessionKey(token)
+	if !ok {
+		return Session{}, ErrSession
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Session{}, err
+	}
+	defer tx.Rollback()
+	if err := setTenant(ctx, tx, tenant); err != nil {
+		return Session{}, err
+	}
+	session := Session{TenantID: tenant}
+	err = tx.QueryRowContext(ctx, `SELECT u.id::text,u.email,u.display_name,u.role,t.slug,t.name
+		FROM v2_identity.sessions x JOIN v2_identity.users u ON (u.tenant_id,u.id)=(x.tenant_id,x.user_id)
+		JOIN v2_identity.tenants t ON t.id=x.tenant_id
+		WHERE x.tenant_id=$1 AND x.token_hash=$2 AND x.expires_at>clock_timestamp() AND t.active AND u.active`, tenant, hash[:]).
+		Scan(&session.UserID, &session.Email, &session.DisplayName, &session.Role, &session.TenantSlug, &session.TenantName)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Session{}, ErrSession
+	}
+	if err != nil {
+		return Session{}, err
+	}
+	return session, tx.Commit()
+}
+
+func (s *Store) Logout(ctx context.Context, token string) error {
+	tenant, hash, ok := sessionKey(token)
+	if !ok {
+		return nil
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := setTenant(ctx, tx, tenant); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM v2_identity.sessions WHERE tenant_id=$1 AND token_hash=$2`, tenant, hash[:]); err != nil {
+		return err
+	}
+	return tx.Commit()
+}

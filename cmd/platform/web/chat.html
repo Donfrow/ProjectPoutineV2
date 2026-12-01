@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#141d30">
+  <title>Web chat | ProjectPoutine V2</title>
+  <link rel="stylesheet" href="/assets/app.css">
+  <script src="/assets/chat.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#chat-main">Skip to chat</a>
+  <main id="chat-main" class="chat-visitor" tabindex="-1">
+    <div class="brand visitor-brand">
+      <span class="brand-mark" aria-hidden="true">P</span>
+      <strong>ProjectPoutine</strong>
+    </div>
+    <h1>Web chat</h1>
+    <p class="hint">Use this local chat with synthetic messages.</p>
+    <noscript><p>This chat requires JavaScript. Enable it and reload the page.</p></noscript>
+    <section class="panel chat-panel" aria-labelledby="chat-title">
+      <h2 id="chat-title">Conversation</h2>
+      <p id="chat-status" role="status" aria-live="polite" aria-atomic="true">Checking for a conversation.</p>
+      <ol id="chat-messages" class="chat-messages" aria-label="Conversation messages" aria-live="polite" aria-relevant="additions" tabindex="0" hidden></ol>
+      <form id="chat-form" class="form-stack" method="post" hidden>
+        <label>Message
+          <textarea name="text" rows="3" maxlength="2000" required></textarea>
+        </label>
+        <button type="submit">Send message</button>
+      </form>
+      <div class="actions">
+        <button id="chat-refresh" class="secondary" type="button" hidden>Refresh conversation</button>
+        <button id="chat-leave" class="secondary" type="button" hidden>Leave queue</button>
+        <button id="chat-end" class="secondary" type="button" hidden>End chat</button>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

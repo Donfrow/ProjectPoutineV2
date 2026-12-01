@@ -1,0 +1,93 @@
+# --- Node (FreeswitchGUI) ---
+node_modules/
+npm-debug.log*
+
+# --- Go ---
+/bin/
+/dist/
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+/vendor/
+
+# --- Ad-hoc local Docker build tag scratch files (see HOW_TO_UPDATE_A_SERVICE.md) ---
+.build_tag
+
+# --- Env / secrets ---
+.env.local
+*.env.local
+.env
+/deploy/k8s/infra-secret.local.yaml
+/deploy/k8s/service-credential.local.yaml
+/deploy/k8s/media-library-curd-secret.local.yaml
+/deploy/k8s/voice-gateway-curd-secret.local.yaml
+/deploy/k8s/sysadmin-api/secret.local.yaml
+/deploy/k8s/eventbus-alert-secret.local.yaml
+/deploy/k8s/tenant-identity/messaging-config-encryption-key.local.yaml
+/deploy/k8s/workflow-ivr/data-table-encryption-key.local.yaml
+
+# --- Docker ---
+docker-compose.override.yml
+
+# --- IDE / editor ---
+.idea/
+.vscode/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+
+# --- Generated proto output is committed by default for this repo;
+#     uncomment below if the team later decides to gitignore genproto instead.
+# /pkg/genproto/
+
+# --- Misc ---
+*.log
+coverage.out
+.claude/
+# Scratch dump of the REAL poutine-poc cluster's live resources (secrets,
+# real trunk/DID credentials, ESL password) -- never commit this, it's
+# working material for reconciling deploy/k8s/infra/*.yaml and
+# FreeswitchGUI/k8s/statefulset.yaml against reality, not repo content.
+_poutine-poc-live/
+local-freeswitch/configmap-sync/.state.json
+
+# --- local-freeswitch/conf: configmap-sync mirrors CURD's ConfigMaps into
+#     this tree live (see local-freeswitch/configmap-sync/README.md) --
+#     runtime state analogous to a database's rows, not source. Only the
+#     original hand-authored seed files (matching docker-compose.yml's
+#     static, non-configmap-sync-managed mounts) are tracked; anything
+#     else here was created by someone clicking around in CURD locally.
+local-freeswitch/conf/directory/*.xml
+!local-freeswitch/conf/directory/poutinepoc.xml
+local-freeswitch/conf/directory/default/*.xml
+!local-freeswitch/conf/directory/default/6500.xml
+local-freeswitch/conf/dialplan/*.xml
+!local-freeswitch/conf/dialplan/poutinepoc.xml
+local-freeswitch/conf/dialplan/default/*.xml
+!local-freeswitch/conf/dialplan/default/6500.xml
+local-freeswitch/conf/dialplan/public/
+local-freeswitch/conf/sip_profiles/external/
+agent_docs/signalwire.env
+agent_docs/fewster.org.env
+/deploy/k8s/media-library-prompt-origin-secret.local.yaml
+/local-freeswitch/prompts-cache/*
+!/local-freeswitch/prompts-cache/.gitkeep
+
+# Private pre-migration snapshots for authorized local deployments.
+/_local-deploy-backups/
+
+# Sensitive-input deployment identities and private Lua configuration.
+/local-freeswitch/secure-digits/config.lua
+/local-freeswitch/secure-digits/*.crt
+/local-freeswitch/secure-digits/*.key
+/deploy/k8s/voice-secure-digits-secret.local.yaml
+/.secure-digits-checks/
+/.secure-digits-private/
+
+# FreeSWITCH xml_curl config holds the FS_DIRECTORY_SECRET (copy of xml_curl.conf.example.xml; see agent_docs/ARCHITECTURE_SIPCREDENTIALS.md)
+local-freeswitch/conf/autoload_configs/xml_curl.conf.xml

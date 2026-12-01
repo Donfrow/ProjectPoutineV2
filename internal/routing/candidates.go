@@ -1,0 +1,194 @@
+package routing
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"slices"
+	"strconv"
+	"time"
+)
+
+const (
+	maxMembershipCandidates = 4096
+	matcherTimeout          = 250 * time.Millisecond
+)
+
+type PendingCandidate struct {
+	ID       string `json:"id"`
+	QueueID  string `json:"queueId"`
+	Revision string `json:"revision"`
+}
+
+type ReadyCandidate struct {
+	ID       string   `json:"id"`
+	QueueIDs []string `json:"queueIds"`
+}
+
+type CandidateSnapshot struct {
+	Tasks  []PendingCandidate `json:"tasks"`
+	Agents []ReadyCandidate   `json:"agents"`
+}
+
+type Candidate struct {
+	ID       string `json:"id"`
+	AgentID  string `json:"agentId"`
+	Revision string `json:"revision"`
+}
+
+// CandidateMatcher prepares a proposal from ordered, bounded inputs. Only a
+// successful PostgreSQL transaction can create an offer.
+type CandidateMatcher interface {
+	Prepare(ctx context.Context, tenant string, snapshot CandidateSnapshot, limit int) ([]Candidate, error)
+}
+
+type preparedOffer struct {
+	interaction, queue, agent string
+	revision                  int64
+}
+
+func pendingCandidates(ctx context.Context, tx *sql.Tx, tenant string) ([]PendingCandidate, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT i.id,i.queue_id,i.revision::text FROM v2_routing.interactions AS i
+		WHERE i.tenant_id = $1 AND i.state = 'pending' AND `+voiceRouteLive+`
+		ORDER BY i.enqueued_at,i.id LIMIT $2`, tenant, maxLiveWork+1)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	tasks := make([]PendingCandidate, 0)
+	for rows.Next() {
+		if len(tasks) >= maxLiveWork {
+			return nil, ErrMatcherUnavailable
+		}
+		var task PendingCandidate
+		if err := rows.Scan(&task.ID, &task.QueueID, &task.Revision); err != nil {
+			return nil, err
+		}
+		tasks = append(tasks, task)
+	}
+	return tasks, rows.Err()
+}
+
+func readyCandidates(ctx context.Context, tx *sql.Tx, tenant string) ([]ReadyCandidate, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT a.agent_id,m.queue_id FROM v2_routing.agent_state AS a
+		JOIN v2_identity.users AS u ON u.tenant_id = a.tenant_id AND u.id = a.agent_id
+		JOIN v2_routing.queue_members AS m ON m.tenant_id = a.tenant_id AND m.agent_id = a.agent_id
+		JOIN (SELECT DISTINCT queue_id FROM v2_routing.interactions WHERE tenant_id = $1 AND state = 'pending') AS pending
+			ON pending.queue_id = m.queue_id
+		WHERE a.tenant_id = $1 AND a.available AND u.active AND u.role = 'agent'
+		AND NOT EXISTS (SELECT FROM v2_routing.interactions AS current_work
+			WHERE current_work.tenant_id = a.tenant_id AND current_work.assigned_agent_id = a.agent_id
+			AND current_work.state IN ('offered', 'connecting', 'active', 'wrap_up'))
+		ORDER BY a.idle_since,a.agent_id,m.queue_id LIMIT $2`, tenant, maxMembershipCandidates+1)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	agents := make([]ReadyCandidate, 0)
+	rowsRead := 0
+	for rows.Next() {
+		if rowsRead >= maxMembershipCandidates {
+			return nil, ErrMatcherUnavailable
+		}
+		rowsRead++
+		var agent, queue string
+		if err := rows.Scan(&agent, &queue); err != nil {
+			return nil, err
+		}
+		if len(agents) == 0 || agents[len(agents)-1].ID != agent {
+			agents = append(agents, ReadyCandidate{ID: agent})
+		}
+		current := &agents[len(agents)-1]
+		current.QueueIDs = append(current.QueueIDs, queue)
+	}
+	return agents, rows.Err()
+}
+
+func (s *Store) prepareCandidates(ctx context.Context, tx *sql.Tx, tenant string) ([]preparedOffer, error) {
+	tasks, err := pendingCandidates(ctx, tx, tenant)
+	if err != nil || len(tasks) == 0 {
+		return nil, err
+	}
+	agents, err := readyCandidates(ctx, tx, tenant)
+	if err != nil || len(agents) == 0 {
+		return nil, err
+	}
+	if s.matcher == nil {
+		return nil, ErrMatcherUnavailable
+	}
+	snapshot := CandidateSnapshot{Tasks: tasks, Agents: agents}
+	prepareCtx, cancel := context.WithTimeout(ctx, matcherTimeout)
+	defer cancel()
+	selected, err := s.matcher.Prepare(prepareCtx, tenant, snapshot, matchBatch)
+	if err != nil || prepareCtx.Err() != nil {
+		return nil, ErrMatcherUnavailable
+	}
+	return validateCandidates(snapshot, selected)
+}
+
+func validateCandidates(snapshot CandidateSnapshot, candidates []Candidate) ([]preparedOffer, error) {
+	if len(candidates) == 0 || len(candidates) > matchBatch {
+		return nil, ErrMatcherUnavailable
+	}
+	taskRanks := make(map[string]int, len(snapshot.Tasks))
+	for i, task := range snapshot.Tasks {
+		taskRanks[task.ID] = i
+	}
+	ready := make(map[string][]string, len(snapshot.Agents))
+	for _, agent := range snapshot.Agents {
+		ready[agent.ID] = agent.QueueIDs
+	}
+	previousRank := -1
+	offers := make([]preparedOffer, 0, len(candidates))
+	for _, candidate := range candidates {
+		rank, exists := taskRanks[candidate.ID]
+		if !exists || rank <= previousRank {
+			return nil, ErrMatcherUnavailable
+		}
+		task := snapshot.Tasks[rank]
+		if candidate.Revision != task.Revision || !slices.Contains(ready[candidate.AgentID], task.QueueID) {
+			return nil, ErrMatcherUnavailable
+		}
+		revision, err := strconv.ParseInt(task.Revision, 10, 64)
+		if err != nil || revision < 1 {
+			return nil, ErrMatcherUnavailable
+		}
+		previousRank = rank
+		delete(ready, candidate.AgentID)
+		offers = append(offers, preparedOffer{interaction: task.ID, queue: task.QueueID, agent: candidate.AgentID, revision: revision})
+	}
+	return offers, nil
+}
+
+func commitCandidate(ctx context.Context, tx *sql.Tx, tenant string, offer preparedOffer) error {
+	item, err := scanInteraction(tx.QueryRowContext(ctx, `UPDATE v2_routing.interactions AS i SET state = 'offered',
+		assigned_agent_id = $3, offer_expires_at = least(voice_deadline, clock_timestamp() + interval '30 seconds'), revision = revision + 1
+		WHERE i.tenant_id = $1 AND i.id = $2 AND i.state = 'pending' AND i.revision = $4 AND i.queue_id = $5 AND `+voiceRouteLive+`
+		AND EXISTS (SELECT FROM v2_routing.queue_members AS m
+			JOIN v2_routing.agent_state AS a ON a.tenant_id = m.tenant_id AND a.agent_id = m.agent_id
+			JOIN v2_identity.users AS u ON u.tenant_id = a.tenant_id AND u.id = a.agent_id
+			WHERE m.tenant_id = i.tenant_id AND m.queue_id = i.queue_id AND m.agent_id = $3
+			AND a.available AND u.active AND u.role = 'agent')
+		AND NOT EXISTS (SELECT FROM v2_routing.interactions AS current_work
+			WHERE current_work.tenant_id = i.tenant_id AND current_work.assigned_agent_id = $3
+			AND current_work.state IN ('offered','connecting','active','wrap_up'))
+		RETURNING `+interactionFields, tenant, offer.interaction, offer.agent, offer.revision, offer.queue))
+	if errors.Is(err, sql.ErrNoRows) {
+		// The wall clock can pass a voice deadline while Redis prepares the
+		// batch. Skip that expired proposal and keep unrelated offers eligible.
+		var voiceExpired bool
+		if err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT voice_deadline <= clock_timestamp()
+			FROM v2_routing.interactions WHERE tenant_id = $1 AND id = $2), false)`,
+			tenant, offer.interaction).Scan(&voiceExpired); err != nil {
+			return err
+		}
+		if voiceExpired {
+			return nil
+		}
+		return ErrMatcherUnavailable
+	}
+	if err != nil {
+		return err
+	}
+	return appendEvent(ctx, tx, tenant, item, "offer.created", offer.agent)
+}

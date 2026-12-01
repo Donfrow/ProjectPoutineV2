@@ -1,0 +1,66 @@
+CREATE SCHEMA IF NOT EXISTS v2_identity;
+
+CREATE TABLE IF NOT EXISTS v2_identity.tenants (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    slug text NOT NULL UNIQUE,
+    name text NOT NULL,
+    provision_digest bytea NOT NULL,
+    active boolean NOT NULL DEFAULT true
+);
+
+CREATE TABLE IF NOT EXISTS v2_identity.users (
+    tenant_id uuid NOT NULL REFERENCES v2_identity.tenants(id),
+    id uuid NOT NULL DEFAULT gen_random_uuid(),
+    email text NOT NULL,
+    display_name text NOT NULL,
+    role text NOT NULL CHECK (role IN ('admin','agent')),
+    salt bytea NOT NULL,
+    password_hash bytea NOT NULL,
+    active boolean NOT NULL DEFAULT true,
+    PRIMARY KEY (tenant_id, id),
+    UNIQUE (tenant_id, email)
+);
+
+CREATE TABLE IF NOT EXISTS v2_identity.sessions (
+    tenant_id uuid NOT NULL,
+    token_hash bytea NOT NULL,
+    user_id uuid NOT NULL,
+    expires_at timestamptz NOT NULL,
+    PRIMARY KEY (tenant_id, token_hash),
+    FOREIGN KEY (tenant_id, user_id) REFERENCES v2_identity.users(tenant_id, id) ON DELETE CASCADE
+);
+ALTER TABLE v2_identity.users DROP CONSTRAINT IF EXISTS users_role_check;
+ALTER TABLE v2_identity.users ADD CONSTRAINT users_role_check
+    CHECK (role IN ('admin', 'agent', 'supervisor', 'reporting', 'quality'));
+CREATE INDEX IF NOT EXISTS session_expiry ON v2_identity.sessions (tenant_id, expires_at);
+
+ALTER TABLE v2_identity.users ENABLE ROW LEVEL SECURITY;
+ALTER TABLE v2_identity.users FORCE ROW LEVEL SECURITY;
+ALTER TABLE v2_identity.sessions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE v2_identity.sessions FORCE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS tenant_scope ON v2_identity.users;
+DROP POLICY IF EXISTS users_read ON v2_identity.users;
+CREATE POLICY users_read ON v2_identity.users FOR SELECT TO v2_identity, v2_routing
+    USING (tenant_id = nullif(current_setting('app.current_tenant', true), '')::uuid);
+DROP POLICY IF EXISTS first_admin ON v2_identity.users;
+CREATE POLICY first_admin ON v2_identity.users FOR INSERT TO v2_operator
+    WITH CHECK (tenant_id = nullif(current_setting('app.current_tenant', true), '')::uuid AND role = 'admin');
+DROP POLICY IF EXISTS agents_create ON v2_identity.users;
+CREATE POLICY agents_create ON v2_identity.users FOR INSERT TO v2_identity
+    WITH CHECK (tenant_id = nullif(current_setting('app.current_tenant', true), '')::uuid
+        AND role IN ('agent', 'supervisor', 'reporting', 'quality'));
+DROP POLICY IF EXISTS tenant_scope ON v2_identity.sessions;
+CREATE POLICY tenant_scope ON v2_identity.sessions
+    USING (tenant_id = nullif(current_setting('app.current_tenant', true), '')::uuid)
+    WITH CHECK (tenant_id = nullif(current_setting('app.current_tenant', true), '')::uuid);
+
+GRANT USAGE ON SCHEMA v2_identity TO v2_operator, v2_identity, v2_routing;
+REVOKE ALL ON SCHEMA v2_identity FROM PUBLIC;
+REVOKE ALL ON ALL TABLES IN SCHEMA v2_identity FROM PUBLIC;
+GRANT SELECT (id, slug, name, provision_digest, active), INSERT (slug, name, provision_digest) ON v2_identity.tenants TO v2_operator;
+GRANT INSERT (tenant_id, email, display_name, role, salt, password_hash) ON v2_identity.users TO v2_operator;
+GRANT SELECT (id, slug, name, active) ON v2_identity.tenants TO v2_identity;
+GRANT SELECT, INSERT (tenant_id, email, display_name, role, salt, password_hash) ON v2_identity.users TO v2_identity;
+GRANT SELECT, INSERT, DELETE ON v2_identity.sessions TO v2_identity;
+GRANT SELECT (tenant_id, id, role, active) ON v2_identity.users TO v2_routing;

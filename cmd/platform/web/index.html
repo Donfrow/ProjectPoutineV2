@@ -1,0 +1,637 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#141d30">
+  <title>ProjectPoutine V2</title>
+  <link rel="stylesheet" href="/assets/app.css">
+  <script src="/assets/app.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div class="shell">
+    <aside class="rail" aria-label="Workspace">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">P</span>
+        <div><strong>ProjectPoutine</strong><span>Contact Center · V2</span></div>
+      </div>
+      <div class="workspace-name" id="workspace-name">Workspace</div>
+      <nav id="navigation" aria-label="Workspace navigation" hidden></nav>
+      <button class="rail-signout" id="signout" type="button" hidden>Sign out</button>
+    </aside>
+    <main id="main" tabindex="-1">
+      <header class="topbar">
+        <span id="tenant-label">Local environment</span>
+        <span class="account" id="account-label" hidden></span>
+      </header>
+      <div class="content">
+        <noscript><p>This workspace requires JavaScript. Enable it and reload the page.</p></noscript>
+        <div id="notice" role="status" aria-live="polite" aria-atomic="true"></div>
+        <section id="welcome" class="welcome" hidden>
+          <div class="intro">
+            <h1 id="welcome-title">Sign in</h1>
+            <p id="welcome-copy"></p>
+          </div>
+          <form id="operator-login" class="panel form-stack" method="post" hidden>
+            <label>Operator access token
+              <input name="token" type="password" autocomplete="current-password" required>
+            </label>
+            <button type="submit">Open System Admin</button>
+          </form>
+          <form id="tenant-login" class="panel form-stack" method="post" hidden>
+            <label>Tenant
+              <input name="tenant" autocomplete="organization" autocapitalize="none" spellcheck="false" required>
+            </label>
+            <label>Email
+              <input name="email" type="email" autocomplete="username" required>
+            </label>
+            <label>Password
+              <input name="password" type="password" autocomplete="current-password" required>
+            </label>
+            <button type="submit">Sign in</button>
+          </form>
+        </section>
+
+        <section id="system" hidden>
+          <div class="page-heading">
+            <div><h1>Tenant directory</h1><p>Provision a tenant and its first administrator.</p></div>
+            <button class="secondary" type="button" id="system-refresh">Refresh</button>
+          </div>
+          <div class="columns">
+            <section class="panel">
+              <h2>Tenants</h2>
+              <div class="table-wrap" role="region" aria-label="Tenant directory" tabindex="0">
+                <table>
+                  <thead><tr><th scope="col">Tenant</th><th scope="col">Sign-in name</th></tr></thead>
+                  <tbody id="tenant-rows"></tbody>
+                </table>
+              </div>
+            </section>
+            <form id="provision" class="panel form-stack" method="post">
+              <h2>New tenant</h2>
+              <label>Tenant name <input name="name" autocomplete="off" required></label>
+              <label>Tenant sign-in name
+                <input name="slug" autocomplete="off" spellcheck="false" autocapitalize="none" required>
+                <span class="hint">Use lowercase letters, numbers and hyphens.</span>
+              </label>
+              <label>Administrator name <input name="displayName" autocomplete="off" required></label>
+              <label>Administrator email <input name="email" type="email" autocomplete="off" required></label>
+              <label>Administrator password <input name="password" type="password" autocomplete="new-password" required></label>
+              <button type="submit">Create tenant</button>
+            </form>
+          </div>
+        </section>
+
+        <section id="admin" hidden>
+          <div class="page-heading">
+            <div><h1 id="admin-title" tabindex="-1">Agents</h1><p id="admin-intro">Set up the people who handle interactions.</p></div>
+            <button class="secondary" type="button" id="admin-refresh">Refresh</button>
+          </div>
+          <div class="columns" id="admin-agents">
+            <section class="panel">
+              <h2>Agent directory</h2>
+              <div class="table-wrap" role="region" aria-label="Agent directory" tabindex="0">
+                <table>
+                  <thead><tr><th scope="col">Name</th><th scope="col">Email</th></tr></thead>
+                  <tbody id="agent-rows"></tbody>
+                </table>
+              </div>
+            </section>
+            <form id="create-agent" class="panel form-stack" method="post">
+              <h2>New agent</h2>
+              <label>Display name <input name="displayName" autocomplete="off" required></label>
+              <label>Email <input name="email" type="email" autocomplete="off" required></label>
+              <label>Password <input name="password" type="password" autocomplete="new-password" required></label>
+              <button type="submit">Create agent</button>
+            </form>
+          </div>
+          <div class="columns" id="admin-queues" hidden>
+            <section class="panel">
+              <h2>Queue directory</h2>
+              <div class="table-wrap" role="region" aria-label="Queue directory" tabindex="0">
+                <table>
+                  <thead><tr><th scope="col">Queue</th></tr></thead>
+                  <tbody id="queue-rows"></tbody>
+                </table>
+              </div>
+            </section>
+            <div class="stack">
+              <form id="create-queue" class="panel form-stack" method="post">
+                <h2>New queue</h2>
+                <label>Queue name <input name="name" autocomplete="off" required></label>
+                <button type="submit">Create queue</button>
+              </form>
+              <form id="assign-agent" class="panel form-stack" method="post">
+                <h2>Assign an agent</h2>
+                <label>Queue <select name="queueId" required></select></label>
+                <label>Agent <select name="agentId" required></select></label>
+                <button type="submit">Assign to queue</button>
+              </form>
+            </div>
+          </div>
+          <div class="columns" id="admin-interactions" hidden>
+            <section class="panel">
+              <h2>Recent interactions</h2>
+              <div class="table-wrap" role="region" aria-label="Recent interactions" tabindex="0">
+                <table>
+                  <thead><tr><th scope="col">Subject</th><th scope="col">Queue</th><th scope="col">State</th><th scope="col">Disposition</th></tr></thead>
+                  <tbody id="interaction-rows"></tbody>
+                </table>
+              </div>
+            </section>
+            <div class="stack">
+            <form id="create-interaction" class="panel form-stack" method="post">
+              <h2>Queue a synthetic interaction</h2>
+              <label>Queue <select name="queueId" required></select></label>
+              <label>External ID
+                <input name="externalId" autocomplete="off" spellcheck="false" required>
+                <span class="hint">Use a unique ID for each synthetic interaction.</span>
+              </label>
+              <label>Subject <input name="subject" autocomplete="off" required></label>
+              <button type="submit">Queue interaction</button>
+            </form>
+            <form id="create-chat-invite" class="panel form-stack" method="post">
+              <h2>Web chat invitation</h2>
+              <label>Queue <select name="queueId" required></select></label>
+              <button type="submit">Create single-use link</button>
+              <div id="chat-invite" class="form-stack" hidden>
+                <label>Visitor link <input id="chat-invite-link" readonly></label>
+                <p class="hint" id="chat-invite-expiry"></p>
+                <button class="secondary" id="chat-invite-copy" type="button">Copy visitor link</button>
+              </div>
+            </form>
+            </div>
+          </div>
+          <div class="columns" id="admin-local-sms" hidden>
+            <section class="panel">
+              <h2>Local SMS bindings</h2>
+              <div class="table-wrap" role="region" aria-label="Local SMS bindings" tabindex="0">
+                <table>
+                  <thead><tr><th scope="col">Account</th><th scope="col">Destination</th><th scope="col">Queue</th><th scope="col">Fixture replies</th></tr></thead>
+                  <tbody id="sms-binding-rows"></tbody>
+                </table>
+              </div>
+            </section>
+            <div class="stack">
+              <form id="sms-binding-form" class="panel form-stack" method="post">
+                <h2>New local SMS binding</h2>
+                <p id="sms-identity-help" class="hint">Start synthetic identifiers with lab- and use lowercase letters, numbers and hyphens.</p>
+                <label>Queue <select name="queueId" required></select></label>
+                <label>Fixture account <input name="account" pattern="lab-[a-z0-9][a-z0-9\-]{0,47}" maxlength="52" aria-describedby="sms-identity-help" autocomplete="off" autocapitalize="none" spellcheck="false" required></label>
+                <label>Fixture destination <input name="destination" pattern="lab-[a-z0-9][a-z0-9\-]{0,47}" maxlength="52" aria-describedby="sms-identity-help" autocomplete="off" autocapitalize="none" spellcheck="false" required></label>
+                <label class="queue-option"><input name="allowReplies" type="checkbox">Allow replies to the local fixture</label>
+                <button type="submit">Create SMS binding</button>
+              </form>
+              <section id="sms-signing-details" class="panel form-stack" aria-labelledby="sms-signing-heading" hidden>
+                <h2 id="sms-signing-heading">Fixture credentials</h2>
+                <p class="hint">Copy the signing key before leaving this view or taking another action.</p>
+                <label>Local webhook path <input id="sms-fixture-path" autocomplete="off" readonly></label>
+                <div id="sms-key-fields" class="form-stack">
+                  <label>Signing key <input id="sms-signing-key" autocomplete="off" readonly></label>
+                  <button id="sms-copy-key" class="secondary" type="button">Copy signing key</button>
+                </div>
+              </section>
+            </div>
+          </div>
+          <div class="stack" id="admin-dispositions" hidden>
+            <div class="columns">
+            <section class="panel">
+              <h2>Disposition codes</h2>
+              <div class="table-wrap" role="region" aria-label="Disposition codes" tabindex="0">
+                <table>
+                  <thead><tr><th scope="col">Code</th><th scope="col">Label</th></tr></thead>
+                  <tbody id="disposition-rows"></tbody>
+                </table>
+              </div>
+            </section>
+            <form id="disposition-form" class="panel form-stack" method="post">
+              <h2>New disposition</h2>
+              <label>Code ID
+                <input name="id" maxlength="100" aria-describedby="disposition-id-help" autocomplete="off" autocapitalize="none" spellcheck="false" required>
+              </label>
+              <p id="disposition-id-help" class="hint">Start with a letter or number. You can also use periods, underscores, colons and hyphens.</p>
+              <label>Label <input name="label" autocomplete="off" required></label>
+              <button type="submit">Create disposition</button>
+            </form>
+            </div>
+            <div class="columns">
+              <section class="panel">
+                <h2>Disposition groups</h2>
+                <div class="table-wrap" role="region" aria-label="Disposition groups" tabindex="0">
+                  <table>
+                    <thead><tr><th scope="col">Group</th><th scope="col">Member codes</th></tr></thead>
+                    <tbody id="disposition-group-rows"></tbody>
+                  </table>
+                </div>
+              </section>
+              <form id="disposition-group-form" class="panel form-stack" method="post">
+                <h2>New disposition group</h2>
+                <label>Group name <input name="name" maxlength="100" autocomplete="off" required></label>
+                <fieldset class="queue-grants">
+                  <legend>Member codes</legend>
+                  <p id="disposition-member-status" class="hint"></p>
+                  <div id="disposition-member-options"></div>
+                </fieldset>
+                <button type="submit" disabled>Create group</button>
+              </form>
+            </div>
+            <form id="disposition-queue-form" class="panel form-stack" method="post">
+              <h2>Queue disposition groups</h2>
+              <label>Queue <select name="queueId" required></select></label>
+              <p id="disposition-queue-status" class="hint" role="status"></p>
+              <fieldset class="queue-grants" id="disposition-queue-group-fields" disabled>
+                <legend>Apply these groups</legend>
+                <div id="disposition-queue-group-options"></div>
+              </fieldset>
+              <p class="hint">Agents see codes from the selected groups. Clear all groups to offer the entire catalog.</p>
+              <div class="actions">
+                <button type="submit" disabled>Save queue groups</button>
+                <button id="disposition-queue-reload" class="secondary" type="button" disabled>Reload queue groups</button>
+              </div>
+            </form>
+          </div>
+          <div class="columns" id="admin-operations" hidden>
+            <section class="panel">
+              <h2>Operations staff</h2>
+              <div class="table-wrap" role="region" aria-label="Operations staff" tabindex="0">
+                <table>
+                  <thead><tr><th scope="col">Name</th><th scope="col">Email</th><th scope="col">Workspace</th></tr></thead>
+                  <tbody id="operations-people"></tbody>
+                </table>
+              </div>
+            </section>
+            <div class="stack">
+              <form id="operations-user-form" class="panel form-stack" method="post">
+                <h2>New operations account</h2>
+                <label>Workspace role
+                  <select name="role" required>
+                    <option value="">Choose a role</option>
+                    <option value="supervisor">Supervisor</option>
+                    <option value="reporting">Reporting</option>
+                    <option value="quality">Quality</option>
+                  </select>
+                </label>
+                <label>Display name <input name="displayName" autocomplete="off" required></label>
+                <label>Email <input name="email" type="email" autocomplete="off" required></label>
+                <label>Password <input name="password" type="password" autocomplete="new-password" required></label>
+                <button type="submit">Create operations account</button>
+              </form>
+              <form id="operations-scope-form" class="panel form-stack" method="post">
+                <h2>Supervisor queue access</h2>
+                <label>Supervisor <select name="supervisorId" required></select></label>
+                <fieldset class="queue-grants">
+                  <legend>Queues</legend>
+                  <p class="hint" id="operations-scope-status">Choose a supervisor to review queue access.</p>
+                  <div id="operations-queue-options"></div>
+                </fieldset>
+                <p class="hint">Saving replaces access. Clear every queue to revoke access.</p>
+                <button type="submit" disabled>Save queue access</button>
+              </form>
+            </div>
+          </div>
+          <div id="admin-workflows" hidden>
+            <div class="workflow-grid">
+              <div class="stack">
+                <form id="open-workflow" class="panel form-stack" method="post">
+                  <h2>Workflow library</h2>
+                  <p id="workflow-list-status" class="hint" role="status">Refresh to load workflows.</p>
+                  <label>Saved workflow <select name="id" required></select></label>
+                  <button class="secondary" type="submit" disabled>Open workflow</button>
+                </form>
+                <form id="create-workflow" class="panel form-stack" method="post">
+                  <h2>New workflow</h2>
+                  <label>Workflow name <input name="name" maxlength="100" autocomplete="off" required></label>
+                  <label>Workflow context <select name="context" required></select></label>
+                  <button type="submit" disabled>Create workflow</button>
+                </form>
+                <details id="workflow-catalog" class="panel">
+                  <summary>Node catalog</summary>
+                  <p id="workflow-catalog-status" class="hint" role="status">Refresh to load the node catalog.</p>
+                  <label id="workflow-catalog-context-label" hidden>Filter by workflow context
+                    <select id="workflow-catalog-context"></select>
+                  </label>
+                  <ul id="workflow-node-list" class="workflow-node-list"></ul>
+                  <section id="workflow-treatment" hidden>
+                    <h3>Basic voice in-queue treatment</h3>
+                    <ul id="workflow-treatment-list" class="workflow-node-list"></ul>
+                  </section>
+                </details>
+              </div>
+              <div class="stack" id="workflow-detail" hidden>
+                <section class="panel workflow-editor" aria-labelledby="workflow-name">
+                  <div class="work-heading">
+                    <h2 id="workflow-name" tabindex="-1"></h2>
+                    <span id="workflow-context" class="state"></span>
+                  </div>
+                  <p id="workflow-revisions" class="hint"></p>
+                  <p id="workflow-editor-status" class="hint" role="status" aria-live="polite"></p>
+                  <label for="workflow-graph">Workflow graph JSON</label>
+                  <p id="workflow-graph-help" class="hint">Use the node catalog for kind names, placement and exit rules. Preview uses synthetic data and stops at nodes that require live execution.</p>
+                  <textarea id="workflow-graph" rows="17" spellcheck="false" autocapitalize="none" autocomplete="off" wrap="soft" aria-describedby="workflow-graph-help"></textarea>
+                  <details>
+                    <summary>Whole-number workflow examples</summary>
+                    <p class="hint">A Set Variable configuration can add <code>{"variable":"attempts","operation":"increment","value":"1"}</code>. Use <code>decrement</code> to subtract. Enter the amount as quoted decimal digits.</p>
+                    <p class="hint">A Condition branch can use <code>{"exit":"branch:limit","expression":"attempts &gt;= 3"}</code>. Connect that exit in the graph. Branches are checked in order.</p>
+                  </details>
+                  <details>
+                    <summary>Synthetic preview inputs</summary>
+                    <label for="workflow-variables">Variables JSON</label>
+                    <textarea id="workflow-variables" rows="3" spellcheck="false" autocapitalize="none" autocomplete="off" wrap="soft">{}</textarea>
+                  </details>
+                  <details class="form-stack">
+                    <summary>Weekly Schedule example</summary>
+                    <p class="hint">Add this config to a Schedule node. Weekday numbers run from Monday (1) to Sunday (7). Hours use the selected zone.</p>
+                    <pre class="revision-content"><code>{
+  "mode": "weekly",
+  "zone": "America/New_York",
+  "checkAtVariable": "instant",
+  "intervals": [{"day": 1, "start": "09:00", "end": "17:00"}]
+}</code></pre>
+                    <p class="hint">Windows include their start and exclude their end. An earlier end continues past midnight, matching times cover 24 hours, and 24:00 is valid as an end.</p>
+                    <p class="hint">Enter an instant with an explicit offset in the preview or published run variables. This instant falls inside the Monday window.</p>
+                    <pre class="revision-content"><code>{"instant":"2026-12-07T16:00:00Z"}</code></pre>
+                    <p class="hint">Otherwise handles an unconnected Open or Closed exit. A missing or invalid instant uses Evaluation Error if connected, with Error as a fallback. The run stops if neither error exit is connected.</p>
+                  </details>
+                  <div class="actions workflow-actions">
+                    <button id="workflow-save" type="button" disabled>Save draft</button>
+                    <button id="workflow-preview" class="secondary" type="button">Preview</button>
+                    <button id="workflow-publish" class="secondary" type="button" disabled>Publish local revision</button>
+                    <button id="workflow-reload" class="secondary" type="button">Reload saved draft</button>
+                  </div>
+                  <p class="hint">Published revisions are immutable and available for local review. Live routing is connected in a later milestone.</p>
+                  <div id="workflow-result" class="workflow-result" hidden>
+                    <h3>Validation and preview</h3>
+                    <p id="workflow-result-status" role="status"></p>
+                    <ul id="workflow-issues"></ul>
+                    <ol id="workflow-trace"></ol>
+                  </div>
+                </section>
+                <section class="panel form-stack" aria-labelledby="workflow-revision-title">
+                  <h2 id="workflow-revision-title">Revision history</h2>
+                  <form id="open-workflow-revision" class="form-stack" method="post">
+                    <label>Saved revision <select name="revision" required></select></label>
+                    <button class="secondary" type="submit" disabled>View revision</button>
+                  </form>
+                  <div id="workflow-revision-detail" hidden>
+                    <p id="workflow-revision-meta" class="hint"></p>
+                    <pre id="workflow-revision-graph" class="revision-content" tabindex="0" aria-label="Saved revision graph JSON"></pre>
+                  </div>
+                </section>
+                <section class="panel form-stack" aria-labelledby="workflow-run-heading">
+                  <h2 id="workflow-run-heading">Published local runs</h2>
+                  <p id="workflow-run-pin" class="hint"></p>
+                  <form id="workflow-run-form" class="form-stack" method="post">
+                    <label>Run variables JSON
+                      <textarea name="variables" rows="3" spellcheck="false" autocapitalize="none" autocomplete="off" aria-describedby="workflow-run-help">{}</textarea>
+                    </label>
+                    <p id="workflow-run-help" class="hint">Use synthetic values. Runs use the saved publication and keep the result and trace. Variable values are cleared after a run is saved.</p>
+                    <button type="submit" disabled>Run published revision</button>
+                  </form>
+                  <p id="workflow-run-status" class="hint" role="status"></p>
+                  <div class="stack" id="workflow-run-result" hidden>
+                    <h3 id="workflow-run-result-title" tabindex="-1">Selected run</h3>
+                    <p id="workflow-run-result-meta" class="hint"></p>
+                    <p id="workflow-run-result-digest" class="run-digest hint"></p>
+                    <ol id="workflow-run-trace" class="workflow-run-trace"></ol>
+                  </div>
+                  <div class="stack">
+                    <div class="work-heading">
+                      <h3>Run history</h3>
+                      <button class="secondary" type="button" id="workflow-run-refresh">Refresh runs</button>
+                    </div>
+                    <p id="workflow-run-history-status" class="hint" role="status"></p>
+                    <div id="workflow-run-history" class="table-wrap" role="region" aria-label="Workflow run history" tabindex="0" hidden>
+                      <table>
+                        <thead><tr><th scope="col">Run time</th><th scope="col">Pinned revision</th><th scope="col">Result</th><th scope="col">Trace</th></tr></thead>
+                        <tbody id="workflow-run-rows"></tbody>
+                      </table>
+                    </div>
+                  </div>
+                </section>
+              </div>
+            </div>
+          </div>
+          <div id="admin-history" hidden>
+            <section class="panel" aria-labelledby="history-title">
+              <h2 id="history-title">Routing activity</h2>
+              <p id="history-status" class="hint" role="status" aria-live="polite">Refresh to load history.</p>
+              <div id="history-table" class="table-wrap" role="region" aria-labelledby="history-title" tabindex="0" hidden>
+                <table>
+                  <thead><tr><th scope="col">Event</th><th scope="col">Interaction ID</th><th scope="col">Revision</th><th scope="col">Time</th></tr></thead>
+                  <tbody id="history-rows"></tbody>
+                </table>
+              </div>
+            </section>
+          </div>
+        </section>
+
+        <section id="agent" hidden>
+          <div class="page-heading">
+            <div><h1>My work</h1><p>Manage availability and handle queued synthetic interactions.</p></div>
+            <button class="secondary" type="button" id="agent-refresh">Refresh</button>
+          </div>
+          <div class="agent-grid">
+            <section class="panel work-panel" aria-labelledby="work-title">
+              <div class="work-heading">
+                <h2 id="work-title" tabindex="-1">Current interaction</h2>
+                <span class="state" id="work-state" hidden></span>
+              </div>
+              <div id="work-detail" hidden>
+                <h3 id="work-subject"></h3>
+                <p id="work-deadline" hidden></p>
+              </div>
+              <p id="work-empty" class="empty">There is no assigned interaction.</p>
+              <p id="work-voice-status" class="hint" role="status"></p>
+              <p id="work-voice-pairing" class="hint" hidden>Local SIP station answer code <code id="work-voice-station-code" tabindex="0"></code></p>
+              <label id="work-disposition-field" hidden>Disposition (optional)
+                <select id="work-disposition" aria-describedby="work-disposition-notice"><option value="">No disposition</option></select>
+              </label>
+              <p id="work-disposition-notice" class="hint" role="status" hidden></p>
+              <div class="actions" id="work-actions"></div>
+              <div id="work-completion-pending" class="completion-pending" hidden>
+                <p id="work-completion-status" role="status"></p>
+                <button class="secondary" id="work-completion-retry" type="button">Retry completion</button>
+              </div>
+              <section class="chat-panel" id="agent-chat" aria-labelledby="agent-chat-title" hidden>
+                <h3 id="agent-chat-title">Web chat</h3>
+                <p id="agent-chat-status" class="hint" role="status"></p>
+                <ol class="chat-messages" id="agent-chat-messages" aria-label="Web chat messages" aria-live="polite" aria-relevant="additions" tabindex="0"></ol>
+                <form id="agent-chat-form" class="form-stack" method="post">
+                  <label>Reply
+                    <textarea name="text" rows="3" maxlength="2000" required></textarea>
+                  </label>
+                  <button type="submit">Send reply</button>
+                </form>
+              </section>
+              <section class="chat-panel" id="agent-sms" aria-labelledby="agent-sms-title" hidden>
+                <h3 id="agent-sms-title">Inbound SMS</h3>
+                <p class="hint">From <span id="agent-sms-sender"></span></p>
+                <p id="agent-sms-text"></p>
+                <div id="agent-sms-history" class="chat-panel" hidden>
+                  <h4>Local replies</h4>
+                  <ol id="agent-sms-replies" class="chat-messages" aria-label="Local SMS replies" tabindex="0"></ol>
+                </div>
+                <p id="agent-sms-status" class="hint" role="status"></p>
+                <form id="agent-sms-reply-form" class="form-stack" method="post" hidden>
+                  <label>Reply text <textarea name="text" rows="3" maxlength="2000" required></textarea></label>
+                  <p class="hint">Replies go to the local fixture mailbox.</p>
+                  <button type="submit">Send local reply</button>
+                </form>
+              </section>
+            </section>
+            <section class="panel availability" aria-labelledby="availability-title">
+              <h2 id="availability-title">Availability</h2>
+              <p class="state" id="availability-status">Checking</p>
+              <p id="agent-freshness" class="hint"></p>
+              <button id="toggle-availability" class="secondary" type="button" disabled>Change availability</button>
+            </section>
+          </div>
+        </section>
+
+        <section id="supervisor" hidden>
+          <div class="page-heading">
+            <div><h1>Live queue activity</h1><p>Monitor the queues assigned to you.</p></div>
+            <button class="secondary" type="button" id="supervisor-refresh">Refresh</button>
+          </div>
+          <p id="supervisor-status" class="hint section-status" role="status" aria-live="polite"></p>
+          <p id="supervisor-freshness" class="hint section-status" hidden></p>
+          <div class="stack" id="supervisor-data" hidden>
+            <section class="panel" aria-labelledby="supervisor-queues-heading">
+              <h2 id="supervisor-queues-heading">Queues</h2>
+              <div class="table-wrap" role="region" aria-labelledby="supervisor-queues-heading" tabindex="0">
+                <table>
+                  <thead><tr><th scope="col">Queue</th><th scope="col">Waiting</th><th scope="col">Offered</th><th scope="col">Connecting</th><th scope="col">Active</th><th scope="col">Wrap-up</th><th scope="col">Oldest wait</th></tr></thead>
+                  <tbody id="supervisor-queues"></tbody>
+                </table>
+              </div>
+            </section>
+            <section class="panel" aria-labelledby="supervisor-agents-heading">
+              <h2 id="supervisor-agents-heading">Agents</h2>
+              <div class="table-wrap" role="region" aria-labelledby="supervisor-agents-heading" tabindex="0">
+                <table>
+                  <thead><tr><th scope="col">Agent</th><th scope="col">Availability</th><th scope="col">Queues in scope</th></tr></thead>
+                  <tbody id="supervisor-agents"></tbody>
+                </table>
+              </div>
+            </section>
+          </div>
+        </section>
+
+        <section id="reporting" hidden>
+          <div class="page-heading">
+            <div><h1>Routing report</h1><p>Review interaction volumes, outcomes and measured durations.</p></div>
+          </div>
+          <form id="report-form" class="panel report-filters" method="post">
+            <label>Start date (UTC, inclusive) <input name="from" type="date" required></label>
+            <label>End date (UTC, exclusive) <input name="to" type="date" required></label>
+            <button type="submit">Run report</button>
+            <p class="hint">The report uses midnight UTC boundaries and supports up to 31 days.</p>
+          </form>
+          <p id="report-status" class="hint section-status" role="status" aria-live="polite"></p>
+          <div class="stack" id="report-data" hidden>
+            <section class="panel" aria-labelledby="report-volume-heading">
+              <h2 id="report-volume-heading">Interaction volume</h2>
+              <p id="report-window" class="hint"></p>
+              <div class="report-metrics">
+                <div><span>Entered</span><strong id="report-entered"></strong></div>
+                <div><span>Completed</span><strong id="report-completed"></strong></div>
+                <div><span>Abandoned</span><strong id="report-abandoned"></strong></div>
+                <div><span>Voice timed out</span><strong id="report-voice-timeout"></strong></div>
+                <div><span>Voice interrupted or unclassified</span><strong id="report-voice-interrupted"></strong></div>
+              </div>
+            </section>
+            <section class="panel" aria-labelledby="report-duration-heading">
+              <h2 id="report-duration-heading">Measured durations</h2>
+              <p class="hint">Durations are calculated separately for interactions completed in the selected window.</p>
+              <div class="table-wrap" role="region" aria-labelledby="report-duration-heading" tabindex="0">
+                <table>
+                  <thead><tr><th scope="col">Measure</th><th scope="col">Average</th><th scope="col">Measured interactions</th></tr></thead>
+                  <tbody id="report-duration-rows"></tbody>
+                </table>
+              </div>
+              <p id="report-freshness" class="hint"></p>
+            </section>
+          </div>
+        </section>
+
+        <section id="quality" hidden>
+          <div class="page-heading">
+            <div><h1 id="quality-title" tabindex="-1">Chat reviews</h1><p id="quality-intro">Review completed web chats and record an evaluation.</p></div>
+            <button class="secondary" id="quality-refresh" type="button">Refresh</button>
+          </div>
+          <div class="columns" id="quality-reviews">
+            <form id="quality-evidence-form" class="panel form-stack" method="post">
+              <h2>Completed chats</h2>
+              <p id="quality-review-status" class="hint" role="status"></p>
+              <label>Interaction <select name="interactionId" required></select></label>
+              <button type="submit" disabled>Open transcript</button>
+              <p class="hint">Transcript access is recorded in the audit log.</p>
+            </form>
+            <div class="stack" id="quality-evidence" hidden>
+              <section class="panel chat-panel" aria-labelledby="quality-transcript-title">
+                <h2 id="quality-transcript-title" tabindex="-1">Chat transcript</h2>
+                <p id="quality-interaction" class="hint"></p>
+                <p id="quality-transcript-empty" class="hint" hidden>No messages are available for this chat.</p>
+                <ol id="quality-messages" class="chat-messages" aria-label="Chat transcript messages" tabindex="0"></ol>
+              </section>
+              <section class="panel stack" aria-labelledby="quality-evaluation-title">
+                <h2 id="quality-evaluation-title">Evaluation</h2>
+                <div class="stack" id="quality-result" hidden>
+                  <div class="work-heading"><strong id="quality-score" class="quality-score"></strong></div>
+                  <p id="quality-score-details" class="hint"></p>
+                  <p id="quality-result-status" class="hint"></p>
+                  <ul id="quality-result-answers" class="quality-answers"></ul>
+                </div>
+                <div class="stack" id="quality-grading" hidden>
+                  <form id="quality-rubric-form" class="form-stack" method="post">
+                    <p id="quality-rubric-status" class="hint"></p>
+                    <label>Scorecard <select name="scorecardId" required></select></label>
+                    <label>Scorecard version <input name="version" type="number" min="1" step="1" required></label>
+                    <button class="secondary" type="submit" disabled>Load scorecard version</button>
+                  </form>
+                  <form id="quality-grade-form" class="form-stack" method="post" hidden>
+                    <h3 id="quality-rubric-title"></h3>
+                    <div class="stack" id="quality-grade-questions"></div>
+                    <button type="submit">Submit evaluation</button>
+                  </form>
+                </div>
+              </section>
+            </div>
+          </div>
+          <div class="columns" id="quality-scorecards" hidden>
+            <div class="stack">
+              <form id="quality-library-form" class="panel form-stack" method="post">
+                <h2>Scorecard library</h2>
+                <p id="quality-library-status" class="hint" role="status"></p>
+                <label>Saved scorecard <select name="scorecardId" required></select></label>
+                <button class="secondary" type="submit" disabled>Open scorecard</button>
+                <button class="secondary" id="quality-new" type="button">New scorecard</button>
+              </form>
+              <form id="quality-version-form" class="panel form-stack" method="post" hidden>
+                <h2>Prior versions</h2>
+                <label>Version <input name="number" type="number" min="1" step="1" required></label>
+                <button class="secondary" type="submit">View saved version</button>
+                <div id="quality-version-view" hidden>
+                  <h3 id="quality-version-title"></h3>
+                  <ul id="quality-version-questions" class="quality-answers"></ul>
+                </div>
+              </form>
+            </div>
+            <form id="quality-editor-form" class="panel form-stack" method="post">
+              <h2 id="quality-editor-title" tabindex="-1">New scorecard</h2>
+              <label>Scorecard name <input name="name" maxlength="120" required></label>
+              <p class="hint">Each Yes or No question has a point weight. The score is calculated when an evaluation is submitted.</p>
+              <div id="quality-edit-questions" class="stack"></div>
+              <div class="actions">
+                <button class="secondary" type="button" id="quality-add-question">Add question</button>
+                <button type="submit" id="quality-save-card">Create scorecard</button>
+              </div>
+            </form>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+</body>
+</html>

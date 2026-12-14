@@ -3,8 +3,10 @@ package voice
 
 import (
 	"context"
+	"crypto/cipher"
 	"database/sql"
 	"errors"
+	"fmt"
 	"log"
 	"time"
 
@@ -22,7 +24,15 @@ var (
 	ErrGenerationBusy = errors.New("voice generation requires reconciliation")
 )
 
-type Store struct{ db *sql.DB }
+// Both native legs schedule MediaLimit from their own arrival, before parking.
+// Keep the existing one-second delivery allowance at the earlier native cutoff.
+var nativeBridgeCutoff = fmt.Sprintf(`least(coalesce(c.media_deadline,c.deadline+interval '%d seconds'),m.station_deadline+interval '%d seconds')+interval '1 second'`,
+	int((voicewire.MediaLimit-voicewire.ParkLimit)/time.Second), int((voicewire.MediaLimit-voicewire.StationParkLimit)/time.Second))
+
+type Store struct {
+	db        *sql.DB
+	voicemail cipher.AEAD
+}
 
 func New(db *sql.DB) *Store { return &Store{db: db} }
 
@@ -99,8 +109,26 @@ func receiveFact(ctx context.Context, tx *sql.Tx, b binding, enabled bool, event
 		return "", err
 	}
 	if retired.Valid {
+		if !opened.Valid || event.At.Before(opened.Time.Add(-maxClockLead)) {
+			return "retired", nil
+		}
 		if event.Kind == "end" {
+			var held bool
+			err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT FROM v2_voice.calls c
+				JOIN v2_voice.media_attempts m ON m.tenant_id=c.tenant_id AND m.binding=c.binding AND m.call_id=c.id
+				WHERE c.tenant_id=$1 AND c.binding=$2 AND c.observation=$3 AND c.id=$4 AND c.state='parked'
+				  AND m.finished_at IS NULL AND (m.dispatched_at IS NOT NULL OR m.station_ended_at IS NOT NULL))`,
+				b.tenant, b.id, event.Observation, event.CallID()).Scan(&held)
+			if err != nil {
+				return "", err
+			}
+			if held {
+				return "retired", endCall(ctx, tx, b, event)
+			}
 			return "retired", recordEnd(ctx, tx, b, event)
+		}
+		if event.Kind == "station_end" {
+			return "retired", endStation(ctx, tx, b, event)
 		}
 		return "retired", nil
 	}
@@ -129,13 +157,22 @@ func receiveFact(ctx context.Context, tx *sql.Tx, b binding, enabled bool, event
 	}
 	switch event.Kind {
 	case "end":
-		return "accepted", endCall(ctx, tx, b, event)
+		if err := endCall(ctx, tx, b, event); err != nil {
+			return "", err
+		}
+		return "accepted", recordCallbackInboundEnd(ctx, tx, b, event)
 	case "station":
 		return bindStation(ctx, tx, b, event, now)
 	case "station_end":
 		return "accepted", endStation(ctx, tx, b, event)
-	case "bridged":
+	case "bridged", "transfer_bridged":
 		return bridgeProof(ctx, tx, b, event)
+	case "transfer_released":
+		return releaseTransfer(ctx, tx, b, event, now)
+	case "held", "resumed":
+		return confirmHold(ctx, tx, b, event)
+	case "workflow_effect", "workflow_armed":
+		return confirmWorkflowEffect(ctx, tx, b, event)
 	}
 	deadline := event.At.Add(voicewire.ParkLimit)
 	if !deadline.After(now) {
@@ -166,8 +203,12 @@ func retire(ctx context.Context, tx *sql.Tx, b binding, observation string) erro
 	if err != nil {
 		return err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT id FROM v2_voice.calls WHERE
-		tenant_id=$1 AND binding=$2 AND observation=$3 AND state IN ('parked','bridged')`, b.tenant, b.id, observation)
+	rows, err := tx.QueryContext(ctx, `SELECT c.id FROM v2_voice.calls c WHERE
+		c.tenant_id=$1 AND c.binding=$2 AND c.observation=$3 AND c.state IN ('parked','bridged')
+		AND NOT EXISTS (SELECT FROM v2_voice.transfers t WHERE t.tenant_id=c.tenant_id AND t.call_id=c.id AND t.finished_at IS NULL)
+		AND NOT (c.state='parked' AND EXISTS (SELECT FROM v2_voice.media_attempts m
+		  WHERE m.tenant_id=c.tenant_id AND m.binding=c.binding AND m.call_id=c.id AND m.finished_at IS NULL
+		    AND (m.dispatched_at IS NOT NULL OR m.station_ended_at IS NOT NULL)))`, b.tenant, b.id, observation)
 	if err != nil {
 		return err
 	}
@@ -212,23 +253,61 @@ func endCall(ctx context.Context, tx *sql.Tx, b binding, event voicewire.Event) 
 	if err != nil {
 		return err
 	}
+	var outcome string
+	err = tx.QueryRowContext(ctx, `SELECT CASE
+	  WHEN $5::timestamptz<c.deadline-($7::double precision * interval '1 second') THEN ''
+	  WHEN c.state='parked' AND m.station_ended_at IS NOT NULL
+	       AND ($5::timestamptz>m.station_ended_at OR m.station_settle_at<=clock_timestamp()) THEN 'connection_failed'
+	  WHEN c.state='parked' AND m.dispatched_at IS NOT NULL AND m.station_ended_at IS NULL
+	       AND `+nativeBridgeCutoff+`<=clock_timestamp() THEN 'bridge_unconfirmed'
+	  ELSE $6::text END FROM v2_voice.calls c
+	  LEFT JOIN v2_voice.media_attempts m ON m.tenant_id=c.tenant_id AND m.binding=c.binding AND m.call_id=c.id AND m.visit=c.visit AND m.finished_at IS NULL
+	  WHERE c.tenant_id=$1 AND c.binding=$2 AND c.observation=$3 AND c.id=$4`,
+		b.tenant, b.id, event.Observation, id, event.At, event.Reason, voicewire.ParkLimit.Seconds()).Scan(&outcome)
+	if errors.Is(err, sql.ErrNoRows) {
+		// A different observation can report an End for the original native ID.
+		// The receipt belongs to this observation, but the call does not.
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if outcome == "" {
+		return nil
+	}
 	if err := recordEnd(ctx, tx, b, event); err != nil {
 		return err
 	}
-	return closeCall(ctx, tx, b, event.Observation, id, event.Reason)
+	return closeCall(ctx, tx, b, event.Observation, id, outcome)
 }
 
 func closeCall(ctx context.Context, tx *sql.Tx, b binding, observation, id, outcome string) error {
 	var interaction sql.NullString
 	var wasBridged bool
-	err := tx.QueryRowContext(ctx, `UPDATE v2_voice.calls SET state='closed',closed_at=clock_timestamp(),outcome=$5
-		WHERE tenant_id=$1 AND binding=$2 AND observation=$3 AND id=$4 AND state IN ('parked','bridged')
-		RETURNING interaction_id,media_deadline IS NOT NULL`, b.tenant, b.id, observation, id, outcome).
+	err := tx.QueryRowContext(ctx, `WITH prior AS (
+		SELECT id,state FROM v2_voice.calls WHERE tenant_id=$1 AND binding=$2 AND observation=$3 AND id=$4
+		AND state IN ('parked','bridged')
+	) UPDATE v2_voice.calls c SET state='closed',closed_at=clock_timestamp(),outcome=$5
+		FROM prior WHERE c.tenant_id=$1 AND c.id=prior.id
+		RETURNING c.interaction_id,prior.state='bridged'`, b.tenant, b.id, observation, id, outcome).
 		Scan(&interaction, &wasBridged)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE v2_voice.transfers SET finished_at=clock_timestamp()
+		WHERE tenant_id=$1 AND call_id=$2 AND finished_at IS NULL`, b.tenant, id); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE v2_voice.hold_requests h SET resolution='superseded'
+		FROM v2_voice.media_attempts m WHERE h.tenant_id=$1 AND m.tenant_id=h.tenant_id AND m.id=h.attempt_id
+		AND m.call_id=$2 AND h.resolution IS NULL`, b.tenant, id); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE v2_voice.workflow_runs SET status='interrupted'
+		WHERE tenant_id=$1 AND binding=$2 AND call_id=$3 AND status='running'`, b.tenant, b.id, id); err != nil {
 		return err
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE v2_voice.media_attempts SET finished_at=clock_timestamp()
@@ -238,6 +317,10 @@ func closeCall(ctx context.Context, tx *sql.Tx, b binding, observation, id, outc
 	}
 	if wasBridged && interaction.Valid {
 		return routing.WrapVoice(ctx, tx, b.tenant, interaction.String, outcome != "interrupted")
+	}
+	if interaction.Valid {
+		_, err = routing.CloseVoiceInteraction(ctx, tx, b.tenant, interaction.String, outcome)
+		return err
 	}
 	_, err = routing.CloseVoice(ctx, tx, b.tenant, id, outcome)
 	return err
@@ -308,20 +391,32 @@ func (s *Store) sweep(ctx context.Context) error {
 }
 
 func advance(ctx context.Context, tx *sql.Tx, b binding) error {
-	var enabled, mediaEnabled bool
-	if err := tx.QueryRowContext(ctx, `SELECT enabled,media_enabled FROM v2_voice.bindings
-		WHERE generation=$1 AND tenant_id=$2`, b.id, b.tenant).Scan(&enabled, &mediaEnabled); err != nil {
+	var enabled, mediaEnabled, browserEnabled bool
+	if err := tx.QueryRowContext(ctx, `SELECT enabled,media_enabled,browser_enabled FROM v2_voice.bindings
+		WHERE generation=$1 AND tenant_id=$2`, b.id, b.tenant).Scan(&enabled, &mediaEnabled, &browserEnabled); err != nil {
 		return err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT c.id,c.observation,c.deadline,
-			NOT $3 OR coalesce(c.media_deadline,least(m.station_deadline,c.deadline),c.deadline) + interval '1 second' <= clock_timestamp() AS due,
-			m.id IS NOT NULL AND m.dispatched_at IS NULL
+	rows, err := tx.QueryContext(ctx, `WITH pending AS (
+		SELECT c.id,c.observation,c.deadline,c.state,c.interaction_id,
+		       m.station_ended_at IS NOT NULL AS station_ended,
+		       c.state='parked' AND m.dispatched_at IS NOT NULL AND m.confirmed_at IS NULL AS unconfirmed,
+		       m.id IS NOT NULL AND m.dispatched_at IS NULL AS waiting_station,
+		       EXISTS (SELECT FROM v2_voice.transfers t WHERE t.tenant_id=c.tenant_id AND t.call_id=c.id AND t.finished_at IS NULL) AS transferring,
+		       CASE WHEN c.state='bridged' THEN c.media_deadline+interval '1 second'
+		            WHEN m.station_settle_at IS NOT NULL THEN m.station_settle_at
+		            WHEN m.dispatched_at IS NOT NULL THEN `+nativeBridgeCutoff+`
+		            ELSE least(m.station_deadline,c.deadline)+interval '1 second' END AS cutoff
 		FROM v2_voice.calls c LEFT JOIN v2_voice.media_attempts m
-		  ON m.tenant_id=c.tenant_id AND m.call_id=c.id AND m.finished_at IS NULL
+		  ON m.tenant_id=c.tenant_id AND m.binding=c.binding AND m.call_id=c.id AND m.visit=c.visit AND m.finished_at IS NULL
 		WHERE c.tenant_id=$1 AND c.binding=$2 AND c.state IN ('parked','bridged')
-		  AND (NOT $3 OR coalesce(c.media_deadline,least(m.station_deadline,c.deadline),c.deadline) + interval '1 second' <= clock_timestamp()
-		    OR (c.state='parked' AND c.interaction_id IS NULL AND c.deadline > clock_timestamp() + interval '250 milliseconds'))
-		ORDER BY due DESC,c.deadline,c.id LIMIT 16`, b.tenant, b.id, enabled)
+	), work AS (
+		SELECT *,cutoff<=clock_timestamp() OR (NOT $3 AND NOT unconfirmed AND NOT station_ended AND NOT transferring) AS due
+		FROM pending
+	)
+	SELECT id,observation,deadline,due,waiting_station,unconfirmed,station_ended
+	FROM work WHERE due OR ($3 AND state='parked' AND interaction_id IS NULL AND deadline>clock_timestamp()+interval '250 milliseconds'
+	  AND NOT EXISTS(SELECT FROM v2_voice.workflow_runs r WHERE r.tenant_id=$1 AND r.call_id=work.id AND r.status<>'running'))
+	ORDER BY due DESC,deadline,id LIMIT 16`, b.tenant, b.id, enabled)
 	if err != nil {
 		return err
 	}
@@ -330,11 +425,14 @@ func advance(ctx context.Context, tx *sql.Tx, b binding) error {
 		deadline        time.Time
 		due             bool
 		waitingStation  bool
+		unconfirmed     bool
+		stationEnded    bool
 	}
 	var batch []work
 	for rows.Next() {
 		var item work
-		if err := rows.Scan(&item.id, &item.observation, &item.deadline, &item.due, &item.waitingStation); err != nil {
+		if err := rows.Scan(&item.id, &item.observation, &item.deadline, &item.due, &item.waitingStation,
+			&item.unconfirmed, &item.stationEnded); err != nil {
 			rows.Close()
 			return err
 		}
@@ -347,7 +445,12 @@ func advance(ctx context.Context, tx *sql.Tx, b binding) error {
 	for _, item := range batch {
 		if item.due {
 			outcome := "interrupted"
-			if enabled && item.waitingStation {
+			switch {
+			case item.stationEnded:
+				outcome = "connection_failed"
+			case item.unconfirmed:
+				outcome = "bridge_unconfirmed"
+			case enabled && item.waitingStation:
 				outcome = "connection_failed"
 			}
 			if err := closeCall(ctx, tx, b, item.observation, item.id, outcome); err != nil {
@@ -355,17 +458,21 @@ func advance(ctx context.Context, tx *sql.Tx, b binding) error {
 			}
 			continue
 		}
-		interaction, err := routing.EnqueueVoice(ctx, tx, b.tenant, b.queue, item.id, item.deadline, mediaEnabled)
+		handled, err := routePublishedVoice(ctx, tx, b, item.id, item.deadline, mediaEnabled, browserEnabled, nil)
+		if err != nil {
+			return err
+		}
+		if handled {
+			continue
+		}
+		interaction, err := routing.EnqueueVoice(ctx, tx, b.tenant, b.queue, item.id, item.deadline, mediaEnabled, browserEnabled)
 		if errors.Is(err, routing.ErrConflict) || errors.Is(err, routing.ErrNotFound) {
 			continue
 		}
 		if err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE v2_voice.calls SET interaction_id=$4
-			WHERE tenant_id=$1 AND binding=$2 AND id=$3 AND interaction_id IS NULL`,
-			b.tenant, b.id, item.id, interaction.ID)
-		if err != nil {
+		if err := attachVoiceInteraction(ctx, tx, b, item.id, interaction.ID); err != nil {
 			return err
 		}
 	}
@@ -395,7 +502,14 @@ func (s *Store) prune(ctx context.Context, after string) (string, error) {
 	for _, b := range bindings {
 		_, err := routing.InTenant(ctx, s.db, b.tenant, func(tx *sql.Tx) (struct{}, error) {
 			// Use bounded subqueries so cleanup cannot take over the tenant lock.
+			if err := routing.ExpireVoicemail(ctx, tx, b.tenant); err != nil {
+				return struct{}{}, err
+			}
 			for _, statement := range []string{
+				`UPDATE v2_voice.voicemail_assets SET sealed=NULL,purged_at=clock_timestamp()
+				  WHERE tenant_id=$1 AND binding=$2 AND id IN (SELECT id FROM v2_voice.voicemail_assets
+				    WHERE tenant_id=$1 AND binding=$2 AND expires_at<=clock_timestamp() AND purged_at IS NULL
+				    ORDER BY expires_at LIMIT 32)`,
 				`DELETE FROM v2_voice.receipts WHERE tenant_id=$1 AND binding=$2 AND event_id IN (
 					SELECT event_id FROM v2_voice.receipts WHERE tenant_id=$1 AND binding=$2
 					  AND received_at <= clock_timestamp()-interval '24 hours' ORDER BY received_at LIMIT 4096)`,
@@ -411,6 +525,10 @@ func (s *Store) prune(ctx context.Context, after string) (string, error) {
 				if _, err := tx.ExecContext(ctx, statement, b.tenant, b.id); err != nil {
 					return struct{}{}, err
 				}
+			}
+			if _, err := tx.ExecContext(ctx, `DELETE FROM v2_voice.voicemail_audit WHERE tenant_id=$1 AND ctid IN
+				(SELECT ctid FROM v2_voice.voicemail_audit WHERE tenant_id=$1 AND recorded_at<=clock_timestamp()-interval '7 days' LIMIT 1000)`, b.tenant); err != nil {
+				return struct{}{}, err
 			}
 			return struct{}{}, nil
 		})

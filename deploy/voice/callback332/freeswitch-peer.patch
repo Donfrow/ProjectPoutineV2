@@ -1,0 +1,133 @@
+diff --git a/src/freeswitch-guard.c b/src/freeswitch-guard.c
+index 67e5ae9..f158ee4 100644
+--- a/src/freeswitch-guard.c
++++ b/src/freeswitch-guard.c
+@@ -271,7 +271,8 @@ SWITCH_DECLARE(const char *) switch_poutine_callback_control(const char *command
+ 		/* Status is a fixed enum string. The API supplies the +OK prefix. */
+ 		result = p->bridge_status ? p->bridge_status : p->status;
+ 	} else if (p && !strcmp(command, "release")) {
+-		if (p->bridge_blocked && p->bridge_status && !strcmp(p->bridge_status, "bridge-waiting")) {
++		if (p->bridge_blocked && p->bridge_status &&
++			(!strcmp(p->bridge_status, "bridge-waiting") || !strcmp(p->bridge_status, "bridge-peer-waiting"))) {
+ 			p->bridge_blocked = 0;
+ 			p->bridge_status = "bridge-released";
+ 			result = "+OK bridge-released";
+diff --git a/src/freeswitch-bridge-guard.c b/src/freeswitch-bridge-guard.c
+index 31d7f5f..cedca34 100644
+--- a/src/freeswitch-bridge-guard.c
++++ b/src/freeswitch-bridge-guard.c
+@@ -66,6 +66,63 @@ SWITCH_DECLARE(int) switch_poutine_bridge_enter(const char *agent, const char *r
+ 	return result;
+ }
+ 
++/* The peer fixture pauses on the exact Agent session thread, so service one
++ * native Sofia signal before each bounded wait tick. Do not process private
++ * events or invoke any FreeSWITCH work under the permit lock. */
++SWITCH_DECLARE(int) switch_poutine_bridge_wait_peer(switch_core_session_t *session, const char *recipient)
++{
++	const char *agent = switch_core_session_get_uuid(session);
++	switch_channel_t *channel = switch_core_session_get_channel(session);
++	int native_thread = switch_core_session_in_thread(session) && !switch_channel_test_flag(channel, CF_SIGNAL_DATA);
++	cb_permit_t *p;
++	int protected, result = 0;
++	int64_t until, now;
++	const struct timespec check = {0, 5000000};
++
++	pthread_mutex_lock(&cb_lock);
++	p = cb_bridge_pair(agent, recipient, &protected);
++	if (protected && (!p || !p->bridge_scheduled || p->bridge_entered || p->bridge_committed)) {
++		result = -1;
++		goto done;
++	}
++	if (!p || p->bridge_blocked != 2) goto done;
++	result = -1;
++	if (!native_thread || p->revoked) {
++		p->revoked = 1;
++		p->bridge_denial = "bridge-denied-terminal";
++		goto done;
++	}
++	now = cb_time(CLOCK_MONOTONIC);
++	if (now < 0) {
++		p->revoked = 1;
++		p->bridge_denial = "bridge-denied-barrier";
++		goto done;
++	}
++	p->bridge_status = "bridge-peer-waiting";
++	until = now + 12 * CB_SECOND;
++	do {
++		int service_signal = !p->revoked;
++		pthread_mutex_unlock(&cb_lock);
++		if (service_signal) {
++			switch_ivr_parse_signal_data(session, SWITCH_FALSE, SWITCH_TRUE);
++		}
++		nanosleep(&check, NULL);
++		pthread_mutex_lock(&cb_lock);
++		now = cb_time(CLOCK_MONOTONIC);
++	} while (p->bridge_blocked == 2 && now >= 0 && now < until);
++	if (p->bridge_blocked || now < 0 || now >= until) {
++		p->revoked = 1;
++		p->bridge_denial = "bridge-denied-barrier";
++	} else if (p->revoked) {
++		p->bridge_denial = "bridge-denied-terminal";
++	} else {
++		result = 1;
++	}
++done:
++	pthread_mutex_unlock(&cb_lock);
++	return result;
++}
++
+ SWITCH_DECLARE(int) switch_poutine_bridge_wait(const char *agent, const char *recipient)
+ {
+ 	cb_permit_t *p;
+@@ -142,7 +199,7 @@ static const char *cb_bridge_request(const char *attempt, const char *mode)
+ {
+ 	cb_permit_t *p;
+ 	char agent[CB_UUID_SIZE], recipient[CB_UUID_SIZE];
+-	int blocked = !strcmp(mode, "block");
++	int blocked = !strcmp(mode, "peer-block") ? 2 : !strcmp(mode, "block");
+ 	const char *result = "-ERR unknown-permit";
+ 	if (!cb_uuid(attempt) || (!blocked && strcmp(mode, "ready"))) return "-ERR invalid-bridge";
+ 	pthread_mutex_lock(&cb_lock);
+diff --git a/src/switch_ivr_bridge.c b/src/switch_ivr_bridge.c
+index 231f91e..2002530 100644
+--- a/src/switch_ivr_bridge.c
++++ b/src/switch_ivr_bridge.c
+@@ -36,12 +36,15 @@ SWITCH_DECLARE(int) switch_poutine_bridge_protected(const char *agent, const cha
+ SWITCH_DECLARE(int) switch_poutine_bridge_schedule(const char *agent, const char *recipient, const char *attempt);
+ SWITCH_DECLARE(int) switch_poutine_bridge_enter(const char *agent, const char *recipient);
+ SWITCH_DECLARE(int) switch_poutine_bridge_wait(const char *agent, const char *recipient);
++SWITCH_DECLARE(int) switch_poutine_bridge_wait_peer(switch_core_session_t *session, const char *recipient);
+ SWITCH_DECLARE(void) switch_poutine_bridge_finish_denial(const char *agent, const char *recipient);
+ SWITCH_DECLARE(int) switch_poutine_bridge_commit(const char *agent, const char *recipient, int live_answered,
+ 	char attempt[37], int64_t *commit_utc);
+ 
+ static switch_status_t poutine_multi_threaded_bridge(switch_core_session_t *session, switch_core_session_t *peer_session,
+ 	switch_input_callback_function_t input_callback, void *session_data, void *peer_session_data, int poutine_path);
++static void poutine_clear_bridge_preparation(switch_channel_t *channel);
++static void abort_call(switch_channel_t *caller_channel, switch_channel_t *peer_channel);
+ #define DEFAULT_LEAD_FRAMES 10
+ 
+ static const switch_state_handler_table_t audio_bridge_peer_state_handlers;
+@@ -1214,6 +1217,21 @@ static switch_status_t uuid_bridge_on_soft_execute(switch_core_session_t *sessio
+ 
+ 		switch_core_session_reset(session, SWITCH_TRUE, SWITCH_TRUE);
+ 
++		{
++			const char *agent_uuid = switch_core_session_get_uuid(session);
++			const char *recipient_uuid = switch_core_session_get_uuid(other_session);
++			int peer_pause = switch_poutine_bridge_wait_peer(session, recipient_uuid);
++			if (peer_pause < 0 || (peer_pause > 0 &&
++				(!switch_channel_ready(channel) || !switch_channel_ready(other_channel) ||
++				 !switch_channel_test_flag(channel, CF_ANSWERED) || !switch_channel_test_flag(other_channel, CF_ANSWERED)))) {
++				poutine_clear_bridge_preparation(channel);
++				poutine_clear_bridge_preparation(other_channel);
++				abort_call(channel, other_channel);
++				switch_poutine_bridge_finish_denial(agent_uuid, recipient_uuid);
++				goto done;
++			}
++		}
++
+ 		if (switch_ivr_wait_for_answer(session, other_session) != SWITCH_STATUS_SUCCESS) {
+ 			if (switch_true(switch_channel_get_variable(channel, "uuid_bridge_continue_on_cancel"))) {
+ 				switch_channel_set_state(channel, CS_EXECUTE);

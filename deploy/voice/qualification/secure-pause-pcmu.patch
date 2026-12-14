@@ -1,0 +1,45 @@
+diff --git a/src/switch_ivr_async.c b/src/switch_ivr_async.c
+index ba80ea1..b8bcb22 100644
+--- a/src/switch_ivr_async.c
++++ b/src/switch_ivr_async.c
+@@ -1388,6 +1388,20 @@ static void record_helper_post_process(struct record_helper *rh, switch_core_ses
+ 
+ }
+ 
++/* The native recorder writes codec bytes. Linear zero is not PCMU silence. */
++static switch_bool_t fill_native_pcmu_recording_mask(const switch_frame_t *frame, unsigned char *silence, switch_size_t capacity)
++{
++	const switch_codec_implementation_t *impl = frame->codec ? frame->codec->implementation : NULL;
++
++	if (impl && impl->iananame && !strcmp(impl->iananame, "PCMU") && impl->ianacode == 0 &&
++		impl->samples_per_second == 8000 && impl->actual_samples_per_second == 8000 && impl->number_of_channels == 1) {
++		if (!frame->datalen || frame->datalen > capacity) return SWITCH_FALSE;
++		switch_core_gen_encoded_silence(silence, impl, frame->datalen);
++	}
++
++	return SWITCH_TRUE;
++}
++
+ static switch_bool_t record_callback(switch_media_bug_t *bug, void *user_data, switch_abc_type_t type)
+ {
+ 	switch_core_session_t *session = switch_core_media_bug_get_session(bug);
+@@ -1521,6 +1535,9 @@ static switch_bool_t record_callback(switch_media_bug_t *bug, void *user_data, s
+ 
+ 			nframe = switch_core_media_bug_get_native_read_frame(bug);
+ 			len = nframe->datalen;
++			if (mask && !fill_native_pcmu_recording_mask(nframe, null_data, sizeof(null_data))) {
++				return SWITCH_FALSE;
++			}
+ 
+ 			if (!rh->wready) {
+ 				unsigned char fill_data[SWITCH_RECOMMENDED_BUFFER_SIZE] = {0};
+@@ -1559,6 +1576,9 @@ static switch_bool_t record_callback(switch_media_bug_t *bug, void *user_data, s
+ 
+ 			nframe = switch_core_media_bug_get_native_write_frame(bug);
+ 			len = nframe->datalen;
++			if (mask && !fill_native_pcmu_recording_mask(nframe, null_data, sizeof(null_data))) {
++				return SWITCH_FALSE;
++			}
+ 
+ 			if (!rh->rready) {
+ 				unsigned char fill_data[SWITCH_RECOMMENDED_BUFFER_SIZE] = {0};

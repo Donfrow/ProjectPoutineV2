@@ -24,6 +24,8 @@ data:
             <load module="mod_dialplan_xml"/>
             <load module="mod_sofia"/>
             <load module="mod_event_socket"/>
+            <load module="mod_tone_stream"/>
+            <load module="mod_native_file"/>
           </modules>
         </configuration>
         <configuration name="event_socket.conf" description="Local ESL">
@@ -80,10 +82,14 @@ data:
             <condition field="destination_number" expression="^7003$">
               <action application="set" data="poutine_voice_observer=v2-admission"/>
               <action application="set" data="sip_copy_custom_headers=false"/>
+              <!-- DTMF events need the private operation marker from this channel. -->
+              <action application="verbose_events"/>
+              <action application="set" data="playback_terminators=none"/>
               <action application="set" data="hangup_after_bridge=true"/>
               <action application="set" data="park_timeout=20:ALLOTTED_TIMEOUT"/>
               <action application="answer"/>
               <action application="sched_hangup" data="+45 ALLOTTED_TIMEOUT"/>
+              <action application="set" data="max_session_transfers=2"/>
               <action application="park"/>
             </condition>
           </extension>
@@ -95,6 +101,17 @@ data:
               <action application="set" data="park_timeout=8:ALLOTTED_TIMEOUT"/>
               <action application="answer"/>
               <action application="sched_hangup" data="+45 ALLOTTED_TIMEOUT"/>
+              <action application="park"/>
+            </condition>
+          </extension>
+        </context>
+        <context name="voice-transfer">
+          <extension name="voice-private-cold-repark">
+            <condition field="${poutine_voice_observer}" expression="^v2-admission$" break="on-false"/>
+            <condition field="destination_number" expression="^7005$">
+              <action application="set" data="poutine_voice_observer=v2-transfer-park"/>
+              <action application="set" data="hangup_after_bridge=true"/>
+              <action application="set" data="park_timeout=8:ALLOTTED_TIMEOUT"/>
               <action application="park"/>
             </condition>
           </extension>
@@ -129,7 +146,7 @@ spec:
   template:
     metadata:
       labels: {app.kubernetes.io/name: voice-switch, projectpoutine.version: v2}
-      annotations: {projectpoutine.voice-media: 'v2'}
+      annotations: {projectpoutine.voice-media: 'v2', projectpoutine.browser-media: 'v1', projectpoutine.voice-transfer: 'v1', projectpoutine.browser-transfer: 'v1', projectpoutine.voice-hold: 'v1', projectpoutine.voice-ivr: 'v1', projectpoutine.voice-voicemail: 'v1', projectpoutine.voice-callback: 'v1'}
     spec:
       automountServiceAccountToken: false
       enableServiceLinks: false
@@ -190,6 +207,7 @@ spec:
           volumeMounts:
             - {name: config, mountPath: /voice-config, readOnly: true}
             - {name: runtime, mountPath: /voice-runtime}
+            - {name: capture, mountPath: /voice-capture}
         - name: voice-observer
           image: projectpoutine-v2/voice:resolve-local-digest
           imagePullPolicy: Never
@@ -224,15 +242,50 @@ spec:
           volumeMounts:
             - {name: observations, mountPath: /voice-observations}
             - {name: ingress-identity, mountPath: /voice-ingress-tls, readOnly: true}
+            - {name: capture, mountPath: /voice-capture}
+        - name: voice-browser
+          image: projectpoutine-v2/voice:resolve-local-digest
+          imagePullPolicy: Never
+          command: ["/opt/freeswitch/bin/browsermedia", "run"]
+          env:
+            - name: VOICE_BROWSER_ENABLED
+              valueFrom:
+                configMapKeyRef: {name: voice-route-config, key: browserEnabled, optional: true}
+            - name: VOICE_BINDING_GENERATION
+              valueFrom:
+                configMapKeyRef: {name: voice-route-config, key: generation, optional: true}
+            - name: VOICE_INGRESS_ADDRESS
+              valueFrom:
+                configMapKeyRef: {name: voice-route-config, key: ingressAddress, optional: true}
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            runAsGroup: 65534
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          readinessProbe:
+            exec: {command: ["/opt/freeswitch/bin/browsermedia", "health"]}
+            periodSeconds: 5
+            timeoutSeconds: 2
+          resources:
+            requests: {cpu: 25m, memory: 24Mi, ephemeral-storage: 4Mi}
+            limits: {cpu: 400m, memory: 96Mi, ephemeral-storage: 16Mi}
+          volumeMounts:
+            - {name: browser-identity, mountPath: /voice-browser-tls, readOnly: true}
       volumes:
         - name: config
           configMap: {name: voice-switch}
         - name: runtime
           emptyDir: {sizeLimit: 128Mi}
+        - name: capture
+          emptyDir: {medium: Memory, sizeLimit: 2Mi}
         - name: observations
           persistentVolumeClaim: {claimName: voice-observations}
         - name: ingress-identity
           secret: {secretName: voice-ingress-client, defaultMode: 288, optional: true}
+        - name: browser-identity
+          secret: {secretName: voice-ingress-browser, defaultMode: 288, optional: true}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

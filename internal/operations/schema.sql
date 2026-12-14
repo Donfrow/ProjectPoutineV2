@@ -42,6 +42,12 @@ DROP POLICY IF EXISTS operations_visible_interactions ON v2_routing.interactions
 CREATE POLICY operations_visible_interactions ON v2_routing.interactions AS RESTRICTIVE FOR SELECT TO v2_ops_supervisor
     USING (EXISTS (SELECT FROM v2_operations.supervisor_queues AS s
        WHERE s.tenant_id = interactions.tenant_id AND s.queue_id = interactions.queue_id));
+DROP POLICY IF EXISTS operations_visible_transfer_events ON v2_routing.outbox;
+CREATE POLICY operations_visible_transfer_events ON v2_routing.outbox AS RESTRICTIVE FOR SELECT TO v2_ops_supervisor
+    USING (event_kind IN ('interaction.voice_transfer_arrived', 'interaction.voice_transferred')
+        AND EXISTS (SELECT FROM v2_routing.interactions AS i WHERE i.tenant_id = outbox.tenant_id AND i.id = outbox.interaction_id));
+CREATE INDEX IF NOT EXISTS operations_supervisor_transfer_window ON v2_routing.outbox (tenant_id, occurred_at, interaction_id)
+    WHERE event_kind IN ('interaction.voice_transfer_arrived', 'interaction.voice_transferred');
 
 REVOKE ALL ON SCHEMA v2_operations FROM PUBLIC;
 REVOKE ALL ON ALL TABLES IN SCHEMA v2_operations FROM PUBLIC;
@@ -53,4 +59,5 @@ GRANT SELECT (tenant_id, id) ON v2_routing.queues TO v2_ops_scope;
 GRANT SELECT (tenant_id, id, name) ON v2_routing.queues TO v2_ops_supervisor;
 GRANT SELECT (tenant_id, queue_id, agent_id) ON v2_routing.queue_members TO v2_ops_supervisor;
 GRANT SELECT (tenant_id, agent_id, available) ON v2_routing.agent_state TO v2_ops_supervisor;
-GRANT SELECT (tenant_id, queue_id, state, enqueued_at, offer_expires_at, voice_deadline) ON v2_routing.interactions TO v2_ops_supervisor;
+GRANT SELECT (tenant_id, id, queue_id, state, enqueued_at, offer_expires_at, voice_deadline, work_kind) ON v2_routing.interactions TO v2_ops_supervisor;
+GRANT SELECT (tenant_id, interaction_id, event_kind, occurred_at) ON v2_routing.outbox TO v2_ops_supervisor;

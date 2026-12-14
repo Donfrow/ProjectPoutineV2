@@ -9,7 +9,7 @@ const adminSections = {
   interactions: ["Interactions", "Queue synthetic interactions and review their current state."],
   "local-sms": ["Local SMS", "Map signed local SMS fixtures to a queue."],
   dispositions: ["Dispositions", "Create optional completion codes for tenant agents."],
-  operations: ["Operations", "Manage Supervisor and Reporting accounts and queue access."],
+  operations: ["Operations", "Manage Supervisor, Reporting and Quality accounts and queue access."],
   workflows: ["Workflows", "Author, preview and publish a local workflow revision."],
   history: ["History", "Review the latest 50 routing events. New events can take a moment to appear."],
 };
@@ -23,6 +23,7 @@ const stateLabels = {
   abandoned: "Abandoned",
   voice_timed_out: "Call timed out",
   interrupted: "Call interrupted or unclassified",
+  transferred: "Transferred",
 };
 const eventLabels = new Map([
   ["interaction.enqueued", "Interaction queued"],
@@ -41,6 +42,8 @@ const eventLabels = new Map([
   ["interaction.voice_connect_failed", "Voice connection failed"],
   ["interaction.voice_wrap_unconfirmed", "Voice wrap-up started after loss of call status"],
   ["interaction.voice_end_requested", "Agent requested to end the call"],
+  ["interaction.voice_transferred", "Call transferred to another queue"],
+  ["interaction.voice_transfer_arrived", "Transferred call entered the queue"],
 ]);
 const historyTime = new Intl.DateTimeFormat(undefined, {
   year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit", timeZoneName: "short",
@@ -55,10 +58,28 @@ let session = null;
 let agentSnapshot = null;
 let agentFresh = false;
 let agentActionKey = "";
+let callbackReservation = null;
+let callbackReserveAttempt = null;
+let callbackCancelAttempt = null;
+let callbackBrowserAttempt = null;
+let callbackBrowserExpiry = null;
 let completionAttempt = null;
 let voiceAnswerAttempt = null;
 let voiceEndAttempt = null;
+let voiceHoldAttempt = null;
+let browserMute = null;
+let voiceTransferAttempt = null;
+let voiceTransferChoice = null;
+let voiceTransfer = null;
+let voiceTransferPoll = null;
+let viewedVoiceWork = null;
+let agentPollQueued = false;
+let browserVoice = null;
+let browserVoiceIssue = null;
+let browserRecovery = null;
 const voiceEndUncertainMessage = "Could not confirm the end call request. Retry the same request.";
+const voiceHoldUncertainMessage = "Could not confirm the hold request. Retry the same request.";
+const voiceHoldStates = new Set(["active", "holding", "held", "resuming"]);
 let dispositionChoiceRequired = false;
 let dispositionDirectory = { codes: [], groups: [], queues: [] };
 let dispositionAssignment = null;
@@ -68,12 +89,23 @@ let version = 0;
 let polling = false;
 let agentChat = null;
 let agentSMS = null;
+let agentVoicemail = null;
 let smsBindings = [];
 let smsQueues = [];
 let operations = null;
+let voicemailGrants = null;
 let supervisorRequest = 0;
 let supervisorPolling = false;
+let reportRequest = 0;
+const callbackLifecycle = {
+  supervisor: { request: 0, range: null },
+  reporting: { request: 0, range: null },
+};
 let quality = null;
+let qualityVoicemails = [];
+let qualityVoicemailReview = null;
+let qualityVoicemailRead = 0;
+let qualityVoicemailPolling = false;
 let adminPage = "agents";
 let workflowCatalog = null;
 let workflow = null;
@@ -81,6 +113,8 @@ let savedGraphText = "";
 const pendingWorkflowRuns = new Map();
 let workflowRuns = [];
 let workflowRunRead = 0;
+let workflowVoiceRunRead = 0;
+let activeWorkflowSynthetic = null;
 
 class RequestError extends Error {
   constructor(status, message, issues) {
@@ -131,6 +165,9 @@ function notice(message = "", error = false) {
 
 function show(page, moveFocus = false) {
   for (const id of pages) find(id).hidden = id !== page;
+  for (const role of Object.keys(callbackLifecycle)) {
+    if (page !== role) resetCallbackLifecycle(role);
+  }
   find("signout").hidden = page === "welcome";
   find("account-label").hidden = page === "welcome";
   if (moveFocus) find("main").focus();
@@ -155,12 +192,34 @@ function navigation(items) {
 }
 
 function welcome(moveFocus = false) {
+  stopBrowserRecovery();
+  stopBrowserVoice();
+  stopCallbackBrowser();
+  clearTimeout(callbackBrowserExpiry);
+  callbackBrowserExpiry = null;
+  browserVoiceIssue = null;
   operatorToken = "";
   session = null;
   agentSnapshot = null;
+  callbackReservation = null;
+  callbackReserveAttempt = null;
+  callbackCancelAttempt = null;
   voiceAnswerAttempt = null;
   voiceEndAttempt = null;
+  voiceHoldAttempt = null;
+  browserMute = null;
+  voiceTransferAttempt = null;
+  voiceTransferChoice = null;
+  voiceTransfer = null;
+  clearTimeout(voiceTransferPoll);
+  voiceTransferPoll = null;
+  find("work-voice-transfer").hidden = true;
+  find("work-voice-transfer-queue").textContent = "";
+  find("work-voice-transfer-result").textContent = "";
+  viewedVoiceWork = null;
+  agentPollQueued = false;
   find("work-voice-status").textContent = "";
+  find("work-voice-mic-status").textContent = "";
   find("work-voice-pairing").hidden = true;
   find("work-voice-station-code").textContent = "";
   agentFresh = false;
@@ -170,8 +229,10 @@ function welcome(moveFocus = false) {
   updateCompletionControls();
   setAgentChatWork(null);
   clearAgentSMS();
+  renderAgentVoicemail(null);
   version += 1;
   find("work-actions").replaceChildren();
+  renderAgentCallback();
   find("tenant-rows").replaceChildren();
   find("agent-rows").replaceChildren();
   find("queue-rows").replaceChildren();
@@ -183,6 +244,9 @@ function welcome(moveFocus = false) {
   find("history-table").hidden = true;
   find("history-status").textContent = "Refresh to load history.";
   operations = null;
+  voicemailGrants = null;
+  find("admin-voicemail-grants").reset();
+  updateVoicemailGrantControls();
   find("operations-people").replaceChildren();
   find("operations-queue-options").replaceChildren();
   find("operations-user-form").reset();
@@ -247,6 +311,11 @@ async function operation(action, control) {
     updateAgentSMSControls();
     updateWorkflowControls();
     updateQualityControls();
+    updateVoicemailGrantControls();
+    if (agentPollQueued && !polling) {
+      agentPollQueued = false;
+      void pollAgent();
+    }
   }
 }
 
@@ -540,6 +609,10 @@ function renderOperations(data) {
   const select = find("operations-scope-form").elements.supervisorId;
   fillSelect(select, people.filter((person) => person.role === "supervisor"), name, "a supervisor");
   renderOperationsScope();
+  const grant = find("admin-voicemail-grants");
+  fillSelect(grant.elements.reviewerId, people.filter((person) => person.role === "quality"), name, "a reviewer");
+  fillSelect(grant.elements.queueId, data.queues ?? [], (queue) => queue.name, "a queue");
+  updateVoicemailGrantControls();
 }
 
 function renderOperationsScope() {
@@ -571,6 +644,35 @@ function renderOperationsScope() {
 
 async function refreshOperations() {
   renderOperations(await request("/api/admin/operations"));
+  voicemailGrants = null;
+  updateVoicemailGrantControls();
+  try {
+    const { grants } = await request("/api/admin/voicemail/quality-queues");
+    voicemailGrants = Array.isArray(grants) ? grants : null;
+  } catch (error) {
+    if (error.status === 401) throw error;
+  }
+  updateVoicemailGrantControls();
+}
+
+function voicemailGrantExists(reviewerId, queueId) {
+  return voicemailGrants?.some((grant) => grant.reviewerId === reviewerId && grant.queueId === queueId);
+}
+
+function updateVoicemailGrantControls() {
+  const form = find("admin-voicemail-grants");
+  const reviewer = form.elements.reviewerId.value;
+  const queue = form.elements.queueId.value;
+  const canEdit = Array.isArray(voicemailGrants) && reviewer && queue && session?.role === "admin";
+  const granted = canEdit && voicemailGrantExists(reviewer, queue);
+  const button = form.querySelector("button[type=submit]");
+  button.disabled = busy || !canEdit;
+  button.textContent = granted ? "Revoke access" : "Grant access";
+  find("admin-voicemail-grants-status").textContent = voicemailGrants === null && operations
+    ? "Voicemail review access is unavailable. Refresh to try again."
+    : !canEdit ? "Choose a reviewer and a queue."
+    : granted ? "This reviewer can access completed voicemail in the selected queue."
+    : "This reviewer has no voicemail access in the selected queue.";
 }
 
 function duration(value) {
@@ -581,7 +683,129 @@ function duration(value) {
   return (minutes ? minutes + " min " : "") + seconds + " sec";
 }
 
+function clearCallbackLifecycleMetrics(panel, message = "") {
+  panel.querySelector("[data-callback-metrics]").hidden = true;
+  for (const element of panel.querySelectorAll("[data-callback-value], [data-callback-window], [data-callback-freshness]")) {
+    element.textContent = "";
+  }
+  panel.querySelector("[data-callback-status]").textContent = message;
+}
+
+function resetCallbackLifecycle(role, keepQueue = false) {
+  const state = callbackLifecycle[role];
+  state.request += 1;
+  state.range = null;
+  const panel = find(`${role}-callback-lifecycle`);
+  const select = find(`${role}-callback-queue`);
+  clearCallbackLifecycleMetrics(panel);
+  panel.hidden = true;
+  select.disabled = true;
+  if (!keepQueue) select.replaceChildren();
+}
+
+function currentCallbackLifecycleRead(role, account, requested) {
+  return session === account && account?.role === role && !document.hidden && callbackLifecycle[role].request === requested;
+}
+
+function renderCallbackLifecycle(panel, data, range) {
+  const from = new Date(data?.from);
+  const to = new Date(data?.to);
+  const asOf = new Date(data?.asOf);
+  const values = {
+    waiting: data?.current?.waiting,
+    deferredNow: data?.current?.deferred,
+    deferred: data?.window?.deferred,
+    resumed: data?.window?.resumed,
+    verifiedPickups: data?.window?.verifiedPickups,
+    verifiedCompletions: data?.window?.verifiedCompletions,
+  };
+  if (typeof data?.queue?.name !== "string" || !data.queue.name || typeof data.asOf !== "string" ||
+      !Number.isFinite(asOf.getTime()) || from.getTime() !== Date.parse(range.from) || to.getTime() !== Date.parse(range.to) ||
+      Object.values(values).some(value => !Number.isSafeInteger(value) || value < 0)) {
+    throw new RequestError(0, "Callback activity is unavailable.");
+  }
+  const count = new Intl.NumberFormat();
+  for (const [field, value] of Object.entries(values)) {
+    panel.querySelector(`[data-callback-value="${field}"]`).textContent = count.format(value);
+  }
+  panel.querySelector("[data-callback-window]").textContent = utcTime.format(from) + " inclusive to " + utcTime.format(to) + " exclusive";
+  panel.querySelector("[data-callback-freshness]").textContent = "Snapshot at " + utcTime.format(asOf) + ".";
+  panel.querySelector("[data-callback-status]").textContent = "";
+  panel.querySelector("[data-callback-metrics]").hidden = false;
+}
+
+function callbackLifecycleUnavailable(role, panel, error) {
+  if (error.status === 401) {
+    welcome(true);
+    notice("Your access has ended. Sign in again.", true);
+    return;
+  }
+  const unavailable = error.status === 403 || error.status === 404;
+  clearCallbackLifecycleMetrics(panel, unavailable ? "This queue is no longer available." : "Callback activity is unavailable. Refresh to try again.");
+  if (unavailable) {
+    const select = find(`${role}-callback-queue`);
+    select.options[select.selectedIndex]?.remove();
+    select.value = "";
+    select.disabled = select.options.length <= 1;
+  }
+}
+
+async function loadCallbackLifecycleQueue(role, account, requested, range, queueId) {
+  const panel = find(`${role}-callback-lifecycle`);
+  const query = new URLSearchParams({ queueId, ...range });
+  try {
+    const data = await request(`/api/${role}/callbacks?${query}`, undefined, undefined, 4000);
+    if (currentCallbackLifecycleRead(role, account, requested)) renderCallbackLifecycle(panel, data, range);
+  } catch (error) {
+    if (currentCallbackLifecycleRead(role, account, requested)) callbackLifecycleUnavailable(role, panel, error);
+  }
+}
+
+async function refreshCallbackLifecycle(role, enabled, range) {
+  if (!enabled || session?.role !== role) {
+    resetCallbackLifecycle(role);
+    return;
+  }
+  const account = session;
+  const state = callbackLifecycle[role];
+  const requested = ++state.request;
+  const panel = find(`${role}-callback-lifecycle`);
+  const select = find(`${role}-callback-queue`);
+  state.range = range;
+  panel.hidden = false;
+  if (select.disabled) panel.querySelector("[data-callback-status]").textContent = "Loading queues.";
+  try {
+    const { queues } = await request(`/api/${role}/callback-queues`, undefined, undefined, 4000) ?? {};
+    if (!currentCallbackLifecycleRead(role, account, requested)) return;
+    if (!Array.isArray(queues) || queues.some(queue => typeof queue?.id !== "string" || !queue.id || typeof queue.name !== "string" || !queue.name)) {
+      throw new RequestError(0, "Could not load callback queues.");
+    }
+    const selected = select.value;
+    const hadQueues = select.options.length > 1;
+    const previous = Array.from(select.options).slice(1);
+    if (previous.length !== queues.length || !select.options.length || queues.some((queue, index) =>
+      queue.id !== previous[index]?.value || queue.name !== previous[index]?.textContent)) {
+      fillSelect(select, queues, queue => queue.name, "a queue");
+    }
+    if (!selected && !hadQueues && queues.length === 1) select.value = queues[0].id;
+    select.disabled = queues.length === 0;
+    if (!select.value) {
+      clearCallbackLifecycleMetrics(panel, selected ? "This queue is no longer available." :
+        queues.length ? "Choose a queue to view callbacks." : "No callback queues are available.");
+      return;
+    }
+    if (select.value !== selected) clearCallbackLifecycleMetrics(panel, "Loading callbacks.");
+    await loadCallbackLifecycleQueue(role, account, requested, range, select.value);
+  } catch (error) {
+    if (!currentCallbackLifecycleRead(role, account, requested)) return;
+    select.replaceChildren();
+    select.disabled = true;
+    callbackLifecycleUnavailable(role, panel, error);
+  }
+}
+
 function clearSupervisor(message) {
+  resetCallbackLifecycle("supervisor");
   find("supervisor-queues").replaceChildren();
   find("supervisor-agents").replaceChildren();
   find("supervisor-freshness").textContent = "";
@@ -602,6 +826,8 @@ function renderSupervisor(data) {
   setRows("supervisor-queues", queues, (queue) => [
     queue.name, queue.pending, queue.offered, queue.connecting, queue.active, queue.wrapUp,
     queue.pending ? duration(queue.oldestWaitSeconds) : "—",
+    queue.transferArrivals24h ?? "—", queue.transferOuts24h ?? "—",
+    queue.voicemailWaiting ?? "—", queue.voicemailHandling ?? "—",
   ], "You have no queues assigned.");
   setRows("supervisor-agents", agents, (agent) => {
     const state = document.createElement("span");
@@ -621,7 +847,14 @@ async function refreshSupervisor() {
   const account = session;
   try {
     const data = await request("/api/supervisor", undefined, undefined, 4000);
-    if (supervisorRequest === requested && account === session && !document.hidden) renderSupervisor(data);
+    if (supervisorRequest !== requested || account !== session || document.hidden) return;
+    renderSupervisor(data);
+    const to = Date.parse(data?.asOf);
+    if (data?.callbackLifecycle === true && Number.isFinite(to) && data.queues?.length) {
+      await refreshCallbackLifecycle("supervisor", true, { from: new Date(to - dayMillis).toISOString(), to: new Date(to).toISOString() });
+    } else {
+      resetCallbackLifecycle("supervisor");
+    }
   } catch (error) {
     if (supervisorRequest !== requested || account !== session) return;
     clearSupervisor("Queue activity is unavailable. Refresh to try again.");
@@ -647,6 +880,8 @@ async function pollSupervisor() {
 const dayMillis = 24 * 60 * 60 * 1000;
 
 function resetReport() {
+  reportRequest += 1;
+  resetCallbackLifecycle("reporting");
   const instant = new Date();
   const today = Date.UTC(instant.getUTCFullYear(), instant.getUTCMonth(), instant.getUTCDate());
   const form = find("report-form");
@@ -654,10 +889,13 @@ function resetReport() {
   form.elements.to.value = new Date(today + dayMillis).toISOString().slice(0, 10);
   find("report-data").hidden = true;
   for (const id of ["report-status", "report-entered", "report-completed", "report-abandoned", "report-voice-timeout",
-    "report-voice-interrupted", "report-window", "report-freshness"]) {
+    "report-voice-interrupted", "report-queue-visits", "report-transfer-arrivals", "report-transfer-outs", "report-window", "report-freshness",
+    "report-live-voice-pickups", "report-voicemail-entered", "report-voicemail-accepted", "report-voicemail-completed"]) {
     find(id).textContent = "";
   }
   find("report-duration-rows").replaceChildren();
+  find("report-queue-rows").replaceChildren();
+  find("report-queues-limit").hidden = true;
 }
 
 function renderReport(data) {
@@ -667,6 +905,17 @@ function renderReport(data) {
   find("report-abandoned").textContent = Number.isFinite(data.abandoned) ? formatter.format(data.abandoned) : "Unavailable";
   find("report-voice-timeout").textContent = formatter.format(data.voiceTimedOut);
   find("report-voice-interrupted").textContent = formatter.format(data.voiceInterrupted);
+  for (const [id, value] of [
+    ["report-queue-visits", data.queueVisits],
+    ["report-transfer-arrivals", data.transferArrivals],
+    ["report-transfer-outs", data.transferOuts],
+    ["report-live-voice-pickups", data.liveVoicePickups],
+    ["report-voicemail-entered", data.voicemailEntered],
+    ["report-voicemail-accepted", data.voicemailAccepted],
+    ["report-voicemail-completed", data.voicemailCompleted],
+  ]) {
+    find(id).textContent = Number.isFinite(value) ? formatter.format(value) : "Unavailable";
+  }
   find("report-window").textContent =
     utcTime.format(new Date(data.from)) + " inclusive to " + utcTime.format(new Date(data.to)) + " exclusive";
   setRows("report-duration-rows", [
@@ -674,6 +923,12 @@ function renderReport(data) {
     ["Elapsed handling", data.handling],
     ["Wrap-up", data.wrapUp],
   ], ([name, metric]) => [name, duration(metric.averageSeconds), formatter.format(metric.measured)], "No duration data is available.");
+  const measure = (metric) => duration(metric.averageSeconds) + " (" + formatter.format(metric.measured) + ")";
+  setRows("report-queue-rows", data.queues ?? [], (queue) => [
+    queue.name, formatter.format(queue.visits), formatter.format(queue.transferArrivals), formatter.format(queue.transferOuts),
+    formatter.format(queue.pickups), measure(queue.wait), measure(queue.handling), measure(queue.wrapUp),
+  ], "No queue activity in this window.");
+  find("report-queues-limit").hidden = !data.queuesTruncated;
   const latest = data.latestReceivedAt
     ? " Latest event received " + utcTime.format(new Date(data.latestReceivedAt)) + "."
     : " No routing events have reached reporting.";
@@ -683,6 +938,9 @@ function renderReport(data) {
 }
 
 async function runReport() {
+  const requested = ++reportRequest;
+  const account = session;
+  resetCallbackLifecycle("reporting", true);
   const form = find("report-form");
   const fromDay = form.elements.from.value;
   const toDay = form.elements.to.value;
@@ -697,8 +955,11 @@ async function runReport() {
   try {
     const query = new URLSearchParams({ from, to });
     const data = await request("/api/reporting?" + query);
-    if (fromDay === form.elements.from.value && toDay === form.elements.to.value) renderReport(data);
+    if (requested !== reportRequest || account !== session || fromDay !== form.elements.from.value || toDay !== form.elements.to.value) return;
+    renderReport(data);
+    await refreshCallbackLifecycle("reporting", data?.callbackLifecycle === true, { from, to });
   } catch (error) {
+    if (requested !== reportRequest || account !== session) return;
     find("report-status").textContent = "The report could not load. Run the report to try again.";
     throw error;
   }
@@ -708,11 +969,13 @@ const qualityPath = "/api/quality";
 const questionLimit = 50;
 const qualityPages = {
   reviews: ["Chat reviews", "Review completed web chats and record an evaluation."],
+  voicemails: ["Voicemail reviews", "Listen to completed recordings from the queues you can review."],
   scorecards: ["Scorecards", "Create weighted scorecards and review their saved versions."],
 };
 
 function resetQuality() {
   quality = { page: "reviews", items: [], cards: [], evidence: null, card: null, rubric: null };
+  resetQualityVoicemails();
   for (const id of ["quality-evidence-form", "quality-library-form", "quality-rubric-form"]) {
     find(id).reset();
     find(id).querySelector("select").replaceChildren();
@@ -751,11 +1014,12 @@ function showQualityPage(page, focus = false) {
     else button.removeAttribute("aria-current");
   }
   if (page !== "reviews") clearQualityEvidence();
+  if (page !== "voicemails") resetQualityVoicemails();
   if (focus) find("quality-title").focus();
 }
 
 function updateQualityControls() {
-  for (const id of ["quality-evidence-form", "quality-rubric-form", "quality-library-form"]) {
+  for (const id of ["quality-evidence-form", "quality-rubric-form", "quality-library-form", "quality-voicemail-form"]) {
     const form = find(id);
     form.querySelector("button[type=submit]").disabled = busy || form.querySelector("select").options.length < 2;
   }
@@ -797,6 +1061,10 @@ function showQualityCards(data) {
 
 async function refreshQuality() {
   const page = quality.page;
+  if (page === "voicemails") {
+    await refreshQualityVoicemails();
+    return;
+  }
   try {
     if (page === "reviews") {
       find("quality-review-status").textContent = "Loading completed chats.";
@@ -813,6 +1081,116 @@ async function refreshQuality() {
       "Could not load this workspace. Refresh to try again.";
     throw error;
   }
+}
+
+function unloadVoicemailAudio(audio) {
+  if (!audio.hasAttribute("src")) return;
+  audio.pause();
+  audio.removeAttribute("src");
+  audio.load();
+}
+
+function clearQualityVoicemailReview() {
+  clearTimeout(qualityVoicemailReview?.timer);
+  qualityVoicemailReview = null;
+  const audio = find("quality-voicemail-audio");
+  const hadFocus = document.activeElement === audio;
+  unloadVoicemailAudio(audio);
+  find("quality-voicemail-evidence").hidden = true;
+  find("quality-voicemail-meta").textContent = "";
+  if (hadFocus && !document.hidden && session?.role === "quality" && quality?.page === "voicemails") {
+    find("quality-voicemail-form").elements.interactionId.focus();
+  }
+}
+
+function resetQualityVoicemails() {
+  qualityVoicemailRead += 1;
+  qualityVoicemails = [];
+  clearQualityVoicemailReview();
+  find("quality-voicemail-form").reset();
+  find("quality-voicemail-form").elements.interactionId.replaceChildren();
+  find("quality-voicemail-status").textContent = "";
+}
+
+async function refreshQualityVoicemails(background = false) {
+  if (session?.role !== "quality" || quality?.page !== "voicemails" || document.hidden) return;
+  const account = session;
+  const reading = ++qualityVoicemailRead;
+  const currentRead = () => reading === qualityVoicemailRead && session === account &&
+    quality?.page === "voicemails" && !document.hidden;
+  const status = find("quality-voicemail-status");
+  if (!background) status.textContent = "Loading completed voicemails.";
+  try {
+    const data = await request("/api/quality/voicemails", undefined, undefined, 2500);
+    if (!currentRead()) return;
+    const items = (data.items ?? []).filter((item) => typeof item.id === "string" &&
+      Number.isFinite(Date.parse(item.recordedAt)) && Date.parse(item.expiresAt) > Date.now());
+    const sameItems = items.length === qualityVoicemails.length && items.every((item, index) => {
+      const prior = qualityVoicemails[index];
+      return item.id === prior.id && item.queueId === prior.queueId && item.queueName === prior.queueName &&
+        item.recordedAt === prior.recordedAt && item.expiresAt === prior.expiresAt;
+    });
+    qualityVoicemails = items;
+    if (!sameItems) fillSelect(find("quality-voicemail-form").elements.interactionId, items, (item) =>
+      historyTime.format(new Date(item.recordedAt)) + " · " + (item.queueName || item.queueId) + " · " + item.id, "a completed voicemail");
+    if (qualityVoicemailReview && !items.some((item) => item.id === qualityVoicemailReview.id &&
+        item.expiresAt === qualityVoicemailReview.expiresAt && item.queueId === qualityVoicemailReview.queueId)) {
+      clearQualityVoicemailReview();
+    }
+    const message = items.length ? "" : "No completed voicemails are available.";
+    if (status.textContent !== message) status.textContent = message;
+    updateQualityControls();
+  } catch (error) {
+    if (!currentRead()) return;
+    resetQualityVoicemails();
+    updateQualityControls();
+    status.textContent = "Voicemail access could not be confirmed. Refresh to try again.";
+    if (!background || error.status === 401) throw error;
+  }
+}
+
+async function pollQualityVoicemails() {
+  if (busy || qualityVoicemailPolling || document.hidden || session?.role !== "quality" || quality?.page !== "voicemails") return;
+  qualityVoicemailPolling = true;
+  try {
+    await refreshQualityVoicemails(true);
+  } catch (error) {
+    if (error.status === 401) {
+      welcome(true);
+      notice("Your access has ended. Sign in again.", true);
+    }
+  } finally {
+    qualityVoicemailPolling = false;
+  }
+}
+
+function openQualityVoicemail(id) {
+  const item = qualityVoicemails.find((candidate) => candidate.id === id);
+  if (!item || session?.role !== "quality" || quality?.page !== "voicemails" || document.hidden) return;
+  const remaining = Date.parse(item.expiresAt) - Date.now();
+  if (!(remaining > 0)) return;
+  clearQualityVoicemailReview();
+  const review = { id: item.id, queueId: item.queueId, expiresAt: item.expiresAt };
+  qualityVoicemailReview = review;
+  function expireReview() {
+    if (qualityVoicemailReview !== review) return;
+    const remaining = Date.parse(review.expiresAt) - Date.now();
+    if (remaining > 0) {
+      review.timer = setTimeout(expireReview, Math.min(remaining, 2147483647));
+    } else {
+      clearQualityVoicemailReview();
+      find("quality-voicemail-status").textContent = "This recording has expired.";
+      void pollQualityVoicemails();
+    }
+  }
+  expireReview();
+  if (qualityVoicemailReview !== review) return;
+  const audio = find("quality-voicemail-audio");
+  audio.src = "/api/quality/voicemail/" + encodeURIComponent(id) + "/audio";
+  find("quality-voicemail-meta").textContent = "Recorded " + historyTime.format(new Date(item.recordedAt)) +
+    " · Expires " + historyTime.format(new Date(item.expiresAt));
+  find("quality-voicemail-evidence").hidden = false;
+  audio.focus();
 }
 
 function newQualityQuestion(question) {
@@ -974,7 +1352,9 @@ function resetWorkflow() {
   workflow = null;
   savedGraphText = "";
   pendingWorkflowRuns.clear();
+  activeWorkflowSynthetic = null;
   resetWorkflowRunPanel();
+  resetWorkflowVoiceRuns();
   for (const id of ["open-workflow", "create-workflow", "open-workflow-revision"]) {
     find(id).reset();
     find(id).querySelector("select").replaceChildren();
@@ -1004,15 +1384,25 @@ function updateWorkflowControls() {
   find("workflow-graph").readOnly = busy;
   find("workflow-variables").readOnly = busy;
   find("workflow-save").disabled = busy || !dirty;
-  find("workflow-publish").disabled = busy || !workflow || dirty || workflow.head === workflow.active;
+  const standardVoice = workflow?.channel === "voice" && workflow.role === "standard";
+  const canPublish = !busy && workflow && !dirty && workflow.head !== workflow.active;
+  find("workflow-publish").disabled = !canPublish || workflowHasVoiceEffects(savedGraphText) !== false;
+  const voicePublish = find("workflow-publish-voice");
+  voicePublish.hidden = !standardVoice;
+  voicePublish.disabled = !standardVoice || !canPublish;
   const run = find("workflow-run-form");
   const pending = workflow && pendingWorkflowRuns.get(workflow.id);
-  run.elements.variables.readOnly = busy || Boolean(pending);
+  const runnable = Boolean(pending) || Boolean(workflow?.active && activeWorkflowSynthetic === true);
+  run.elements.variables.readOnly = busy || Boolean(pending) || !runnable;
   const runButton = run.querySelector("button[type=submit]");
-  runButton.disabled = busy || !(workflow?.active || pending);
+  runButton.disabled = busy || !runnable;
   runButton.textContent = pending ? "Retry same run" : "Run published revision";
   const pinned = pending?.expectedActive ?? workflow?.active;
-  find("workflow-run-pin").textContent = pinned ? "Synthetic runs use published revision " + pinned + "." : "Publish a local revision to run it.";
+  find("workflow-run-pin").textContent = !pinned ? "Publish a local revision to run it." :
+    runnable ? "Synthetic runs use published revision " + pinned + "." :
+    activeWorkflowSynthetic === false ? "Published revision " + pinned + " requires live voice execution." :
+    activeWorkflowSynthetic === "unavailable" ? "Could not check the published revision. Reload the saved draft to try again." :
+    "Checking the published revision.";
   for (const id of ["open-workflow", "create-workflow", "open-workflow-revision"]) {
     const form = find(id);
     form.querySelector("button[type=submit]").disabled = busy || form.querySelector("select").options.length < 2;
@@ -1066,6 +1456,9 @@ function showCatalogContext() {
     if (node.dynamicExit) rules.push("Named exits use " + node.dynamicExit + ":…");
     if (node.terminal) rules.push("Terminal outcome");
     if (node.kind === "schedule" && node.previewAvailable) rules.push("Preview supports weekly hours with an explicit check-at instant");
+    if (node.kind === "enqueue" && node.previewAvailable && (!context || context === "voice/standard")) {
+      rules.push("Standard voice preview plans Enqueue with a fixed queueId");
+    }
     if (!context) rules.push(node.contexts.map(contextLabel).join(", "));
     return listEntry(node.name, node.kind, rules.join(". "));
   }));
@@ -1102,13 +1495,42 @@ function workflowRevisionTitle(revision) {
   return "Revision " + revision.number;
 }
 
+function workflowHasVoiceEffects(graphText) {
+  try {
+    return JSON.parse(graphText).nodes.some((node) => node.kind === "audio" || node.kind === "menu");
+  } catch {
+    return null;
+  }
+}
+
+async function checkActiveWorkflowGraph(data) {
+  try {
+    const revision = data.active === data.revision.number ? data.revision :
+      await request(workflowPath + "/" + encodeURIComponent(data.id) + "/revisions/" + data.active);
+    if (workflow?.id !== data.id || workflow.active !== data.active) return;
+    const asyncVoice = workflowHasVoiceEffects(revision.graphText);
+    activeWorkflowSynthetic = asyncVoice === null ? null : !asyncVoice;
+    updateWorkflowControls();
+  } catch {
+    if (workflow?.id !== data.id || workflow.active !== data.active) return;
+    activeWorkflowSynthetic = "unavailable";
+    updateWorkflowControls();
+  }
+}
+
 function displayWorkflow(data, focus = false) {
   const changed = workflow?.id !== data.id;
+  const changedPublication = changed || workflow?.active !== data.active || activeWorkflowSynthetic === null || activeWorkflowSynthetic === "unavailable";
   workflow = data;
   savedGraphText = data.revision.graphText;
   find("workflow-detail").hidden = false;
   find("workflow-name").textContent = data.name;
   const context = data.channel + "/" + data.role;
+  if (changedPublication) {
+    activeWorkflowSynthetic = null;
+    if (data.active) void checkActiveWorkflowGraph(data);
+  }
+  find("workflow-voice-runs").hidden = context !== "voice/standard";
   find("workflow-context").textContent = contextLabel(context);
   find("workflow-revisions").textContent = "Draft " + data.head + " · " +
     (data.active ? "Published revision " + data.active : "No published revision");
@@ -1119,6 +1541,7 @@ function displayWorkflow(data, focus = false) {
     find("workflow-revision-detail").hidden = true;
     find("workflow-revision-graph").textContent = "";
     resetWorkflowRunPanel();
+    resetWorkflowVoiceRuns();
     const pending = pendingWorkflowRuns.get(data.id);
     if (pending) {
       find("workflow-run-form").elements.variables.value = pending.input;
@@ -1139,6 +1562,7 @@ function displayWorkflow(data, focus = false) {
 }
 
 const workflowRunLabels = new Map([
+  ["enqueue_planned", "Enqueue planned"],
   ["completed", "Completed"],
   ["evaluation_error", "Evaluation error"],
   ["runtime_required", "Live execution required"],
@@ -1159,16 +1583,21 @@ function resetWorkflowRunPanel() {
   find("workflow-run-trace").replaceChildren();
 }
 
+function workflowTraceLines(trace) {
+  return resultLines(trace, (visit) => {
+    const kind = workflowCatalog?.nodes.find((node) => node.kind === visit.kind)?.name || visit.kind;
+    return kind + " · " + visit.nodeId + (visit.exit ? " → " + visit.exit : "");
+  });
+}
+
 function showWorkflowRun(run, focus = false) {
   const state = workflowRunLabels.get(run.status) || "Finished";
   const time = historyTime.format(new Date(run.createdAt));
   find("workflow-run-result").hidden = false;
-  find("workflow-run-result-meta").textContent = state + " · revision " + run.revision + " · " + time;
+  const destination = run.enqueueQueueId ? " · Queue " + run.enqueueQueueId : "";
+  find("workflow-run-result-meta").textContent = state + destination + " · revision " + run.revision + " · " + time;
   find("workflow-run-result-digest").textContent = "Graph digest " + run.digest;
-  find("workflow-run-trace").replaceChildren(...resultLines(run.trace, (visit) => {
-    const kind = workflowCatalog?.nodes.find((node) => node.kind === visit.kind)?.name || visit.kind;
-    return kind + " · " + visit.nodeId + (visit.exit ? " → " + visit.exit : "");
-  }));
+  find("workflow-run-trace").replaceChildren(...workflowTraceLines(run.trace));
   if (focus) find("workflow-run-result-title").focus();
 }
 
@@ -1206,12 +1635,80 @@ async function refreshWorkflowRuns() {
   }
 }
 
+const workflowVoiceLabels = new Map([
+  ["running", "Waiting for switch"],
+  ["enqueued", "Enqueued"],
+  ["voicemail_ready", "Voicemail queued"],
+  ["callback_queued", "Callback queued"],
+  ["declined", "Declined"],
+  ["disconnected", "Disconnected"],
+  ["disconnect_requested", "Disconnect requested"],
+  ["effect_pending", "Waiting for switch"],
+  ["voice_effect_pending", "Waiting for switch"],
+  ["interrupted", "Interrupted"],
+  ["expired", "Expired"],
+  ["queue_unavailable", "Queue unavailable"],
+  ["evaluation_error", "Evaluation error"],
+]);
+
+function resetWorkflowVoiceRuns() {
+  workflowVoiceRunRead += 1;
+  find("workflow-voice-run-history-status").textContent = "Refresh to load pinned call runs.";
+  find("workflow-voice-run-history").hidden = true;
+  find("workflow-voice-run-rows").replaceChildren();
+  find("workflow-voice-run-result").hidden = true;
+  find("workflow-voice-run-result-meta").textContent = "";
+  find("workflow-voice-run-result-digest").textContent = "";
+  find("workflow-voice-run-trace").replaceChildren();
+}
+
+async function refreshWorkflowVoiceRuns() {
+  if (workflow?.channel !== "voice" || workflow.role !== "standard") return;
+  const id = workflow.id;
+  const requested = ++workflowVoiceRunRead;
+  const status = find("workflow-voice-run-history-status");
+  status.textContent = "Loading live voice runs.";
+  try {
+    const data = await request(selectedWorkflowPath() + "/voice-runs");
+    if (workflow?.id !== id || requested !== workflowVoiceRunRead) return;
+    const runs = data.runs ?? [];
+    find("workflow-voice-run-result").hidden = true;
+    setRows("workflow-voice-run-rows", runs, (run) => {
+      const time = historyTime.format(new Date(run.createdAt));
+      const outcome = workflowVoiceLabels.get(run.status) || "Outcome recorded";
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "secondary";
+      button.textContent = "View trace";
+      button.setAttribute("aria-label", "View live voice trace for revision " + run.revision + ", started at " + time);
+      button.addEventListener("click", () => {
+        if (workflow?.id !== id || requested !== workflowVoiceRunRead) return;
+        find("workflow-voice-run-result").hidden = false;
+        find("workflow-voice-run-result-meta").textContent = outcome + " · revision " + run.revision + " · call " + run.callId;
+        find("workflow-voice-run-result-digest").textContent = "Graph digest " + run.digest;
+        find("workflow-voice-run-trace").replaceChildren(...workflowTraceLines(run.trace));
+        find("workflow-voice-run-result-title").focus();
+      });
+      return [time, run.revision, outcome, button];
+    }, "No live voice runs have been saved.");
+    find("workflow-voice-run-history").hidden = !runs.length;
+    status.textContent = runs.length ? "Showing " + runs.length + " recent voice " + (runs.length === 1 ? "run." : "runs.") :
+      "No live voice runs have been saved.";
+  } catch (error) {
+    if (workflow?.id !== id || requested !== workflowVoiceRunRead) return;
+    status.textContent = "Could not load live voice runs. Refresh to try again.";
+    find("workflow-voice-run-history").hidden = true;
+    find("workflow-voice-run-result").hidden = true;
+    throw error;
+  }
+}
+
 async function submitWorkflowRun(input) {
   if (!workflow) return;
   const id = workflow.id;
   let pending = pendingWorkflowRuns.get(id);
   if (!pending) {
-    if (!workflow.active) return;
+    if (!workflow.active || activeWorkflowSynthetic !== true) return;
     parseObject(input, "Run variables");
     pending = {
       input,
@@ -1342,8 +1839,11 @@ function updateAgentControls() {
       (button.dataset.action === "next" && !agentSnapshot?.available) ||
       (button.dataset.action === "complete" && dispositionChoiceRequired);
   }
+  find("work-voice-transfer-confirm").disabled = disabled;
+  find("work-voice-transfer-cancel").disabled = busy;
   find("work-disposition").disabled = disabled || Boolean(completionAttempt);
   updateCompletionControls();
+  renderAgentCallback();
 }
 
 const dispositionChoicePlaceholder = "!choose";
@@ -1390,10 +1890,367 @@ function updateCompletionControls() {
   find("work-completion-retry").disabled = busy || !completionAttempt?.uncertain;
 }
 
+function agentSnapshotPath() {
+  const view = viewedVoiceWork;
+  return view && !view.withdrawal && view.until > performance.now()
+    ? "/api/agent?voiceId=" + encodeURIComponent(view.id)
+    : "/api/agent";
+}
+
+function updateViewedVoiceWork(work, withdrawal) {
+  if (work) {
+    if (work.channel !== "voice" || (work.state !== "offered" && work.state !== "connecting")) {
+      viewedVoiceWork = null;
+      return;
+    }
+    if (viewedVoiceWork?.id === work.id) {
+      viewedVoiceWork.revision = Math.max(viewedVoiceWork.revision, work.revision);
+      viewedVoiceWork.until = performance.now() + 30000;
+    } else {
+      viewedVoiceWork = { id: work.id, revision: work.revision, until: performance.now() + 30000, withdrawal: null };
+    }
+    return;
+  }
+  const view = viewedVoiceWork;
+  if (view && !view.withdrawal && view.until > performance.now() && withdrawal?.interactionId === view.id &&
+      Number.isSafeInteger(withdrawal.revision) && withdrawal.revision > view.revision) {
+    view.withdrawal = withdrawal;
+  }
+}
+
+function voiceTransferPending(work) {
+  return work?.state === "active" && voiceTransfer?.id === work.id && voiceTransfer.state === "pending";
+}
+
+function voiceHoldFor(work, snapshot = agentSnapshot) {
+  const hold = snapshot?.voiceHold;
+  if (work?.state === "active" && work.channel === "voice" && snapshot?.work?.id === work.id &&
+      snapshot.work.revision === work.revision && voiceHoldStates.has(hold?.state)) return hold;
+  return null;
+}
+
+function voiceHoldBlocksRecovery(work) {
+  const hold = voiceHoldFor(work);
+  return Boolean(hold && hold.state !== "active");
+}
+
+function syncVoiceHold(data) {
+  if (!voiceHoldAttempt) return;
+  const work = data.work;
+  const hold = voiceHoldFor(work, data);
+  if (!hold || voiceHoldAttempt.account !== session || voiceHoldAttempt.payload.id !== work.id ||
+      voiceHoldAttempt.payload.revision !== work.revision || work.voiceEndPending ||
+      hold.requestId === voiceHoldAttempt.payload.requestId ||
+      hold.state === (voiceHoldAttempt.payload.held ? "held" : "active") ||
+      hold.state === "holding" || hold.state === "resuming") {
+    if (voiceHoldAttempt.uncertain && find("notice").textContent === voiceHoldUncertainMessage) notice();
+    voiceHoldAttempt = null;
+  }
+}
+
+function browserVoiceMuted(work) {
+  return Boolean(browserMute && browserMute.account === session && browserMute.id === work?.id);
+}
+
+function syncBrowserMute(work) {
+  if (work?.state !== "active" || work.voiceMediaMode !== "browser" || work.voiceEndPending || !browserVoiceMuted(work)) {
+    browserMute = null;
+  }
+  const status = find("work-voice-mic-status");
+  const message = browserVoiceMuted(work) ? "Microphone muted." : "";
+  if (status.textContent !== message) status.textContent = message;
+}
+
+function voiceTransferResult(result, id) {
+  return result?.id === id && typeof result.requestId === "string" &&
+    ["pending", "transferred", "interrupted"].includes(result.state) &&
+    (result.state !== "transferred" || (typeof result.queueName === "string" && result.queueName.trim() !== ""));
+}
+
+function renderVoiceTransferChoice() {
+  find("work-voice-transfer").hidden = !voiceTransferChoice;
+  find("work-voice-transfer-queue").textContent = voiceTransferChoice?.queue.name ?? "";
+}
+
+function syncVoiceTransfer(data, previousWork) {
+  const work = data.work;
+  const result = data.voiceTransfer;
+  const id = voiceTransferAttempt?.id ?? (voiceTransfer?.state === "pending" ? voiceTransfer.id : work?.id);
+  if (id && voiceTransferResult(result, id) &&
+      (!voiceTransferAttempt || result.requestId === voiceTransferAttempt.payload.requestId) &&
+      !(voiceTransfer?.id === id && voiceTransfer.state !== "pending" && result.state === "pending")) {
+    voiceTransfer = result;
+    voiceTransferAttempt = null;
+  } else if (voiceTransfer && voiceTransfer.state !== "pending" && work && work.id !== previousWork?.id &&
+      work.id !== voiceTransfer.id) {
+    voiceTransfer = null;
+  }
+  const hold = voiceHoldFor(work, data);
+  if (voiceTransferChoice && (voiceTransferChoice.id !== work?.id || voiceTransferChoice.revision !== work.revision ||
+      work.state !== "active" || !data.voiceCanTransfer || voiceTransferPending(work) || (hold && hold.state !== "active"))) {
+    const panel = find("work-voice-transfer");
+    const hadFocus = panel.contains(document.activeElement);
+    voiceTransferChoice = null;
+    renderVoiceTransferChoice();
+    if (hadFocus) find("work-title").focus();
+  }
+  if (voiceTransferAttempt && work && (work.id !== voiceTransferAttempt.id || work.state !== "active" ||
+      work.revision !== voiceTransferAttempt.payload.revision || work.voiceEndPending)) voiceTransferAttempt = null;
+  const status = find("work-voice-transfer-result");
+  const message = voiceTransfer?.state === "transferred" ? "Transferred to " + voiceTransfer.queueName + "." :
+    voiceTransfer?.state === "interrupted" ? "The transfer could not be completed." : "";
+  if (status.textContent !== message) status.textContent = message;
+}
+
+function scheduleVoiceStatusPoll() {
+  clearTimeout(voiceTransferPoll);
+  voiceTransferPoll = null;
+  const hold = voiceHoldFor(agentSnapshot?.work);
+  if (!document.hidden && (voiceTransfer?.state === "pending" || voiceTransferAttempt?.uncertain || voiceHoldAttempt?.uncertain ||
+      hold?.state === "holding" || hold?.state === "resuming")) {
+    voiceTransferPoll = setTimeout(() => {
+      voiceTransferPoll = null;
+      void pollAgent(true);
+    }, 900);
+  }
+}
+
+function typedCallbackOffer() {
+  const offer = agentSnapshot?.callbackOffer;
+  return offer?.channel === "callback" && offer.state === "callback_offered" ? offer : null;
+}
+
+function callbackResult(result, allowConnected = false) {
+  return typeof result?.attemptId === "string" && typeof result.interactionId === "string" &&
+    Number.isFinite(Date.parse(result.deadline)) && (["reserved", "cancelled", "expired", "withdrawn"].includes(result.state) ||
+      (allowConnected && result.state === "connected" && result.browser?.active === true));
+}
+
+function syncAgentCallback(data) {
+  if (Object.hasOwn(data, "callbackReservation")) {
+    if (data.callbackReservation || ["reserved", "connected"].includes(callbackReservation?.state)) callbackReservation = data.callbackReservation;
+  } else if (!data.callbackReserved && ["reserved", "connected"].includes(callbackReservation?.state)) {
+    callbackReservation = null;
+  }
+  const reservation = callbackBrowserReservation();
+  if (callbackBrowserAttempt && (!ownsCallbackBrowser(callbackBrowserAttempt) ||
+      (!callbackBrowserAttempt.active && reservation?.browser.requestId))) {
+    stopCallbackBrowser();
+  }
+  clearTimeout(callbackBrowserExpiry);
+  const deadline = reservation?.deadline ?? callbackBrowserAttempt?.deadline;
+  callbackBrowserExpiry = deadline ? setTimeout(() => {
+    callbackBrowserExpiry = null;
+    if (callbackBrowserAttempt && !ownsCallbackBrowser(callbackBrowserAttempt)) stopCallbackBrowser();
+    renderAgentCallback();
+  }, Math.max(0, Date.parse(deadline) - Date.now() + 1)) : null;
+}
+
+function callbackBrowserReservation() {
+  const entry = callbackReservation;
+  return session?.role === "agent" && entry?.state === "reserved" && !callbackCancelAttempt &&
+    Number.isSafeInteger(entry.browser?.revision) && entry.browser.revision > 0 &&
+    Date.parse(entry.deadline) > Date.now() ? entry : null;
+}
+
+function stopCallbackBrowser() {
+  const attempt = callbackBrowserAttempt;
+  callbackBrowserAttempt = null;
+  if (!attempt) return;
+  clearTimeout(attempt.poll);
+  clearTimeout(attempt.mediaExpiry);
+  attempt.stream?.getTracks().forEach(track => track.stop());
+  if (attempt.remoteStream && find("agent-callback-audio").srcObject === attempt.remoteStream) {
+    find("agent-callback-audio").srcObject = null;
+  }
+  attempt.peer?.close();
+}
+
+function ownsCallbackBrowser(attempt) {
+  if (callbackBrowserAttempt !== attempt || session !== attempt.session || callbackCancelAttempt ||
+      callbackBrowserMediaRemaining(attempt) <= 0) return false;
+  const entry = callbackReservation;
+  if ((entry?.state !== "reserved" && !(entry?.state === "connected" && attempt.active && entry.browser?.active)) ||
+      entry.attemptId !== attempt.attemptId ||
+      entry.interactionId !== attempt.interactionId || entry.deadline !== attempt.deadline) return false;
+  // The exact owner Poll remains the media authority after native claim.
+  if (attempt.active && attempt.confirmed && !entry.browser) return true;
+  return entry.browser?.revision === attempt.revision &&
+    (!entry.browser.requestId || entry.browser.requestId === attempt.requestId);
+}
+
+function callbackBrowserClock(value) {
+  const parts = typeof value === "string" && /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,6}))?Z$/.exec(value);
+  if (!parts) return NaN;
+  const milliseconds = Date.parse(value);
+  if (!Number.isFinite(milliseconds) || new Date(milliseconds).toISOString().slice(0, 19) !== parts[1]) return NaN;
+  return milliseconds * 1000 + Number((parts[2] ?? "").padEnd(6, "0").slice(3));
+}
+
+function callbackBrowserMediaRemaining(attempt) {
+  return Math.min(Date.parse(attempt.connectedUntil ?? attempt.readyUntil ?? attempt.deadline) - Date.now(),
+    (attempt.connectedCutoff ?? attempt.readyCutoff ?? attempt.hardCutoff) - performance.now());
+}
+
+function armCallbackBrowserMediaExpiry(attempt) {
+  clearTimeout(attempt.mediaExpiry);
+  const remaining = callbackBrowserMediaRemaining(attempt);
+  if (!(remaining > 0)) {
+    closeCallbackBrowserMedia(attempt, "The callback audio authorization ended.");
+    return;
+  }
+  attempt.mediaExpiry = setTimeout(() => {
+    if (callbackBrowserAttempt === attempt) armCallbackBrowserMediaExpiry(attempt);
+  }, Math.ceil(remaining));
+}
+
+function applyCallbackBrowserMediaLease(attempt, result) {
+  if (result.readyUntil !== undefined) {
+    const readiness = callbackBrowserClock(result.readyUntil);
+    if (!attempt.answer || !Number.isFinite(readiness) || readiness > callbackBrowserClock(attempt.deadline) ||
+        (attempt.readyUntil && attempt.readyUntil !== result.readyUntil)) {
+      throw new Error("The callback audio readiness changed.");
+    }
+    if (!attempt.readyUntil) {
+      const readyRemaining = readiness / 1000 - Date.now();
+      if (readyRemaining <= 0) throw new Error("The callback audio readiness expired.");
+      attempt.readyUntil = result.readyUntil;
+      attempt.readyCutoff = Math.min(attempt.hardCutoff, performance.now() + readyRemaining);
+    }
+  } else if (attempt.readyUntil) {
+    throw new Error("The callback audio readiness is no longer authorized.");
+  }
+  if (attempt.connectedLeaseId) {
+    if (result.connected !== true || result.connectedLeaseId !== attempt.connectedLeaseId || result.connectedUntil !== attempt.connectedUntil) {
+      throw new Error("The callback audio connection is no longer authorized.");
+    }
+  } else if (result.connectedLeaseId !== undefined || result.connectedUntil !== undefined) {
+    const until = callbackBrowserClock(result.connectedUntil);
+    if (result.connected !== true || !attempt.active || !attempt.readyUntil || !attempt.answer ||
+        attempt.peer?.connectionState !== "connected" || !["connected", "completed"].includes(attempt.peer.iceConnectionState) ||
+        typeof result.connectedLeaseId !== "string" || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(result.connectedLeaseId) ||
+        result.connectedLeaseId === "00000000-0000-0000-0000-000000000000" || callbackBrowserMediaRemaining(attempt) <= 0 ||
+        !(until > callbackBrowserClock(attempt.readyUntil) && until <= callbackBrowserClock(attempt.deadline))) {
+      throw new Error("The callback audio connection changed.");
+    }
+    attempt.connectedLeaseId = result.connectedLeaseId;
+    attempt.connectedUntil = result.connectedUntil;
+    attempt.connectedCutoff = Math.min(attempt.hardCutoff, performance.now() + until / 1000 - Date.now());
+  }
+  if (attempt.readyUntil) armCallbackBrowserMediaExpiry(attempt);
+}
+
+function callbackBrowserReceipt(result, scope) {
+  return result?.state === "pending" && result.attemptId === scope.attemptId &&
+    result.interactionId === scope.interactionId && result.requestId === scope.requestId &&
+    result.revision === scope.revision && result.deadline === scope.deadline &&
+    Date.parse(result.deadline) > Date.now();
+}
+
+function renderAgentCallback() {
+  const offer = typedCallbackOffer();
+  const reserved = callbackReservation?.state === "reserved";
+  const retryingReserve = Boolean(callbackReserveAttempt);
+  const retryingCancel = Boolean(callbackCancelAttempt);
+  const occupied = agentSnapshot?.callbackReserved;
+  const connected = callbackReservation?.state === "connected";
+  const current = !agentSnapshot?.work && (offer || reserved || occupied || connected || retryingReserve || retryingCancel);
+  const panel = find("agent-callback");
+  const reserve = find("agent-callback-reserve");
+  const connect = find("agent-callback-connect");
+  const end = find("agent-callback-end");
+  const cancel = find("agent-callback-cancel");
+  const browser = callbackBrowserReservation()?.browser;
+  const focus = document.activeElement;
+  panel.hidden = !current && (Boolean(agentSnapshot?.work) || !callbackReservation);
+  find("work-actions").hidden = Boolean(current);
+  find("work-empty").hidden = Boolean(current || agentSnapshot?.work);
+  reserve.hidden = !current || retryingCancel || (!retryingReserve && (!offer || reserved || occupied));
+  cancel.hidden = !current || (!reserved && !retryingCancel);
+  reserve.textContent = retryingReserve ? "Retry reservation" : "Reserve callback";
+  reserve.disabled = busy || !agentFresh || (!retryingReserve && !(Date.parse(offer?.offerExpiresAt) > Date.now()));
+  cancel.textContent = retryingCancel ? "Retry cancellation" : "Cancel reservation";
+  cancel.disabled = busy || !agentFresh;
+  connect.hidden = !current || !browser || Boolean(browser.requestId);
+  connect.disabled = busy || !agentFresh || Boolean(callbackBrowserAttempt?.inFlight);
+  connect.textContent = callbackBrowserAttempt?.payload ? "Retry connection" : "Connect";
+  const physicalEnd = connected && callbackReservation.browser?.endSupported && callbackBrowserAttempt?.active;
+  const ending = callbackBrowserAttempt?.endRequested;
+  end.hidden = !physicalEnd;
+  end.disabled = busy || !agentFresh || Boolean(ending || callbackBrowserAttempt?.endInFlight);
+  end.textContent = callbackBrowserAttempt?.endRequest && !ending ? "Retry End" : "End call";
+  const message = connected ? (ending ? "Ending the callback." : "Callback connected.") : retryingCancel ? "Check the outcome by retrying the same cancellation." :
+    retryingReserve ? "Check the outcome by retrying the same reservation." :
+      browser?.requestId ? "Connection requested." :
+        callbackBrowserAttempt?.inFlight ? "Preparing the connection request." :
+          callbackBrowserAttempt?.payload ? "Retry to confirm the connection request." :
+            reserved ? "Your callback reservation is held." : occupied ? "A callback reservation is held." :
+        offer ? "Reserve this callback to hold it for your session." :
+        { cancelled: "Callback reservation cancelled.", expired: "Callback reservation expired.", withdrawn: "Callback reservation withdrawn." }[callbackReservation?.state] ?? "";
+  const status = find("agent-callback-status");
+  if (status.textContent !== message) status.textContent = message;
+  const cutoff = Date.parse(reserved ? callbackReservation.deadline : offer?.offerExpiresAt);
+  const deadline = find("agent-callback-deadline");
+  deadline.hidden = !current || !Number.isFinite(cutoff);
+  if (!deadline.hidden) deadline.textContent = (reserved ? "Reservation expires at " : "Offer expires at ") +
+    new Intl.DateTimeFormat(undefined, { timeStyle: "medium" }).format(cutoff);
+  if ((focus === reserve && reserve.hidden) || (focus === cancel && cancel.hidden) || (focus === connect && connect.hidden) || (focus === end && end.hidden)) {
+    ((!reserve.hidden && !reserve.disabled && reserve) || (!connect.hidden && !connect.disabled && connect) ||
+      (!cancel.hidden && !cancel.disabled && cancel) || find("work-title")).focus();
+  }
+}
+
+async function endPhysicalCallback() {
+  const attempt = callbackBrowserAttempt;
+  if (!attempt?.active || !agentFresh || busy || attempt.endRequested || attempt.endInFlight ||
+      callbackReservation?.state !== "connected" || !callbackReservation.browser?.endSupported || !ownsCallbackBrowser(attempt)) return;
+  attempt.endRequest ??= {
+    attemptId: attempt.attemptId, interactionId: attempt.interactionId,
+    pickupRevision: attempt.revision + 1, requestId: crypto.randomUUID(),
+  };
+  attempt.endInFlight = true;
+  renderAgentCallback();
+  try {
+    const receipt = await request("/api/agent/voice/callback/end", attempt.endRequest);
+    if (callbackBrowserAttempt !== attempt) return;
+    const stored = receipt?.outcome === "stored" && receipt.state === "end_requested" &&
+      receipt.revision === attempt.endRequest.pickupRevision;
+    const replayed = receipt?.outcome === "replayed" && Object.keys(receipt).length === 1;
+    if (!stored && !replayed) {
+      throw new RequestError(0, "Could not confirm the End request.");
+    }
+    attempt.endRequested = true;
+  } catch (error) {
+    if (callbackBrowserAttempt === attempt) notice(error.message || "Could not confirm the End request.", true);
+  } finally {
+    attempt.endInFlight = false;
+    if (callbackBrowserAttempt === attempt) renderAgentCallback();
+  }
+}
+
 function renderAgent(data) {
+  const physicalWrap = data.callbackWrap;
+  if (!data.work && data.callbackReserved && physicalWrap?.state === "callback_wrap_up" &&
+      typeof physicalWrap.attemptId === "string" && typeof physicalWrap.interactionId === "string" &&
+      Number.isSafeInteger(physicalWrap.revision) && Array.isArray(physicalWrap.dispositions)) {
+    data = { ...data, work: { id: physicalWrap.interactionId, queueId: physicalWrap.queueId,
+      subject: "Callback", state: "wrap_up", channel: "callback", revision: physicalWrap.revision,
+      callbackAttemptId: physicalWrap.attemptId }, dispositions: physicalWrap.dispositions };
+  }
   const previousWork = agentSnapshot?.work;
+  const knownWithdrawal = viewedVoiceWork?.withdrawal;
+  if (knownWithdrawal && data.work?.id === knownWithdrawal.interactionId && data.work.revision <= knownWithdrawal.revision) return;
+  syncVoiceTransfer(data, previousWork);
+  if (voiceTransfer?.state === "transferred" && data.work?.id === voiceTransfer.id) {
+    data = { ...data, work: null, dispositions: [] };
+  }
+  updateViewedVoiceWork(data.work, data.voiceWithdrawal);
   agentSnapshot = data;
+  syncAgentCallback(data);
   agentFresh = true;
+  syncVoiceHold(data);
+  syncBrowserMute(data.work);
+  scheduleVoiceStatusPoll();
   const availability = find("availability-status");
   availability.textContent = data.available ? "Available" : "Unavailable";
   availability.dataset.tone = data.available ? "green" : "default";
@@ -1408,28 +2265,65 @@ function renderAgent(data) {
   renderAgentVoice(work, previousWork);
   if (work) {
     find("work-subject").textContent = work.channel === "voice" && work.state === "offered" ? "Local voice offer" : work.subject;
-    const connectedVoice = work.channel === "voice" && work.state === "active";
-    find("work-state").textContent = work.voiceEndPending ? "Ending"
-      : connectedVoice ? "Connected" : stateLabels[work.state] || work.state;
-    find("work-state").dataset.tone = work.voiceEndPending ? "amber" : stateTone(work.state);
-    const expiry = work.state === "connecting" ? work.voiceConnectDeadline : work.offerExpiresAt || work.expiresAt;
-    const date = expiry && new Date(expiry);
-    const deadline = find("work-deadline");
-    deadline.hidden = (work.state !== "offered" && work.state !== "connecting") || !date || Number.isNaN(date.getTime());
-    if (!deadline.hidden) {
-      const label = work.state === "connecting" ? "Connect by " : "Offer expires at ";
-      deadline.textContent = label + new Intl.DateTimeFormat(undefined, { timeStyle: "medium" }).format(date);
-    }
+    renderAgentWorkState(work);
   }
   renderAgentDispositions(work, data.dispositions ?? []);
   renderWorkActions(work);
+  renderAgentVoicemail(work);
   setAgentChatWork(work);
   setAgentSMSWork(work);
   updateAgentControls();
 }
 
+function voiceConnectingDeadline(work) {
+  return browserVoice?.id === work.id && browserVoice.setupDeadline || work.voiceConnectDeadline;
+}
+
+function voiceConnectingExpired(work) {
+  return work?.state === "connecting" && Date.parse(voiceConnectingDeadline(work)) <= Date.now();
+}
+
+function renderAgentWorkState(work) {
+  const browserCall = work.voiceMediaMode === "browser" && work.state === "active";
+  const audible = browserCall && browserVoiceConnected(browserVoice);
+  const reconnecting = browserCall && browserVoice?.recovery && !audible;
+  const badge = find("work-state");
+  const transferring = voiceTransferPending(work);
+  const holdState = voiceHoldFor(work)?.state;
+  if (transferring) badge.textContent = "Transferring";
+  else if (work.voiceEndPending) badge.textContent = "Ending";
+  else if (holdState === "holding") badge.textContent = "Holding";
+  else if (holdState === "held") badge.textContent = "Held";
+  else if (holdState === "resuming") badge.textContent = "Resuming";
+  else if (reconnecting) badge.textContent = "Reconnecting audio";
+  else if (browserCall && !audible) badge.textContent = "Audio disconnected";
+  else if (work.channel === "voice" && work.state === "active") badge.textContent = "Connected";
+  else badge.textContent = stateLabels[work.state] || work.state;
+  badge.dataset.tone = transferring || work.voiceEndPending || (holdState && holdState !== "active") ||
+    (browserCall && !audible) ? "amber" : stateTone(work.state);
+
+  let expiry, label;
+  if (work.state === "offered") {
+    expiry = work.offerExpiresAt || work.expiresAt;
+    label = "Offer expires at ";
+  } else if (work.state === "connecting" && !voiceConnectingExpired(work)) {
+    expiry = voiceConnectingDeadline(work);
+    label = "Connect by ";
+  } else if (browserCall && !audible && !work.voiceEndPending && !voiceEndAttempt && !voiceHoldBlocksRecovery(work)) {
+    expiry = browserVoice?.setupDeadline || browserRecovery?.deadline;
+    label = "Reconnect by ";
+  }
+  const date = Date.parse(expiry);
+  const deadline = find("work-deadline");
+  deadline.hidden = !Number.isFinite(date);
+  if (!deadline.hidden) deadline.textContent = label + new Intl.DateTimeFormat(undefined, { timeStyle: "medium" }).format(date);
+}
+
 function renderAgentVoice(work, previousWork) {
-  if (voiceAnswerAttempt && (voiceAnswerAttempt.account !== session || voiceAnswerAttempt.payload.id !== work?.id ||
+  if (browserVoice && !ownsBrowserVoiceWork(browserVoice, work)) stopBrowserVoice();
+  if (browserVoiceIssue && browserVoiceIssue.id !== work?.id) browserVoiceIssue = null;
+  const connectExpired = voiceConnectingExpired(work);
+  if (voiceAnswerAttempt && (connectExpired || voiceAnswerAttempt.account !== session || voiceAnswerAttempt.payload.id !== work?.id ||
       (work.state !== "connecting" && (work.state !== "offered" || voiceAnswerAttempt.payload.revision !== work.revision)))) {
     voiceAnswerAttempt = null;
   }
@@ -1438,6 +2332,7 @@ function renderAgentVoice(work, previousWork) {
     if (voiceEndAttempt.uncertain && find("notice").textContent === voiceEndUncertainMessage) notice();
     voiceEndAttempt = null;
   }
+  syncBrowserRecovery(work);
   const stationCode = work?.state === "connecting" && voiceAnswerAttempt?.confirmed ? voiceAnswerAttempt.payload.stationCode : "";
   const codeElement = find("work-voice-station-code");
   const codeHadFocus = document.activeElement === codeElement;
@@ -1446,6 +2341,7 @@ function renderAgentVoice(work, previousWork) {
   if (!stationCode && codeHadFocus) find("work-title").focus();
 
   const status = find("work-voice-status");
+  const holdState = voiceHoldFor(work)?.state;
   let message = status.textContent;
   if (work?.channel === "voice") {
     const offered = work.voiceCanAnswer ? "Answer the offer to use the local SIP station." : "Audio is unavailable in this fixture.";
@@ -1453,14 +2349,35 @@ function renderAgentVoice(work, previousWork) {
     if (stationCode) connecting = "Answer at the local SIP station using this code.";
     else if (voiceAnswerAttempt?.uncertain) connecting = "Confirm your answer to retrieve this tab’s station code.";
     let active = "Connected to the caller at the local SIP station.";
-    if (work.voiceEndPending) active = "Waiting for the switch to confirm the call has ended.";
+    if (voiceTransferPending(work)) active = "Waiting for the switch to confirm the transfer.";
+    else if (voiceTransferAttempt?.id === work.id && voiceTransferAttempt.uncertain) active = "Transfer status is uncertain. Retry the same request.";
+    else if (work.voiceEndPending) active = "Waiting for the switch to confirm the call has ended.";
     else if (voiceEndAttempt?.uncertain) active = "End call status is uncertain. Retry the same request.";
+    else if (voiceHoldAttempt?.uncertain) active = voiceHoldUncertainMessage;
+    else if (holdState === "holding") active = "Waiting for the switch to confirm hold.";
+    else if (holdState === "held") {
+      active = work.voiceMediaMode === "browser" && !browserVoiceConnected(browserVoice)
+        ? "The caller is on hold. Browser audio is unavailable. You can end the call here."
+        : "The caller is on hold.";
+    }
+    else if (holdState === "resuming") active = "Waiting for the switch to confirm resume.";
     message = {
       offered: voiceAnswerAttempt?.uncertain ? "Answer status is uncertain. Retry the same answer." : offered,
       connecting,
       active,
       wrap_up: "Complete wrap-up to take new work.",
     }[work.state] ?? "";
+    if (connectExpired) message = "Waiting for the switch to confirm the call outcome.";
+    else if (work.voiceMediaMode === "browser" && !voiceTransferPending(work) && !voiceTransferAttempt?.uncertain &&
+        !voiceHoldAttempt?.uncertain && (holdState === "active" || !holdState)) {
+      message = browserVoiceMessage(work, message);
+    }
+  } else if (!work && viewedVoiceWork?.withdrawal) {
+    switch (viewedVoiceWork.withdrawal.reason) {
+      case "caller_ended": message = "The caller ended the call before it connected."; break;
+      case "timed_out": message = "The voice call timed out before connection."; break;
+      default: message = "The local voice call is no longer available.";
+    }
   } else if (previousWork?.channel === "voice" && previousWork.state !== "wrap_up") {
     message = previousWork.state === "offered" ? "The local voice offer is no longer available." : "The local voice call is no longer available.";
   } else if (work || previousWork?.state === "wrap_up") {
@@ -1470,22 +2387,57 @@ function renderAgentVoice(work, previousWork) {
 }
 
 function renderWorkActions(work) {
-  const key = work ? [work.id, work.state, work.revision, Boolean(voiceAnswerAttempt?.uncertain), Boolean(voiceEndAttempt?.uncertain)].join("/") : "empty";
+  const browserMode = work?.voiceMediaMode === "browser";
+  const media = browserMode ? browserVoice : null;
+  const connectExpired = voiceConnectingExpired(work);
+  const transferring = voiceTransferPending(work);
+  const retryTransfer = voiceTransferAttempt?.id === work?.id && voiceTransferAttempt?.uncertain;
+  const holdState = voiceHoldFor(work)?.state;
+  const retryHold = Boolean(voiceHoldAttempt?.uncertain);
+  const holdAction = retryHold ? (voiceHoldAttempt.payload.held ? "Retry hold" : "Retry resume") :
+    holdState === "held" ? "Resume call" : holdState === "active" ? "Hold call" : "";
+  const canHold = work?.state === "active" && holdState && !work.voiceEndPending && !voiceEndAttempt &&
+    !transferring && !retryTransfer && !voiceTransferChoice && holdAction;
+  const canMute = canMuteBrowserVoice(work);
+  const muted = browserVoiceMuted(work);
+  const canTransfer = agentSnapshot?.voiceCanTransfer && !voiceEndAttempt && !work?.voiceEndPending &&
+    !voiceTransferChoice && !retryHold && (!holdState || holdState === "active");
+  const key = work ? [work.id, work.state, work.revision, work.callbackAttemptId, Boolean(voiceAnswerAttempt?.uncertain), Boolean(voiceEndAttempt?.uncertain),
+    media?.phase, Boolean(media?.playbackBlocked), browserRecovery?.deadline, connectExpired, transferring, retryTransfer, canTransfer,
+    holdState, canHold, canMute, muted].join("/") : "empty";
   if (agentActionKey === key) return;
   agentActionKey = key;
   const actions = find("work-actions");
-  const hadFocus = actions.contains(document.activeElement);
+  const focusedAction = actions.contains(document.activeElement) ? document.activeElement.dataset.action : "";
   actions.replaceChildren();
   const buttons = work ? {
     offered: work.channel === "voice"
       ? (work.voiceCanAnswer ? [["answer-voice", voiceAnswerAttempt?.uncertain ? "Retry answer" : "Answer call"]] : [])
       : [["accept", "Accept"], ["decline", "Decline"]],
-    connecting: voiceAnswerAttempt?.uncertain ? [["answer-voice", "Retry answer"]] : [],
+    connecting: !connectExpired && voiceAnswerAttempt?.uncertain ? [["answer-voice", "Retry answer"]] : [],
     active: work.channel === "voice"
-      ? (work.voiceEndPending ? [] : [["end-voice", voiceEndAttempt?.uncertain ? "Retry end call" : "End call"]])
+      ? (work.voiceEndPending || transferring || retryTransfer ? [] : [["end-voice", voiceEndAttempt?.uncertain ? "Retry end call" : "End call"]])
       : [["wrap", "Start wrap-up"]],
     wrap_up: [["complete", "Complete interaction"]],
   }[work.state] ?? [] : [["next", "Get next interaction"]];
+  if (browserMode && (work.state === "offered" || work.state === "connecting")) {
+    buttons.length = 0;
+    if (!connectExpired && (media?.phase === "uncertain" || (work.state === "offered" && !media))) {
+      buttons.push(["answer-browser-voice", media ? "Retry answer" : "Answer call"]);
+    }
+  }
+  if (work?.state === "active" && work.channel === "voice" && !work.voiceEndPending && !transferring && !voiceEndAttempt) {
+    if (retryTransfer) buttons.unshift(["retry-voice-transfer", "Retry transfer"]);
+    else if (canTransfer) buttons.unshift(["choose-voice-transfer", "Transfer to queue"]);
+  }
+  if (canHold) buttons.unshift(["hold-voice", holdAction]);
+  if (canMute) buttons.unshift(["toggle-voice-mute", muted ? "Unmute microphone" : "Mute microphone"]);
+  if (browserMode && work.state === "active" && !work.voiceEndPending && !voiceEndAttempt && !transferring && !retryTransfer &&
+      !voiceHoldBlocksRecovery(work) &&
+      ((media?.recovery && media.phase === "uncertain") || (!media && browserRecovery?.deadline))) {
+    buttons.unshift(["reconnect-browser-voice", media ? "Retry reconnect" : "Reconnect audio"]);
+  }
+  if (media?.playbackBlocked && !work.voiceEndPending && !connectExpired) buttons.push(["enable-browser-playback", "Enable audio playback"]);
   for (const [action, label] of buttons) {
     const button = document.createElement("button");
     button.type = "button";
@@ -1495,20 +2447,408 @@ function renderWorkActions(work) {
     button.addEventListener("click", () => {
       const input = work ? { id: work.id, revision: work.revision } : {};
       if (action === "answer-voice") void answerVoice(input, button);
+      else if (action === "answer-browser-voice") void answerBrowserVoice(input, button);
+      else if (action === "reconnect-browser-voice") void answerBrowserVoice(input, button, true);
+      else if (action === "enable-browser-playback" && browserVoice) void playBrowserVoice(browserVoice);
       else if (action === "end-voice") void endVoice(input, button);
+      else if (action === "hold-voice") void setVoiceHeld(input, button);
+      else if (action === "toggle-voice-mute") toggleBrowserMicrophone(input);
+      else if (action === "choose-voice-transfer") void chooseVoiceTransfer(input, button);
+      else if (action === "retry-voice-transfer") void submitVoiceTransfer(button);
+      else if (action === "complete") void completeInteraction(work, button);
       else void changeAgent(action, input, button);
     });
     actions.append(button);
   }
-  if (hadFocus) find("work-title").focus();
+  if (focusedAction) {
+    const sameControl = [...actions.children].find((button) => button.dataset.action === focusedAction);
+    (sameControl ?? find("work-title")).focus();
+  }
+}
+
+function ownsBrowserVoiceWork(media, work) {
+  if (media.account !== session || work?.id !== media.id || work.voiceMediaMode !== "browser") return false;
+  if (media.recovery) {
+    if (work.state !== "active") return false;
+    return media.attached || (!work.voiceEndPending && !voiceEndAttempt && !voiceHoldBlocksRecovery(work) && work.revision === media.revision);
+  }
+  if (work.state === "offered") return work.revision === media.revision;
+  if (work.state === "connecting") return ["submitting", "uncertain", "renewing"].includes(media.phase);
+  return work.state === "active" && media.phase === "renewing";
+}
+
+function browserVoiceConnected(media) {
+  return media?.peer?.connectionState === "connected" && (!media.recovery || media.attached);
+}
+
+function canMuteBrowserVoice(work) {
+  return Boolean(work?.state === "active" && !work.voiceEndPending && browserVoice &&
+    ownsBrowserVoiceWork(browserVoice, work) && browserVoiceConnected(browserVoice) &&
+    browserVoice.stream?.getAudioTracks()[0]?.readyState === "live");
+}
+
+function toggleBrowserMicrophone(input) {
+  const work = agentSnapshot?.work;
+  if (!agentFresh || busy || work?.id !== input.id || work.revision !== input.revision || !canMuteBrowserVoice(work)) return;
+  const track = browserVoice.stream.getAudioTracks()[0];
+  track.enabled = browserVoiceMuted(work);
+  browserMute = track.enabled ? null : { id: work.id, account: session };
+  syncBrowserMute(work);
+  renderWorkActions(work);
+  updateAgentControls();
+}
+
+function browserVoiceMessage(work, fallback) {
+  if (work.state === "wrap_up" || work.voiceEndPending || voiceEndAttempt?.uncertain) return fallback;
+  if (browserVoiceIssue?.id === work.id) return browserVoiceIssue.message;
+  if (browserVoice?.playbackBlocked) return "Enable audio playback to hear the caller.";
+  const reconnecting = browserVoice?.recovery;
+  switch (browserVoice?.phase) {
+    case "permission": return reconnecting ? "Allow microphone access to reconnect audio." : "Allow microphone access to answer the call.";
+    case "preparing": return "Preparing browser audio.";
+    case "submitting": return reconnecting ? "Reconnecting browser audio." : "Submitting the browser answer.";
+    case "uncertain": return reconnecting ? "Reconnect status is uncertain. Retry the same request." : "Answer status is uncertain. Retry the same answer.";
+  }
+  if (work.state === "offered" && !browserVoice) return "Answer the offer to use your microphone and browser audio.";
+  if (work.state === "active") {
+    if (browserVoiceConnected(browserVoice)) return "Connected to the caller in your browser.";
+    if (reconnecting) return "Reconnecting browser audio.";
+    if (browserRecovery?.deadline) return "Browser audio disconnected. Reconnect to continue this call.";
+    return "Browser audio is unavailable in this tab. You can end the call here.";
+  }
+  if (work.state === "connecting" || browserVoice) return browserVoice
+    ? "Connecting browser audio."
+    : "The tab that answered is connecting browser audio.";
+  return fallback;
+}
+
+function refreshBrowserVoiceControls() {
+  const work = agentSnapshot?.work;
+  if (work?.voiceMediaMode !== "browser" || session?.role !== "agent") return;
+  renderAgentVoice(work, work);
+  renderAgentWorkState(work);
+  renderWorkActions(work);
+  updateAgentControls();
+}
+
+function stopBrowserRecovery() {
+  clearTimeout(browserRecovery?.timer);
+  browserRecovery = null;
+}
+
+function syncBrowserRecovery(work) {
+  if (work?.voiceMediaMode !== "browser" || work.state !== "active" || work.voiceEndPending ||
+      session?.role !== "agent" || voiceEndAttempt || voiceTransferPending(work) || voiceTransferAttempt ||
+      voiceHoldBlocksRecovery(work) || browserVoice) {
+    stopBrowserRecovery();
+    return;
+  }
+  if (browserRecovery?.id === work.id && browserRecovery.revision === work.revision && browserRecovery.account === session) return;
+  stopBrowserRecovery();
+  const check = { id: work.id, revision: work.revision, account: session, until: performance.now() + 15000 };
+  browserRecovery = check;
+  void checkBrowserRecovery(check);
+}
+
+async function checkBrowserRecovery(check) {
+  if (browserRecovery !== check || performance.now() >= check.until) return;
+  try {
+    const result = await request("/api/agent/voice/browser/recover/status", { id: check.id, revision: check.revision }, undefined, 1400);
+    if (browserRecovery !== check) return;
+    const remaining = Date.parse(result?.deadline) - Date.now();
+    if (remaining > 0) {
+      check.deadline = result.deadline;
+      check.timer = setTimeout(() => {
+        if (browserRecovery !== check) return;
+        check.deadline = null;
+        refreshBrowserVoiceControls();
+      }, remaining);
+      refreshBrowserVoiceControls();
+      return;
+    }
+  } catch (error) {
+    if (browserRecovery !== check) return;
+    if (error.status === 401) {
+      welcome(true);
+      notice("Your access has ended. Sign in again.", true);
+      return;
+    }
+    if (error.status === 403) return;
+  }
+  check.timer = setTimeout(() => void checkBrowserRecovery(check), 650);
+}
+
+function stopBrowserVoice(message = "") {
+  const media = browserVoice;
+  if (!media) return;
+  browserVoice = null;
+  clearTimeout(media.offerTimer);
+  clearTimeout(media.pollTimer);
+  clearTimeout(media.disconnectTimer);
+  if (media.peer) {
+    media.peer.onconnectionstatechange = null;
+    media.peer.ontrack = null;
+    media.peer.close();
+  }
+  for (const track of media.stream?.getTracks() ?? []) track.stop();
+  const audio = find("work-browser-audio");
+  audio.pause();
+  audio.srcObject = null;
+  if (message) browserVoiceIssue = { id: media.id, message };
+}
+
+function browserVoiceLost(media, message) {
+  if (browserVoice !== media) return;
+  stopBrowserVoice(message);
+  refreshBrowserVoiceControls();
+  void pollAgent(true);
+}
+
+async function playBrowserVoice(media) {
+  if (browserVoice !== media || !media.remoteStream || (media.recovery && !media.attached)) return;
+  const audio = find("work-browser-audio");
+  if (audio.srcObject !== media.remoteStream) audio.srcObject = media.remoteStream;
+  try {
+    await audio.play();
+    media.playbackBlocked = false;
+  } catch (error) {
+    if (browserVoice !== media) return;
+    if (error.name !== "NotAllowedError") {
+      browserVoiceLost(media, "Browser audio playback failed.");
+      return;
+    }
+    media.playbackBlocked = true;
+  }
+  if (browserVoice === media) refreshBrowserVoiceControls();
+}
+
+function monitorBrowserVoice(media) {
+  const state = media.peer.connectionState;
+  clearTimeout(media.disconnectTimer);
+  if (state === "failed" || state === "closed") {
+    browserVoiceLost(media, "The browser audio connection failed.");
+  } else if (state === "disconnected") {
+    media.disconnectTimer = setTimeout(() => browserVoiceLost(media, "The browser audio connection was lost."), 1800);
+  }
+  if (browserVoice === media) refreshBrowserVoiceControls();
+}
+
+function safeBrowserAnswer(sdp) {
+  if (typeof sdp !== "string" || !sdp || sdp.length > 12000) return false;
+  const lines = sdp.split(/\r?\n/);
+  const candidates = lines.filter(line => line.startsWith("a=candidate:"));
+  const media = lines.filter(line => line.startsWith("m="));
+  return media.length === 1 && /^m=audio \d+ UDP\/TLS\/RTP\/SAVPF 0$/.test(media[0]) &&
+    candidates.length === 1 && /^a=candidate:\S+ 1 tcp \d+ 127\.0\.0\.1 28572 typ host tcptype passive(?:\s|$)/i.test(candidates[0]);
+}
+
+function ambiguousBrowserVoiceError(error) {
+  return error instanceof RequestError && (error.status === 0 || error.status === 408 || error.status === 429 || error.status >= 500);
+}
+
+function expireBrowserRecovery(media) {
+  if (browserVoice !== media || media.attached) return;
+  const message = "The browser audio recovery deadline passed.";
+  if (media.answer && media.peer?.connectionState === "connected") {
+    // Leave the existing poll running briefly to read an attachment that was
+    // already authorized before the server deadline. This cannot start a peer.
+    media.offerTimer = setTimeout(() => {
+      if (!media.attached) browserVoiceLost(media, message);
+    }, 2100);
+    return;
+  }
+  browserVoiceLost(media, message);
+}
+
+async function renewBrowserVoice(media) {
+  if (browserVoice !== media) return;
+  try {
+    const result = await request("/api/agent/voice/browser/poll", { requestId: media.payload.requestId }, undefined, 1700);
+    if (browserVoice !== media) return;
+    if (!result || typeof result !== "object" || Array.isArray(result)) throw new Error("Invalid browser audio session response.");
+    if (result.sdp !== undefined) {
+      if (!safeBrowserAnswer(result.sdp) || (media.answer && media.answer !== result.sdp)) {
+        throw new Error("Invalid browser audio answer.");
+      }
+      if (!media.answer) {
+        await media.peer.setRemoteDescription({ type: "answer", sdp: result.sdp });
+        if (browserVoice !== media) return;
+        media.answer = result.sdp;
+      }
+    }
+    if (media.recovery && result.attached === true && !media.attached) {
+      if (!media.answer) throw new Error("Browser audio was attached without a negotiated answer.");
+      media.attached = true;
+      clearTimeout(media.offerTimer);
+      refreshBrowserVoiceControls();
+      void playBrowserVoice(media);
+    }
+    media.lastRenewal = performance.now();
+  } catch (error) {
+    if (browserVoice !== media) return;
+    if (!ambiguousBrowserVoiceError(error) || performance.now() - media.lastRenewal >= 3500) {
+      browserVoiceLost(media, "The browser audio session is unavailable.");
+      if (error.status === 401) {
+        welcome(true);
+        notice("Your access has ended. Sign in again.", true);
+      }
+      return;
+    }
+  }
+  media.pollTimer = setTimeout(() => void renewBrowserVoice(media), 800);
+}
+
+async function submitBrowserVoice(media) {
+  media.phase = "submitting";
+  refreshBrowserVoiceControls();
+  try {
+    const endpoint = media.recovery ? "/api/agent/voice/browser/recover" : "/api/agent/voice/browser/start";
+    const result = await request(endpoint, media.payload, undefined, 2800);
+    if (browserVoice !== media) return;
+    const setupDeadline = Date.parse(result?.deadline);
+    if (result?.requestId !== media.payload.requestId || !Number.isFinite(setupDeadline)) {
+      throw new RequestError(0, "Browser audio request could not be confirmed.");
+    }
+    if (setupDeadline <= Date.now()) {
+      browserVoiceLost(media, "The browser audio connection deadline passed.");
+      return;
+    }
+    clearTimeout(media.offerTimer);
+    media.setupDeadline = result.deadline;
+    if (media.recovery) {
+      media.offerTimer = setTimeout(() => expireBrowserRecovery(media), setupDeadline - Date.now());
+    }
+    media.phase = "renewing";
+    media.lastRenewal = performance.now();
+    refreshBrowserVoiceControls();
+    void renewBrowserVoice(media);
+    void pollAgent();
+  } catch (error) {
+    if (browserVoice !== media) return;
+    if (ambiguousBrowserVoiceError(error)) {
+      media.phase = "uncertain";
+      refreshBrowserVoiceControls();
+      if (!media.recovery) void pollAgent(true);
+      return;
+    }
+    browserVoiceLost(media, media.recovery ? "Browser audio is no longer available for reconnection." : "This offer is no longer available for browser audio.");
+    if (error.status === 401) {
+      welcome(true);
+      notice("Your access has ended. Sign in again.", true);
+    }
+  }
+}
+
+async function answerBrowserVoice(work, control, recovery = false) {
+  const current = agentSnapshot?.work;
+  if (!agentFresh || busy || current?.id !== work.id || current.revision !== work.revision || current.voiceMediaMode !== "browser" ||
+      voiceConnectingExpired(current) || (recovery && voiceHoldBlocksRecovery(current))) return;
+  const hadFocus = document.activeElement === control;
+  if (browserVoice?.phase === "uncertain" && browserVoice.recovery === recovery && ownsBrowserVoiceWork(browserVoice, current)) {
+    void submitBrowserVoice(browserVoice);
+    if (hadFocus && document.activeElement === document.body) find("work-title").focus();
+    return;
+  }
+  if (browserVoice || (recovery ? current.state !== "active" || current.voiceEndPending || voiceEndAttempt : current.state !== "offered")) return;
+  const expires = recovery ? browserRecovery?.deadline : current.offerExpiresAt;
+  const remaining = Date.parse(expires) - Date.now();
+  if (!(remaining > 0)) {
+    void pollAgent();
+    return;
+  }
+  stopBrowserRecovery();
+  const media = { id: work.id, revision: work.revision, account: session, phase: "permission", recovery };
+  if (recovery) media.setupDeadline = expires;
+  browserVoice = media;
+  browserVoiceIssue = null;
+  media.offerTimer = setTimeout(() => browserVoiceLost(media,
+    recovery ? "The browser audio recovery deadline passed." : "The voice offer is no longer available."), remaining);
+  refreshBrowserVoiceControls();
+  if (hadFocus && document.activeElement === document.body) find("work-title").focus();
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+    if (browserVoice !== media) {
+      for (const track of stream.getTracks()) track.stop();
+      return;
+    }
+    media.stream = stream;
+    media.phase = "preparing";
+    const track = stream.getAudioTracks()[0];
+    if (!track || track.readyState !== "live") throw new Error("Microphone audio is unavailable.");
+    track.enabled = !browserVoiceMuted(current);
+    track.addEventListener("ended", () => browserVoiceLost(media, "Microphone access ended."), { once: true });
+    const peer = new RTCPeerConnection({ iceServers: [], iceCandidatePoolSize: 0 });
+    media.peer = peer;
+    peer.onconnectionstatechange = () => monitorBrowserVoice(media);
+    peer.ontrack = event => {
+      if (browserVoice !== media || event.track.kind !== "audio") return;
+      media.remoteStream = new MediaStream([event.track]);
+      void playBrowserVoice(media);
+    };
+    const pcmu = RTCRtpSender.getCapabilities("audio")?.codecs.filter(codec =>
+      codec.mimeType.toLowerCase() === "audio/pcmu" && codec.clockRate === 8000 && (codec.channels ?? 1) === 1);
+    if (!pcmu?.length) throw new Error("This browser cannot prepare PCMU audio.");
+    const transceiver = peer.addTransceiver(track, { direction: "sendrecv", streams: [stream] });
+    transceiver.setCodecPreferences(pcmu);
+    await peer.setLocalDescription(await peer.createOffer());
+    if (browserVoice !== media) return;
+    if (!agentFresh || !ownsBrowserVoiceWork(media, agentSnapshot?.work)) {
+      browserVoiceLost(media, recovery ? "Audio reconnection is no longer available." : "The voice offer is no longer available.");
+      return;
+    }
+    const sdp = peer.localDescription.sdp.split(/\r?\n/)
+      .filter(line => !line.startsWith("a=candidate:") && !line.startsWith("a=end-of-candidates")).join("\r\n");
+    media.payload = { ...work, requestId: crypto.randomUUID(), sdp };
+    void submitBrowserVoice(media);
+  } catch (error) {
+    const messages = {
+      NotAllowedError: "Microphone access was denied. Allow access in your site settings and try again.",
+      NotFoundError: "No microphone was found.",
+      NotReadableError: "The microphone could not be opened.",
+    };
+    browserVoiceLost(media, messages[error.name] || "Browser audio could not be prepared.");
+  }
 }
 
 function markAgentStale() {
   agentFresh = false;
   maskAgentSMS();
+  renderAgentVoicemail(agentSnapshot?.work);
   find("agent-freshness").textContent = "Data may be stale. Refresh to recover.";
   updateAgentControls();
   updateAgentChatControls();
+}
+
+function canPlayAgentVoicemail(work) {
+  return session?.role === "agent" && agentFresh && !document.hidden && work?.channel === "voicemail" &&
+    (work.state === "active" || work.state === "wrap_up");
+}
+
+function renderAgentVoicemail(work) {
+  const eligible = canPlayAgentVoicemail(work);
+  const audio = find("agent-voicemail-audio");
+  if (!eligible || (agentVoicemail && (agentVoicemail.account !== session ||
+      agentVoicemail.id !== work.id || agentVoicemail.revision !== work.revision))) {
+    agentVoicemail = null;
+    const hadFocus = document.activeElement === audio;
+    unloadVoicemailAudio(audio);
+    find("agent-voicemail-status").textContent = "";
+    if (hadFocus && !document.hidden && session?.role === "agent") find("work-title").focus();
+  }
+  find("agent-voicemail").hidden = !eligible;
+  audio.hidden = !agentVoicemail;
+  find("agent-voicemail-open").hidden = Boolean(agentVoicemail);
+}
+
+function openAgentVoicemail() {
+  const work = agentSnapshot?.work;
+  if (!canPlayAgentVoicemail(work) || busy || agentVoicemail) return;
+  agentVoicemail = { account: session, id: work.id, revision: work.revision };
+  const audio = find("agent-voicemail-audio");
+  audio.src = "/api/agent/voicemail/" + encodeURIComponent(work.id) + "/audio";
+  find("agent-voicemail-status").textContent = "";
+  renderAgentVoicemail(work);
+  audio.focus();
 }
 
 function maskAgentSMS() {
@@ -1535,7 +2875,7 @@ function clearAgentSMS() {
 }
 
 function setAgentSMSWork(work) {
-  if (!work || work.state !== "active" || work.channel === "voice") {
+  if (!work || work.state !== "active" || work.channel === "voice" || work.channel === "voicemail") {
     clearAgentSMS();
     return;
   }
@@ -1639,7 +2979,7 @@ async function refreshAgentSMS(current) {
 }
 
 function setAgentChatWork(work) {
-  const id = work?.state === "active" && work.channel !== "voice" ? work.id : null;
+  const id = work?.state === "active" && work.channel !== "voice" && work.channel !== "voicemail" ? work.id : null;
   if (id !== agentChat?.id) {
     agentChat = id ? { id, view: null, attempt: null, loading: false, generation: 0, key: "", stale: false } : null;
     find("agent-chat").hidden = true;
@@ -1733,20 +3073,362 @@ async function refreshAgentChat(chat) {
   }
 }
 
+async function loadAgentSnapshot() {
+  const source = voiceTransferAttempt?.id ?? (voiceTransfer?.state === "pending" ? voiceTransfer.id : null);
+  const data = await request(agentSnapshotPath());
+  if (source && !data.voiceTransfer) {
+    try {
+      const result = await request("/api/agent/voice/transfer/status", { id: source }, undefined, 2000);
+      if (voiceTransferResult(result, source)) data.voiceTransfer = result;
+      if (result?.state === "transferred" && data.work?.id === source) {
+        return { ...await request(agentSnapshotPath()), voiceTransfer: result };
+      }
+    } catch (error) {
+      if (error.status === 401) throw error;
+    }
+  }
+  if (data.callbackReserved || callbackReserveAttempt || callbackCancelAttempt) {
+    const status = await request("/api/agent/voice/callback/reservation", undefined, undefined, 2000);
+    if (!status || (status.reservation !== null && !callbackResult(status.reservation, true))) {
+      throw new RequestError(0, "Could not confirm the callback reservation. Refresh to try again.");
+    }
+    data.callbackReservation = status.reservation;
+    const held = status.reservation;
+    if (held?.browser?.requestId && Number.isSafeInteger(held.browser.revision)) {
+      const scope = {
+        attemptId: held.attemptId, interactionId: held.interactionId,
+        revision: held.browser.revision, requestId: held.browser.requestId, deadline: held.deadline,
+      };
+      try {
+        const { deadline, ...payload } = scope;
+        const pending = await request("/api/agent/voice/callback/browser/poll", payload, undefined, 2000);
+        if (!callbackBrowserReceipt(pending, scope)) delete held.browser;
+      } catch (error) {
+        if (error.status === 401) throw error;
+        if (error.status === 403 || error.status === 404 || error.status === 409) delete held.browser;
+        else throw error;
+      }
+    }
+  }
+  return data;
+}
+
 async function refreshAgent() {
   try {
-    renderAgent(await request("/api/agent"));
+    renderAgent(await loadAgentSnapshot());
   } catch (error) {
     markAgentStale();
     throw error;
   }
 }
 
+function changeCallbackReservation(action, control) {
+  const hadFocus = document.activeElement === control;
+  if (action === "cancel") stopCallbackBrowser();
+  return operation(async () => {
+    if (!agentFresh || agentSnapshot?.work) return;
+    const reserving = action === "reserve";
+    const expectedSession = session;
+    if (reserving && !callbackReserveAttempt) {
+      const offer = typedCallbackOffer();
+      if (!offer || agentSnapshot.callbackReserved || !(Date.parse(offer.offerExpiresAt) > Date.now())) return;
+      callbackReserveAttempt = {
+        payload: { interactionId: offer.id, revision: offer.revision, requestId: crypto.randomUUID() },
+      };
+    }
+    if (!reserving && !callbackCancelAttempt) {
+      if (callbackReservation?.state !== "reserved") return;
+      callbackCancelAttempt = { payload: { attemptId: callbackReservation.attemptId } };
+    }
+    const attempt = reserving ? callbackReserveAttempt : callbackCancelAttempt;
+    try {
+      const result = await request("/api/agent/voice/callback/" + action, attempt.payload);
+      if (session !== expectedSession) return;
+      if (!callbackResult(result) || (reserving && result.interactionId !== attempt.payload.interactionId) ||
+          (!reserving && (result.attemptId !== attempt.payload.attemptId || result.state === "reserved"))) {
+        throw new RequestError(0, "Could not confirm the callback request.");
+      }
+      if (reserving) callbackReserveAttempt = null;
+      else callbackCancelAttempt = null;
+      callbackReservation = result;
+      renderAgent({ ...agentSnapshot, callbackOffer: null, callbackReserved: result.state === "reserved", callbackReservation: result });
+      await refreshAgent().catch(() => {});
+    } catch (error) {
+      if (session !== expectedSession) return;
+      const uncertain = error.status === 0 || error.status === 408 || error.status === 429 || error.status >= 500;
+      if (!uncertain) {
+        if (reserving) callbackReserveAttempt = null;
+        else callbackCancelAttempt = null;
+      }
+      if (error.status === 401) throw error;
+      await refreshAgent().catch(() => {});
+      if (uncertain) throw new RequestError(error.status, "Could not confirm the callback request. Retry the same request.");
+      throw error;
+    } finally {
+      if (hadFocus && control.hidden) {
+        const next = find("agent-callback-cancel");
+        (next.hidden ? find("work-title") : next).focus();
+      }
+    }
+  }, control);
+}
+
+async function prepareCallbackBrowserOffer(attempt) {
+  let track;
+  if (attempt.active) {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+    if (!ownsCallbackBrowser(attempt)) {
+      stream.getTracks().forEach(item => item.stop());
+      throw new RequestError(404, "The callback reservation is unavailable.");
+    }
+    attempt.stream = stream;
+    track = stream.getAudioTracks()[0];
+    if (!track || track.readyState !== "live") throw new Error("Microphone audio is unavailable.");
+    track.addEventListener("ended", () => closeCallbackBrowserMedia(attempt, "Microphone access ended."), { once: true });
+  }
+  const peer = new RTCPeerConnection({ iceServers: [], iceCandidatePoolSize: 0 });
+  attempt.peer = peer;
+  try {
+    const pcmu = RTCRtpSender.getCapabilities("audio")?.codecs.filter(codec =>
+      codec.mimeType.toLowerCase() === "audio/pcmu" && codec.clockRate === 8000 && (codec.channels ?? 1) === 1);
+    if (!pcmu?.length) throw new RequestError(400, "This browser cannot prepare PCMU audio.");
+    const transceiver = peer.addTransceiver(track ?? "audio", { direction: "sendrecv", ...(track ? { streams: [attempt.stream] } : {}) });
+    transceiver.setCodecPreferences(pcmu);
+    const offer = await peer.createOffer();
+    if (attempt.active && ownsCallbackBrowser(attempt)) {
+      peer.onconnectionstatechange = () => {
+        if (["disconnected", "failed"].includes(peer.connectionState)) {
+          closeCallbackBrowserMedia(attempt, "The browser audio connection ended.");
+        }
+      };
+      peer.ontrack = event => {
+        if (!ownsCallbackBrowser(attempt) || event.track.kind !== "audio") return;
+        attempt.remoteStream = new MediaStream([event.track]);
+        const audio = find("agent-callback-audio");
+        audio.srcObject = attempt.remoteStream;
+        void audio.play().catch(() => {});
+      };
+      await peer.setLocalDescription(offer);
+    }
+    return (peer.localDescription?.sdp ?? offer.sdp).split(/\r?\n/)
+      .filter(line => !line.startsWith("a=candidate:") && !line.startsWith("a=end-of-candidates")).join("\r\n");
+  } finally {
+    if (!attempt.active && attempt.peer === peer) {
+      attempt.peer = null;
+      peer.close();
+    }
+  }
+}
+
+function closeCallbackBrowserMedia(attempt, message) {
+  if (callbackBrowserAttempt !== attempt) return;
+  stopCallbackBrowser();
+  if (message) notice(message, true);
+  renderAgentCallback();
+}
+
+async function pollCallbackBrowserMedia(attempt) {
+  if (!ownsCallbackBrowser(attempt) || attempt.polling) return;
+  clearTimeout(attempt.poll);
+  attempt.polling = true;
+  try {
+    const { attemptId, interactionId, requestId, revision } = attempt;
+    const result = await request("/api/agent/voice/callback/browser/poll", { attemptId, interactionId, requestId, revision }, undefined, 1600);
+    if (!ownsCallbackBrowser(attempt)) return;
+    if (!callbackBrowserReceipt(result, attempt)) throw new RequestError(404, "The callback audio request is unavailable.");
+    attempt.pollRetried = false;
+    attempt.confirmed = true;
+    if (result.answer !== undefined) {
+      if (!safeBrowserAnswer(result.answer) || (attempt.answer && attempt.answer !== result.answer)) {
+        throw new Error("The callback audio answer changed.");
+      }
+      if (!attempt.answer) {
+        await attempt.peer.setRemoteDescription({ type: "answer", sdp: result.answer });
+        if (!ownsCallbackBrowser(attempt)) return;
+        attempt.answer = result.answer;
+      }
+    } else if (attempt.answer && (result.connected !== true || !result.connectedLeaseId || !result.connectedUntil)) {
+      throw new Error("The callback audio answer is no longer authorized.");
+    }
+    applyCallbackBrowserMediaLease(attempt, result);
+    if (!ownsCallbackBrowser(attempt)) return;
+    if (result.connected === true && attempt.active && attempt.readyUntil) {
+      const entry = callbackReservation;
+      if (entry.state !== "connected" || entry.browser?.endSupported !== (result.endSupported === true)) {
+        callbackReservation = { ...entry, state: "connected", browser: {
+          active: true, revision: attempt.revision, requestId: attempt.requestId, endSupported: result.endSupported === true,
+        } };
+        renderAgentCallback();
+      }
+    }
+    const delay = result.connectedMedia === true && attempt.readyUntil && !attempt.connectedLeaseId ? 120 : 250;
+    attempt.poll = setTimeout(() => void pollCallbackBrowserMedia(attempt), delay);
+  } catch (error) {
+    if (callbackBrowserAttempt !== attempt) return;
+    const retryBeforeAnswer = attempt.confirmed && !attempt.answer && error instanceof RequestError &&
+      (error.status === 0 || error.status === 503);
+    if ((retryBeforeAnswer || (error.status === 503 && attempt.answer)) && attempt.active && !attempt.pollRetried &&
+        callbackBrowserMediaRemaining(attempt) > 75 && ownsCallbackBrowser(attempt)) {
+      attempt.pollRetried = true;
+      attempt.poll = setTimeout(() => void pollCallbackBrowserMedia(attempt), 75);
+      return;
+    }
+    if (error.status === 401) {
+      welcome(true);
+      notice("Your access has ended. Sign in again.", true);
+      return;
+    }
+    closeCallbackBrowserMedia(attempt, "The callback audio connection is unavailable.");
+    void pollAgent(true);
+  } finally {
+    attempt.polling = false;
+  }
+}
+
+async function connectCallbackBrowser() {
+  const entry = callbackBrowserReservation();
+  if (!entry || entry.browser.requestId || !agentFresh || busy || callbackBrowserAttempt?.inFlight) return;
+  if (!callbackBrowserAttempt) {
+    callbackBrowserAttempt = {
+      session, attemptId: entry.attemptId, interactionId: entry.interactionId, revision: entry.browser.revision,
+      deadline: entry.deadline, requestId: crypto.randomUUID(), inFlight: false, payload: null, peer: null,
+      active: entry.browser.active === true, confirmed: false,
+      hardCutoff: performance.now() + Date.parse(entry.deadline) - Date.now(),
+    };
+  }
+  const attempt = callbackBrowserAttempt;
+  attempt.inFlight = true;
+  notice();
+  renderAgentCallback();
+  try {
+    if (!attempt.payload) {
+      const sdp = await prepareCallbackBrowserOffer(attempt);
+      if (!ownsCallbackBrowser(attempt)) return;
+      const { attemptId, interactionId, revision, requestId } = attempt;
+      attempt.payload = { attemptId, interactionId, revision, requestId, sdp };
+    }
+    const result = await request("/api/agent/voice/callback/browser/start", attempt.payload, undefined, 4000);
+    if (!ownsCallbackBrowser(attempt)) return;
+    if (!callbackBrowserReceipt(result, attempt)) throw new RequestError(0, "Could not confirm the connection request.");
+    callbackReservation = { ...callbackReservation, browser: { ...callbackReservation.browser, requestId: attempt.requestId } };
+    if (attempt.active) {
+      attempt.confirmed = true;
+      void pollCallbackBrowserMedia(attempt);
+    } else stopCallbackBrowser();
+    renderAgentCallback();
+  } catch (error) {
+    if (!ownsCallbackBrowser(attempt)) return;
+    const uncertain = attempt.payload && (error.status === 0 || error.status === 408 || error.status === 429 || error.status >= 500);
+    if (!uncertain) stopCallbackBrowser();
+    if (error.status === 401) {
+      welcome(true);
+      notice("Your access has ended. Sign in again.", true);
+      return;
+    }
+    if (error.status === 404 || error.status === 409) void pollAgent(true);
+    if (uncertain && attempt.active) {
+      void pollCallbackBrowserMedia(attempt);
+    }
+    if (!uncertain) notice(error instanceof RequestError ? error.message : "Browser audio could not be prepared.", true);
+    renderAgentCallback();
+  } finally {
+    if (ownsCallbackBrowser(attempt)) {
+      attempt.inFlight = false;
+      renderAgentCallback();
+    }
+  }
+}
+
+function chooseVoiceTransfer(work, control) {
+  const hadFocus = document.activeElement === control;
+  return operation(async () => {
+    const current = agentSnapshot?.work;
+    const hold = voiceHoldFor(current);
+    if (!agentFresh || !agentSnapshot.voiceCanTransfer || current?.id !== work.id ||
+        current.revision !== work.revision || current.state !== "active" || current.voiceEndPending ||
+        voiceTransferPending(current) || voiceEndAttempt || voiceHoldAttempt || (hold && hold.state !== "active")) return;
+    try {
+      const queue = await request("/api/agent/voice/transfer/targets", work);
+      if (typeof queue?.id !== "string" || typeof queue.name !== "string") {
+        throw new RequestError(0, "No transfer destination is available.");
+      }
+      voiceTransferChoice = { ...work, queue };
+      voiceTransfer = null;
+      syncVoiceTransfer(agentSnapshot, current);
+      renderVoiceTransferChoice();
+      renderWorkActions(current);
+      find("work-voice-transfer-cancel").focus();
+    } catch (error) {
+      if (error.status === 404 || error.status === 409) await refreshAgent().catch(() => {});
+      if (hadFocus && document.activeElement === document.body) find("work-title").focus();
+      if (error.status === 404) throw new RequestError(404, "No transfer destination is available.");
+      throw error;
+    }
+  }, control);
+}
+
+function closeVoiceTransferChoice(restoreFocus) {
+  voiceTransferChoice = null;
+  renderVoiceTransferChoice();
+  renderWorkActions(agentSnapshot?.work);
+  if (restoreFocus) {
+    const trigger = find("work-actions").querySelector('[data-action="choose-voice-transfer"]');
+    (trigger ?? find("work-title")).focus();
+  }
+}
+
+function submitVoiceTransfer(control) {
+  const hadFocus = document.activeElement === control;
+  return operation(async () => {
+    const current = agentSnapshot?.work;
+    const hold = voiceHoldFor(current);
+    const choice = voiceTransferChoice;
+    const id = voiceTransferAttempt?.id ?? choice?.id;
+    if (!agentFresh || !id || current?.id !== id || current.state !== "active" || current.voiceEndPending ||
+        voiceTransferPending(current) || voiceEndAttempt || voiceHoldAttempt || (hold && hold.state !== "active")) return;
+    if (!voiceTransferAttempt) {
+      if (!agentSnapshot.voiceCanTransfer || current.revision !== choice.revision) return;
+      voiceTransferAttempt = {
+        id,
+        payload: { id, revision: choice.revision, queueId: choice.queue.id, requestId: crypto.randomUUID() },
+        uncertain: false,
+      };
+    }
+    const attempt = voiceTransferAttempt;
+    closeVoiceTransferChoice(false);
+    try {
+      const response = await request("/api/agent/voice/transfer", attempt.payload);
+      const result = { id, ...response };
+      if (!voiceTransferResult(result, id) || result.requestId !== attempt.payload.requestId) {
+        throw new RequestError(0, "Could not confirm the transfer request.");
+      }
+      voiceTransfer = result;
+      voiceTransferAttempt = null;
+      if (result.state !== "transferred") renderAgent({ ...agentSnapshot, voiceTransfer: result });
+      else renderAgent({ ...agentSnapshot, work: null, voiceTransfer: result });
+      await refreshAgent().catch(() => {});
+    } catch (error) {
+      if (voiceTransferAttempt === attempt && (error.status === 0 || error.status === 408 || error.status === 429 || error.status >= 500)) {
+        attempt.uncertain = true;
+        renderAgent({ ...agentSnapshot, voiceTransfer: null });
+        await refreshAgent().catch(() => {});
+        if (voiceTransferAttempt !== attempt) return;
+        throw new RequestError(error.status, "Could not confirm the transfer request. Retry the same request.");
+      }
+      voiceTransferAttempt = null;
+      await refreshAgent().catch(() => {});
+      throw error;
+    } finally {
+      if (hadFocus && (document.activeElement === document.body || control.closest("[hidden]"))) find("work-title").focus();
+    }
+  }, control);
+}
+
 function answerVoice(work, control) {
   const answerHadFocus = document.activeElement === control;
   return operation(async () => {
     const current = agentSnapshot?.work;
-    if (!agentFresh || !current?.voiceCanAnswer || current.id !== work.id || current.revision !== work.revision) return;
+    if (!agentFresh || !current?.voiceCanAnswer || current.id !== work.id || current.revision !== work.revision || voiceConnectingExpired(current)) return;
     const retrying = voiceAnswerAttempt?.uncertain && voiceAnswerAttempt.payload.id === current.id;
     if (current.state !== "offered" && !(current.state === "connecting" && retrying)) return;
     if (!voiceAnswerAttempt) {
@@ -1772,6 +3454,8 @@ function answerVoice(work, control) {
         renderAgentVoice(current, current);
         renderWorkActions(current);
         if (answerHadFocus && document.activeElement === document.body) find("work-title").focus();
+        await refreshAgent().catch(() => {});
+        if (!voiceAnswerAttempt) return;
         throw new RequestError(error.status, "Could not confirm the answer. Retry to keep the same station code.");
       }
       voiceAnswerAttempt = null;
@@ -1786,11 +3470,15 @@ function endVoice(work, control) {
   return operation(async () => {
     const current = agentSnapshot?.work;
     if (!agentFresh || current?.channel !== "voice" || current.state !== "active" || current.voiceEndPending ||
+        voiceTransferPending(current) || voiceTransferAttempt ||
         current.id !== work.id || current.revision !== work.revision) return;
     if (!voiceEndAttempt) {
       const payload = { ...work, requestId: crypto.randomUUID() };
       voiceEndAttempt = { account: session, payload, uncertain: false };
     }
+    stopBrowserRecovery();
+    if (browserVoice?.recovery && !browserVoice.attached) stopBrowserVoice();
+    refreshBrowserVoiceControls();
     const attempt = voiceEndAttempt;
     try {
       const snapshot = await request("/api/agent/voice/end", attempt.payload);
@@ -1816,6 +3504,48 @@ function endVoice(work, control) {
   }, control);
 }
 
+function setVoiceHeld(work, control) {
+  const hadFocus = document.activeElement === control;
+  return operation(async () => {
+    const current = agentSnapshot?.work;
+    const hold = voiceHoldFor(current);
+    if (!agentFresh || current?.id !== work.id || current.revision !== work.revision ||
+        !hold || (hold.state !== "active" && hold.state !== "held") || current.voiceEndPending || voiceEndAttempt ||
+        voiceTransferPending(current) || voiceTransferAttempt || voiceTransferChoice) return;
+    if (!voiceHoldAttempt) {
+      voiceHoldAttempt = {
+        account: session,
+        payload: { ...work, held: hold.state === "active", requestId: crypto.randomUUID() },
+        uncertain: false,
+      };
+    }
+    const attempt = voiceHoldAttempt;
+    try {
+      const result = await request("/api/agent/voice/hold", attempt.payload, undefined, 2200);
+      if (!voiceHoldStates.has(result?.state) || (result.requestId && result.requestId !== attempt.payload.requestId)) {
+        throw new RequestError(0, "Could not confirm the hold request.");
+      }
+      voiceHoldAttempt = null;
+      renderAgent({ ...agentSnapshot, voiceHold: result });
+      void pollAgent(true);
+    } catch (error) {
+      if (error.status === 0 || error.status === 408 || error.status === 429 || error.status >= 500) {
+        attempt.uncertain = true;
+        renderAgentVoice(current, current);
+        renderWorkActions(current);
+        scheduleVoiceStatusPoll();
+        void pollAgent(true);
+        throw new RequestError(error.status, voiceHoldUncertainMessage);
+      }
+      voiceHoldAttempt = null;
+      if (error.status === 404 || error.status === 409) void pollAgent(true);
+      throw error;
+    } finally {
+      if (hadFocus && document.activeElement === document.body) find("work-title").focus();
+    }
+  }, control);
+}
+
 function changeAgent(action, input, control) {
   if (action === "complete") return completeInteraction(input, control);
   const nextHadFocus = action === "next" && control === document.activeElement;
@@ -1825,10 +3555,13 @@ function changeAgent(action, input, control) {
     try {
       const snapshot = await request("/api/agent/" + action, input);
       renderAgent(snapshot);
-      if (nextHadFocus && snapshot.work?.channel === "voice" && document.activeElement === document.body) {
+      if (nextHadFocus && (snapshot.work?.channel === "voice" || snapshot.callbackOffer) &&
+          (document.activeElement === document.body || find("work-actions").hidden)) {
         find("work-title").focus();
       }
-      if (action === "next" && !snapshot.work) notice("There is no eligible interaction waiting.");
+      if (action === "next" && !snapshot.work && !snapshot.callbackOffer && !snapshot.callbackReserved) {
+        notice("There is no eligible interaction waiting.");
+      }
     } catch (error) {
       if (error.status === 409 || (error.status === 404 && (action === "accept" || action === "decline"))) {
         await refreshAgent().catch(() => {});
@@ -1849,9 +3582,10 @@ function completeInteraction(work, control) {
     if (!completionAttempt) {
       const current = agentSnapshot?.work;
       if (!agentFresh || dispositionChoiceRequired || !current || current.state !== "wrap_up" || current.id !== work?.id ||
-          current.revision !== work.revision) return;
+          current.revision !== work.revision || current.callbackAttemptId !== work.callbackAttemptId) return;
       const dispositionId = find("work-disposition").value;
       const payload = { id: work.id, revision: work.revision, requestId: crypto.randomUUID() };
+      if (work.callbackAttemptId) payload.attemptId = work.callbackAttemptId;
       if (dispositionId) payload.dispositionId = dispositionId;
       completionAttempt = { account: session, payload: Object.freeze(payload), uncertain: false };
     }
@@ -1861,6 +3595,11 @@ function completeInteraction(work, control) {
     try {
       const snapshot = await request("/api/agent/complete", attempt.payload);
       if (typeof snapshot?.available !== "boolean" || !Object.hasOwn(snapshot, "work")) {
+        throw new RequestError(0, "Could not confirm the completion. Retry using the same request.");
+      }
+      const receipt = snapshot.callbackCompletion;
+      if (attempt.payload.attemptId && (!["stored", "replayed"].includes(receipt?.outcome) ||
+          receipt.interactionId !== attempt.payload.id || receipt.revision !== attempt.payload.revision + 1)) {
         throw new RequestError(0, "Could not confirm the completion. Retry using the same request.");
       }
       completionAttempt = null;
@@ -1881,6 +3620,7 @@ async function openTenant(account, moveFocus) {
   if (!Object.hasOwn(roleLabels, account?.role)) {
     throw new RequestError(403, "This account has no workspace available in the local environment.");
   }
+  stopCallbackBrowser();
   session = account;
   find("tenant-label").textContent = session.tenantName || session.tenantSlug;
   find("account-label").textContent = session.displayName || session.email;
@@ -2128,12 +3868,48 @@ bindForm("operations-scope-form", async ({ supervisorId }, form) => {
 
 bindForm("report-form", runReport);
 find("report-form").addEventListener("change", () => {
+  reportRequest += 1;
+  resetCallbackLifecycle("reporting", true);
   find("report-data").hidden = true;
   find("report-status").textContent = "Run the report to apply these dates.";
 });
 
+for (const role of Object.keys(callbackLifecycle)) {
+  const select = find(`${role}-callback-queue`);
+  select.addEventListener("change", () => {
+    const state = callbackLifecycle[role];
+    const panel = find(`${role}-callback-lifecycle`);
+    if (session?.role !== role || !state.range || !select.value || panel.hidden) return;
+    clearCallbackLifecycleMetrics(panel, "Loading callbacks.");
+    void loadCallbackLifecycleQueue(role, session, ++state.request, state.range, select.value);
+  });
+}
+
+find("admin-voicemail-grants").addEventListener("change", updateVoicemailGrantControls);
+bindForm("admin-voicemail-grants", async ({ reviewerId, queueId }) => {
+  if (session?.role !== "admin" || !Array.isArray(voicemailGrants) || !reviewerId || !queueId) return;
+  const allow = !voicemailGrantExists(reviewerId, queueId);
+  try {
+    const result = await request("/api/admin/voicemail/quality-queues", { reviewerId, queueId, allow });
+    const { grants } = result ?? await request("/api/admin/voicemail/quality-queues");
+    if (!Array.isArray(grants)) throw new RequestError(0, "Could not confirm the voicemail access change.");
+    voicemailGrants = grants;
+    notice(allow ? "Voicemail review access granted." : "Voicemail review access revoked.");
+  } catch (error) {
+    voicemailGrants = null;
+    throw error;
+  }
+});
+
 find("quality-evidence-form").elements.interactionId.addEventListener("change", clearQualityEvidence);
 bindForm("quality-evidence-form", async ({ interactionId }) => openQualityEvidence(interactionId));
+find("quality-voicemail-form").elements.interactionId.addEventListener("change", clearQualityVoicemailReview);
+bindForm("quality-voicemail-form", ({ interactionId }) => openQualityVoicemail(interactionId));
+find("quality-voicemail-audio").addEventListener("error", (event) => {
+  if (!qualityVoicemailReview || !event.currentTarget.hasAttribute("src")) return;
+  clearQualityVoicemailReview();
+  find("quality-voicemail-status").textContent = "This recording could not be played. Refresh to check access.";
+});
 
 find("quality-rubric-form").elements.scorecardId.addEventListener("change", selectQualityRubric);
 find("quality-rubric-form").elements.version.addEventListener("change", invalidateQualityRubric);
@@ -2315,6 +4091,9 @@ bindForm("workflow-run-form", ({ variables }) => submitWorkflowRun(variables));
 find("workflow-run-refresh").addEventListener("click", (event) => {
   void operation(refreshWorkflowRuns, event.currentTarget);
 });
+find("workflow-voice-run-refresh").addEventListener("click", (event) => {
+  void operation(refreshWorkflowVoiceRuns, event.currentTarget);
+});
 
 find("workflow-catalog-context").addEventListener("change", showCatalogContext);
 find("workflow-graph").addEventListener("input", () => {
@@ -2324,6 +4103,7 @@ find("workflow-graph").addEventListener("input", () => {
 });
 
 const previewLabels = new Map([
+  ["enqueue_planned", "Enqueue planned."],
   ["completed", "Preview completed."],
   ["runtime_required", "Preview stopped at a node that requires live execution."],
   ["invalid_graph", "The graph has validation issues."],
@@ -2345,7 +4125,9 @@ for (const [id, action] of [
     const variables = find("workflow-variables").value;
     parseObject(variables, "Preview variables");
     const result = await workflowRequest(workflowPath + "/preview", {}, { graph, variables });
-    const message = previewLabels.get(result.status) || "Preview finished.";
+    const message = result.status === "enqueue_planned" && result.enqueueQueueId
+      ? "Would enqueue in queue " + result.enqueueQueueId + "."
+      : previewLabels.get(result.status) || "Preview finished.";
     showWorkflowResult(message, result.issues, result.trace);
   }],
   ["workflow-publish", async () => {
@@ -2353,6 +4135,12 @@ for (const [id, action] of [
     const data = await request(selectedWorkflowPath() + "/publish", { expectedHead: workflow.head, expectedActive: workflow.active ?? 0 });
     displayWorkflow(data);
     notice("Published local revision " + (data.publication?.number ?? data.active) + ".");
+  }],
+  ["workflow-publish-voice", async () => {
+    if (workflow?.channel !== "voice" || workflow.role !== "standard" || graphIsDirty()) return;
+    const data = await request(selectedWorkflowPath() + "/publish-voice", { expectedHead: workflow.head, expectedActive: workflow.active ?? 0 });
+    displayWorkflow(data);
+    notice("Published voice revision " + (data.publication?.number ?? data.active) + ".");
   }],
   ["workflow-reload", async () => {
     if (graphIsDirty() && !window.confirm("Reload the saved draft and discard the current unsaved edits?")) return;
@@ -2376,10 +4164,27 @@ for (const [id, action] of [
 }
 
 find("signout").addEventListener("click", () => void operation(async () => {
+  stopBrowserRecovery();
+  stopBrowserVoice();
+  renderAgentVoicemail(null);
+  resetQualityVoicemails();
   if (!operatorMode) await request("/api/logout", {});
   welcome(true);
   notice("Signed out.");
 }, find("signout")));
+
+find("agent-voicemail-open").addEventListener("click", openAgentVoicemail);
+find("agent-callback-reserve").addEventListener("click", (event) => void changeCallbackReservation("reserve", event.currentTarget));
+find("agent-callback-connect").addEventListener("click", () => void connectCallbackBrowser());
+find("agent-callback-end").addEventListener("click", () => void endPhysicalCallback());
+find("agent-callback-cancel").addEventListener("click", (event) => void changeCallbackReservation("cancel", event.currentTarget));
+window.addEventListener("pagehide", stopCallbackBrowser);
+find("agent-voicemail-audio").addEventListener("error", (event) => {
+  if (!agentVoicemail || !event.currentTarget.hasAttribute("src")) return;
+  renderAgentVoicemail(null);
+  renderAgentVoicemail(agentSnapshot?.work);
+  find("agent-voicemail-status").textContent = "This recording could not be played. Refresh to check access.";
+});
 
 find("toggle-availability").addEventListener("click", (event) => {
   if (agentSnapshot && agentFresh) {
@@ -2391,6 +4196,9 @@ find("work-completion-retry").addEventListener("click", (event) => {
   if (completionAttempt?.uncertain) void completeInteraction(null, event.currentTarget);
 });
 
+find("work-voice-transfer-confirm").addEventListener("click", (event) => void submitVoiceTransfer(event.currentTarget));
+find("work-voice-transfer-cancel").addEventListener("click", () => closeVoiceTransferChoice(true));
+
 find("work-disposition").addEventListener("change", (event) => {
   if (!dispositionChoiceRequired || completionAttempt || event.currentTarget.value === dispositionChoicePlaceholder) return;
   dispositionChoiceRequired = false;
@@ -2400,12 +4208,16 @@ find("work-disposition").addEventListener("change", (event) => {
   updateAgentControls();
 });
 
-async function pollAgent() {
-  if (document.hidden || busy || polling || session?.role !== "agent") return;
+async function pollAgent(demandFresh = false) {
+  if (document.hidden || session?.role !== "agent") return;
+  if (busy || polling) {
+    if (demandFresh) agentPollQueued = true;
+    return;
+  }
   const startingVersion = version;
   polling = true;
   try {
-    const data = await request("/api/agent");
+    const data = await loadAgentSnapshot();
     if (startingVersion === version) renderAgent(data);
   } catch (error) {
     if (startingVersion !== version) return;
@@ -2417,6 +4229,11 @@ async function pollAgent() {
     }
   } finally {
     polling = false;
+    if (voiceTransferPoll === null) scheduleVoiceStatusPoll();
+    if (agentPollQueued && !busy) {
+      agentPollQueued = false;
+      void pollAgent();
+    }
   }
 }
 
@@ -2431,17 +4248,36 @@ if (!operatorMode) {
   });
   window.setInterval(() => void pollAgent(), 5000);
   window.setInterval(() => void pollSupervisor(), 5000);
+  window.setInterval(() => void pollQualityVoicemails(), 5000);
   document.addEventListener("visibilitychange", () => {
     void pollAgent();
     if (document.hidden) maskAgentSMS();
+    if (document.hidden) {
+      renderAgentVoicemail(null);
+      resetQualityVoicemails();
+    } else {
+      void pollQualityVoicemails();
+    }
     if (document.hidden && session?.role === "supervisor") {
       supervisorRequest += 1;
       clearSupervisor("Refresh to load current queue activity.");
     } else {
       void pollSupervisor();
     }
+    if (session?.role === "reporting" && callbackLifecycle.reporting.range) {
+      if (document.hidden) {
+        callbackLifecycle.reporting.request += 1;
+        clearCallbackLifecycleMetrics(find("reporting-callback-lifecycle"));
+      } else {
+        void refreshCallbackLifecycle("reporting", true, callbackLifecycle.reporting.range);
+      }
+    }
   });
   window.addEventListener("pagehide", () => {
+    stopBrowserRecovery();
+    stopBrowserVoice();
+    renderAgentVoicemail(null);
+    resetQualityVoicemails();
     clearSMSSigningKey();
     clearAgentSMS();
   });

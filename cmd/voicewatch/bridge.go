@@ -22,8 +22,8 @@ const (
 )
 
 type parkedLeg struct {
-	kind, core, observation string
-	deadline                time.Time
+	kind, core, observation, transfer string
+	deadline, nativeDeadline          time.Time
 }
 
 type bridgeDispatch struct {
@@ -41,8 +41,13 @@ func (s *deliverySpool) observeLeg(event observationEvent, now time.Time) {
 	case "hangup", "station_end":
 		delete(s.parked, event.LegID)
 	case "unbridged":
-		delete(s.parked, event.LegID)
-		delete(s.parked, event.PeerID)
+		for _, leg := range []string{event.LegID, event.PeerID} {
+			// A delayed unbridge from the old pair cannot invalidate the
+			// independently proven caller park for the destination visit.
+			if s.parked[leg].transfer == "" {
+				delete(s.parked, leg)
+			}
+		}
 	case "park", "station":
 		limit := voicewire.ParkLimit
 		if event.Kind == "station" {
@@ -64,11 +69,17 @@ func (s *deliverySpool) provenBridge(event observationEvent) connectedPair {
 		command := dispatch.Command
 		if command.Observation == s.state.Active.Observation && command.Core == event.CoreID &&
 			command.Caller == event.LegID && command.Station == event.PeerID &&
+			matchesTransferPark(command, caller) &&
 			!event.At.Before(dispatch.At) && !event.At.After(command.Deadline) {
-			return connectedPair{command: command, deadline: minTimeLimit(
-				caller.deadline.Add(voicewire.MediaLimit-voicewire.ParkLimit),
-				station.deadline.Add(voicewire.MediaLimit-voicewire.StationParkLimit),
-			).Add(-time.Second)}
+			callerDeadline := caller.deadline.Add(voicewire.MediaLimit - voicewire.ParkLimit)
+			if caller.transfer != "" {
+				callerDeadline = caller.nativeDeadline
+			}
+			if command.NativeDeadline != nil {
+				callerDeadline = minTimeLimit(callerDeadline, *command.NativeDeadline)
+			}
+			deadline := minTimeLimit(callerDeadline, station.deadline.Add(voicewire.MediaLimit-voicewire.StationParkLimit))
+			return connectedPair{command: command, deadline: deadline.Add(-time.Second), provenAt: event.At}
 		}
 	}
 	return connectedPair{}
@@ -108,7 +119,13 @@ func (s *deliverySpool) eligibleBridge(command voicewire.BridgeCommand, now time
 	caller, station := s.parked[command.Caller], s.parked[command.Station]
 	return caller.kind == "park" && station.kind == "station" && caller.core == command.Core && station.core == command.Core &&
 		caller.observation == command.Observation && station.observation == command.Observation &&
+		matchesTransferPark(command, caller) &&
 		caller.deadline.Add(-time.Second).After(now) && station.deadline.Add(-time.Second).After(now)
+}
+
+func matchesTransferPark(command voicewire.BridgeCommand, caller parkedLeg) bool {
+	return command.Transfer == caller.transfer && (caller.transfer == "" ||
+		(command.NativeDeadline != nil && !command.NativeDeadline.After(caller.nativeDeadline)))
 }
 
 // dispatchBridge shares the observation lock with capture and retirement.
@@ -124,7 +141,8 @@ func (s *deliverySpool) dispatchBridge(command voicewire.BridgeCommand, now time
 	next.Dispatches = make([]bridgeDispatch, 0, len(next.Dispatches)+1)
 	for _, dispatch := range s.state.Dispatches {
 		prior := dispatch.Command
-		if prior.Attempt == command.Attempt || prior.Caller == command.Caller || prior.Station == command.Station {
+		if prior.Attempt == command.Attempt || prior.Station == command.Station ||
+			(prior.Caller == command.Caller && (command.Transfer == "" || prior.Transfer != "")) {
 			return nil
 		}
 		if prior.Deadline.Add(time.Minute).After(now) {
@@ -179,7 +197,7 @@ func fetchVoiceCommand(ctx context.Context, client *http.Client, claim voicewire
 	return err == nil && len(body) <= maxCommandBytes && wirejson.Decode(body, command)
 }
 
-func (s *deliverySpool) commandWorker(ctx context.Context, client *http.Client, password string) error {
+func (s *deliverySpool) commandWorker(ctx context.Context, client *http.Client, password string, mediaEnabled bool) error {
 	ticker := time.NewTicker(bridgeDispatchPeriod)
 	defer ticker.Stop()
 	for {
@@ -187,9 +205,35 @@ func (s *deliverySpool) commandWorker(ctx context.Context, client *http.Client, 
 		case <-ctx.Done():
 			return nil
 		case <-ticker.C:
+			if err := s.expireWorkflowMenus(time.Now()); err != nil {
+				return err
+			}
+			if err := s.sendVoicemail(ctx, client, time.Now()); err != nil {
+				return err
+			}
+			if claim, ready := s.workflowClaim(time.Now()); ready {
+				if command, claimed := fetchWorkflowCommand(ctx, client, claim); claimed {
+					if err := s.workflowEffect(ctx, command, password); err != nil {
+						return err
+					}
+				}
+			}
+			if !mediaEnabled {
+				continue
+			}
 			if claim, ready := s.endClaim(time.Now()); ready {
 				if command, claimed := fetchEndCommand(ctx, client, claim); claimed {
 					if err := s.executeEnd(ctx, command, password); err != nil {
+						return err
+					}
+				}
+				if command, claimed := fetchHoldCommand(ctx, client, claim); claimed {
+					if err := s.holdEffect(ctx, command, password); err != nil {
+						return err
+					}
+				}
+				if command, claimed := fetchTransferCommand(ctx, client, claim); claimed {
+					if err := s.transferEffect(ctx, command, password); err != nil {
 						return err
 					}
 				}
@@ -220,7 +264,23 @@ func withSwitchPair(ctx context.Context, password string, command voicewire.Brid
 	if !command.Valid() {
 		return nil
 	}
-	ctx, cancel := context.WithDeadline(ctx, minTimeLimit(command.Deadline, time.Now().Add(time.Second)))
+	return withSwitchControl(ctx, password, command.Deadline, func(ctx context.Context, conn net.Conn, reader *bufio.Reader) error {
+		callerMarker := eslAdmissionID
+		if command.Transfer != "" {
+			callerMarker = eslTransferID
+		}
+		if !verifySwitchLeg(conn, reader, command.Caller, callerMarker) ||
+			!verifySwitchLeg(conn, reader, command.Station, eslStationID) {
+			return nil
+		}
+		return run(ctx, conn, reader)
+	})
+}
+
+func withSwitchControl(ctx context.Context, password string, commandDeadline time.Time,
+	run func(context.Context, net.Conn, *bufio.Reader) error,
+) error {
+	ctx, cancel := context.WithDeadline(ctx, minTimeLimit(commandDeadline, time.Now().Add(time.Second)))
 	defer cancel()
 	dial := net.Dialer{}
 	conn, err := dial.DialContext(ctx, "tcp4", eslAddress)
@@ -240,10 +300,6 @@ func withSwitchPair(ctx context.Context, password string, command voicewire.Brid
 		return nil
 	}
 	if eslCommand(conn, reader, "auth "+password+"\n\n") != nil {
-		return nil
-	}
-	if !verifySwitchLeg(conn, reader, command.Caller, eslAdmissionID) ||
-		!verifySwitchLeg(conn, reader, command.Station, eslStationID) {
 		return nil
 	}
 	return run(ctx, conn, reader)
@@ -274,7 +330,7 @@ func writeSwitchEffect(ctx context.Context, conn net.Conn, reader *bufio.Reader,
 }
 
 func verifySwitchLeg(conn net.Conn, reader *bufio.Reader, leg, marker string) bool {
-	if !eslUUID(leg) || (marker != eslStationID && marker != eslAdmissionID) {
+	if !eslUUID(leg) || (marker != eslStationID && marker != eslAdmissionID && marker != eslTransferID) {
 		return false
 	}
 	exists, err := boundedESLAPI(conn, reader, "uuid_exists "+leg)

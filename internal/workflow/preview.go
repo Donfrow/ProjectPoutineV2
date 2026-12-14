@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"projectpoutinev2/internal/wirejson"
 )
@@ -22,9 +23,14 @@ const (
 )
 
 type PreviewInput struct {
-	Graph          Graph                      `json:"graph"`
-	Variables      map[string]json.RawMessage `json:"variables,omitempty"`
-	ExpectedDigest string                     `json:"expectedDigest,omitempty"`
+	Graph                Graph                      `json:"graph"`
+	Variables            map[string]json.RawMessage `json:"variables,omitempty"`
+	ExpectedDigest       string                     `json:"expectedDigest,omitempty"`
+	VoiceReceivedAt      *time.Time                 `json:"-"`
+	VoiceEffects         bool                       `json:"-"`
+	VoiceOutcomes        map[string]VoiceOutcome    `json:"-"`
+	VoiceSecureVariables map[string]string          `json:"-"`
+	CallbackFailed       bool                       `json:"-"`
 }
 
 type Visit struct {
@@ -34,12 +40,19 @@ type Visit struct {
 }
 
 type PreviewResult struct {
-	Status   string  `json:"status"`
-	NodeID   string  `json:"nodeId,omitempty"`
-	Revision string  `json:"revision,omitempty"`
-	Digest   string  `json:"digest,omitempty"`
-	Trace    []Visit `json:"trace,omitempty"`
-	Issues   []Issue `json:"issues,omitempty"`
+	Status             string                     `json:"status"`
+	NodeID             string                     `json:"nodeId,omitempty"`
+	Revision           string                     `json:"revision,omitempty"`
+	Digest             string                     `json:"digest,omitempty"`
+	Trace              []Visit                    `json:"trace,omitempty"`
+	Issues             []Issue                    `json:"issues,omitempty"`
+	EnqueueQueueID     string                     `json:"enqueueQueueId,omitempty"`
+	VoicemailQueueID   string                     `json:"-"`
+	PendingVoiceEffect *VoiceEffect               `json:"-"`
+	CallbackQueueID    string                     `json:"-"`
+	CallbackMenuNodeID string                     `json:"-"`
+	CallbackVariables  map[string]json.RawMessage `json:"-"`
+	CallbackBookedFor  *time.Time                 `json:"callbackBookedFor,omitempty"`
 }
 
 type conditionConfig struct {
@@ -89,11 +102,21 @@ func Digest(graph Graph) (string, error) {
 }
 
 func Preview(ctx context.Context, input PreviewInput) PreviewResult {
+	return preview(ctx, input, nil)
+}
+
+func preview(ctx context.Context, input PreviewInput, booking *CallbackBookingPreviewPolicy) PreviewResult {
 	if ctx.Err() != nil {
 		return PreviewResult{Status: "canceled"}
 	}
 	graph := input.Graph
-	if issues := Validate(graph); len(issues) != 0 {
+	validate := Validate
+	if booking != nil {
+		validate = func(graph Graph) []Issue { return validateExecutionGraph(graph, true, true) }
+	} else if input.VoiceEffects {
+		validate = ValidateVoiceGraph
+	}
+	if issues := validate(graph); len(issues) != 0 {
 		return PreviewResult{Status: "invalid_graph", Issues: issues}
 	}
 	digest, err := Digest(graph)
@@ -101,7 +124,19 @@ func Preview(ctx context.Context, input PreviewInput) PreviewResult {
 		return PreviewResult{Status: "invalid_graph", Issues: []Issue{{Code: "invalid_snapshot", Message: "Provide a valid JSON graph snapshot."}}}
 	}
 	result := PreviewResult{Digest: digest, Revision: graph.Revision}
+	usedOutcomes := 0
 	finish := func(status string) PreviewResult {
+		if input.VoiceEffects && usedOutcomes != len(input.VoiceOutcomes) &&
+			(status == VoiceEffectPending || status == EnqueuePlanned || status == VoicemailPlanned || status == CallbackPlanned ||
+				status == CallbackBookingPreviewed || status == "completed") {
+			result.Issues = append(result.Issues, Issue{Code: "unexpected_voice_outcome",
+				Message: "A voice outcome does not belong to the current path."})
+			result.PendingVoiceEffect, result.EnqueueQueueID = nil, ""
+			result.VoicemailQueueID = ""
+			result.CallbackQueueID, result.CallbackMenuNodeID, result.CallbackVariables = "", "", nil
+			result.CallbackBookedFor = nil
+			status = "invalid_input"
+		}
 		result.Status = status
 		return result
 	}
@@ -115,12 +150,26 @@ func Preview(ctx context.Context, input PreviewInput) PreviewResult {
 		return finish("invalid_input")
 	}
 	for name, raw := range input.Variables {
+		if _, isSecure := input.VoiceSecureVariables[name]; isSecure {
+			continue
+		}
 		value, valid := primitive(raw)
 		if !writableVariable(name) || !valid {
 			result.Issues = []Issue{{Code: "invalid_input", Message: "Use synthetic variables with ordinary names and text, true/false or whole-number values."}}
 			return finish("invalid_input")
 		}
 		variables[name] = value
+	}
+	for name, kind := range input.VoiceSecureVariables {
+		if !writableVariable(name) || !identifier.MatchString(kind) {
+			result.Issues = []Issue{{Code: "invalid_input", Message: "Provide only valid secure variable names and kinds."}}
+			return finish("invalid_input")
+		}
+		variables[name] = nil
+	}
+	if len(variables) > maxVariables {
+		result.Issues = []Issue{{Code: "variable_limit", Message: "Preview accepts up to 128 variables."}}
+		return finish("invalid_input")
 	}
 
 	nodes := make(map[string]Node, len(graph.Nodes))
@@ -138,7 +187,83 @@ func Preview(ctx context.Context, input PreviewInput) PreviewResult {
 		node := nodes[current]
 		result.NodeID = node.ID
 		visit := Visit{NodeID: node.ID, Kind: node.Kind}
-		exit, problem, supported := step(node, variables)
+		if input.VoiceEffects && node.Kind == VoiceCallback {
+			if booking != nil && !input.CallbackFailed {
+				config, _ := parseCallbackBooking(node)
+				value, available := variables[config.CallAtVariable].(string)
+				_, secure := input.VoiceSecureVariables[config.CallAtVariable]
+				if available && !secure {
+					if when, valid := resolveCallbackBookingTime(value, *booking); valid {
+						visit.Exit = "confirmed"
+						result.Trace = append(result.Trace, visit)
+						result.CallbackBookedFor = &when
+						return finish(CallbackBookingPreviewed)
+					}
+				}
+			}
+			if input.CallbackFailed || booking != nil {
+				visit.Exit = "failure"
+				result.Trace = append(result.Trace, visit)
+				current = node.Exits[visit.Exit]
+				continue
+			}
+			visit.Exit = "confirmed"
+			result.Trace = append(result.Trace, visit)
+			result.CallbackQueueID, _ = parseFixedQueue(node)
+			result.CallbackMenuNodeID, _ = callbackConfirmation(graph.Nodes, node.ID)
+			result.CallbackVariables = snapshotCallbackVariables(variables, input.VoiceSecureVariables)
+			return finish(CallbackPlanned)
+		}
+		if input.VoiceEffects && isVoiceEffect(node.Kind) {
+			effect, _ := parseVoiceEffect(node)
+			outcome, exists := input.VoiceOutcomes[node.ID]
+			if !exists {
+				if target := nodes[node.Exits["digit:1"]]; node.Kind == VoiceMenu && target.Kind == VoiceCallback {
+					if booking != nil {
+						config, _ := parseCallbackBooking(target)
+						effect.CallbackQueueID = config.QueueID
+					} else {
+						effect.CallbackQueueID, _ = parseFixedQueue(target)
+					}
+				}
+				result.PendingVoiceEffect = &effect
+				result.Trace = append(result.Trace, visit)
+				return finish(VoiceEffectPending)
+			}
+			if effect.Kind == VoiceVoicemail && outcome == VoiceRecorded {
+				usedOutcomes++
+				visit.Exit = string(outcome)
+				result.Trace = append(result.Trace, visit)
+				result.VoicemailQueueID = effect.QueueID
+				return finish(VoicemailPlanned)
+			}
+			exit := effect.exit(outcome)
+			if exit == "" {
+				result.Issues = append(result.Issues, Issue{Code: "invalid_voice_outcome", NodeID: node.ID,
+					Message: "The native outcome does not apply to this voice node."})
+				return finish("invalid_input")
+			}
+			usedOutcomes++
+			visit.Exit = string(outcome)
+			result.Trace = append(result.Trace, visit)
+			current = node.Exits[exit]
+			if current == "" {
+				return finish("evaluation_error")
+			}
+			continue
+		}
+		var exit, problem string
+		var supported bool
+		if node.Kind == "enqueue" && standardVoice(graph) {
+			result.EnqueueQueueID, problem = parseEnqueue(node)
+			if problem == "" {
+				result.Trace = append(result.Trace, visit)
+				return finish(EnqueuePlanned)
+			}
+			supported = true
+		} else {
+			exit, problem, supported = step(node, variables, input.VoiceReceivedAt)
+		}
 		if !supported {
 			result.Trace = append(result.Trace, visit)
 			return finish("runtime_required")
@@ -170,7 +295,7 @@ func Preview(ctx context.Context, input PreviewInput) PreviewResult {
 	return finish("step_limit")
 }
 
-func step(node Node, variables map[string]any) (exit, problem string, supported bool) {
+func step(node Node, variables map[string]any, voiceReceivedAt *time.Time) (exit, problem string, supported bool) {
 	switch node.Kind {
 	case "start":
 		return "next", "", true
@@ -179,7 +304,7 @@ func step(node Node, variables map[string]any) (exit, problem string, supported 
 	case "condition":
 		return chooseBranch(node, variables)
 	case "schedule":
-		return chooseScheduleExit(node, variables)
+		return chooseScheduleExit(node, variables, voiceReceivedAt)
 	case "setVariable":
 		assignment, problem, supported := parseAssignment(node)
 		if !supported || problem != "" {

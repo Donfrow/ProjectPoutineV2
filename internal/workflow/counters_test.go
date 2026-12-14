@@ -32,7 +32,7 @@ func TestSyntheticCounterExactAndAtomic(t *testing.T) {
 			if test.start != nil {
 				variables["count"] = test.start
 			}
-			exit, problem, supported := step(Node{Kind: "setVariable", Config: json.RawMessage(test.config)}, variables)
+			exit, problem, supported := step(Node{Kind: "setVariable", Config: json.RawMessage(test.config)}, variables, nil)
 			value, exists := variables["count"]
 			if !supported || (problem != "") != test.failed || (exit == "next") == test.failed || value != test.want || exists != (test.want != nil) {
 				t.Fatalf("exit=%q problem=%q supported=%v value=%v present=%v", exit, problem, supported, value, exists)
@@ -77,7 +77,7 @@ func TestSyntheticConditionWholeNumberComparisons(t *testing.T) {
 		`{"exit":"branch:match","expression":"count > 1","variable":""}`,
 	} {
 		node.Config = json.RawMessage(`{"branches":[` + branch + `]}`)
-		if syntheticNodeIssue(node) == nil {
+		if syntheticNodeIssue(node, false) == nil {
 			t.Errorf("publication accepted invalid branch %s", branch)
 		}
 	}

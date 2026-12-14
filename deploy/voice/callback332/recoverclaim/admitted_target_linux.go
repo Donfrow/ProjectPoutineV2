@@ -1,0 +1,45 @@
+package main
+
+var fourteenthTarget = recoveryTarget{
+	pins: map[string]string{
+		"tenant": "2ea819eb-18aa-4b44-9167-0b0a26412452", "attempt": "8dcb6ac6-2f5f-49b9-9388-6f29bfed1105",
+		"interaction": "a0e1ff0a-4dce-4b06-87b4-74233575f6ea", "generation": "7be81e3a-4ca4-4044-a101-9497af804e69",
+		"runtime": "8e01c5b2-db34-4228-98b7-275f8c3586d4", "core": "5ca51de1-7a16-49df-80a7-5ecef67d9701",
+		"boot": "0cb1222e-d246-42d4-aed9-e06f12967824", "observation": "7f766f74-e978-42b2-b8b6-43afc684276a",
+		"voicePod": "909ebb22-26b2-4723-9dc3-13ca2b83886d", "binding": "87333b4f-d078-49e3-ad01-8d0c2eaef7eb",
+		"queue": "84bb1cdd-36dd-4213-a6dc-22f060616653", "agent": "7ca04bde-0341-41b9-848a-195ca092c86b",
+		"reserveRequest": "63abeb32-3bb2-408c-ac62-8730dd84e878", "browserRequest": "192d0738-5ad2-4e4e-abdd-01e755e2030b",
+		"tokenDigest": "08162bd69d73c964ddacc8fefe25ff2bd6d1410b189c8d1eae0e278108865a96",
+		"planDigest":  "02a63a3b8fc97a466935bf48ff3f6e00c9dd7f921518acaf6023dcbf287a4522",
+		"checkoutAt":  "2026-12-14 00:39:35.995784+00", "leaseDigest": "f2b26834b3da7eac9ce3852e7b9953f416080db3be8bc77235fa56ace242edce",
+		"answerAt": "2026-12-14 00:39:36.795478+00", "answerDigest": "87ab13ef117d5588e4df59345fd95b73efae67a96f9f03e2ec9fc725506fd43e",
+		"readyAt": "2026-12-14 00:39:37.946985+00", "readyUntil": "2026-12-14 00:39:42.946985+00",
+		"claimProof": "eb2f1ac91c5a168f2b063eda0cdb95fd1096479eed65fdb2439c372cf0e6b566",
+		"issuedAt":   "2026-12-14 00:39:38.999775+00", "deadline": "2026-12-14 00:39:50.282455+00",
+		"challenge": "232d8dd6-0aac-4021-a034-44e169c17141", "recipient": "52531700-1cda-40c3-915c-b68cd6e7caa5",
+		"preparationRequest": "a0ac152b-9512-42c9-ac0e-3e378faefaae", "preparationAt": "2026-12-14 00:39:34.150398+00",
+		"custodyDigest": "6d429ed8ca73b6f6dc7e4df32ac690388fba714846a7039d7fb410513f2cbff0",
+	},
+	planIssued: "2026-12-14T00:39:38.999775Z", planDeadline: "2026-12-14T00:39:50.282455Z", relaySize: 482,
+	relayHash:   "362383446595b8ebead50755d705d032131512c180947899017bcb3d82f7a18e",
+	readyHash:   "463aa99a564031734844066cffdc77a8bfed732dc183d965865a01a069504dd5",
+	terminalLeg: "64d12b8f-0438-4bee-a76e-e536c54c2c2c", terminalMicro: 1797208781063009,
+	recipientLeg: "52531700-1cda-40c3-915c-b68cd6e7caa5", admitted: true,
+}
+
+var admittedLineage = []struct{ table, digest string }{
+	{"callback_station_park_checkpoints", "c4898bb635b0a8634241d508819fa885d0feca35306b229082b5a84a272d1d6c"},
+	{"callback_recipient_eligibilities", "abc09037486a106fdf8220a9a3386d0454bd59af0d69bbc0e96b7fbbfcd3c8ed"},
+	{"callback_custody_attestations", "c13d0da369dfef48afb2ff306a97a2c91c20020f6de9e3c31a837b00c05acea8"},
+	{"callback_custody_transfers", "d608cb635b8a1ec7fa8198f157f088d19dc0325fd4a62e96e8e50ad16e7326cd"},
+	{"callback_custody_transfer_legs", "3fd00d967c73842dd5412a77a2db56758530542e292d305769a5e6281896b055"},
+	{"callback_custody_execution_grants", "6b53210440e35e5f964817eb5146c547ed16e1184be1fdc25c9c379124b52370"},
+	{"callback_joined_attempts", "c95b279d25d52ddc0d84f2d873bfc11979455d0d99210ae2fb9a5ac906756130"},
+	{"callback_physical_bridge_grant_preparations", "57ea43cbab0eec26c72cb38082f9a5809dda47f84b8c1da1d218f97d9c2c8c54"},
+	{"callback_physical_park_proof_preparations", "585d44a349fe67e1954fc0d190029675beafb7b1616ff8bd8af7b20670a7f59b"},
+	{"callback_physical_connected_enrollments", "44c5a3063948517b7e6ed6007e408e6d41b6f5787ef6b187db2eefe98e67463f"},
+	{"callback_connected_broker_workers", "e3f571b89266d93cbff42b72f57ccfbf2a8ada1d28e7c5f1f66b78cd4a7d5cba"},
+	{"callback_physical_end_pilot_workers", "0a57fc73f2c37143691cd6b95b0d57cf4ca3561ff1c3dfb1d54cccb14a6083da"},
+	{"callback_physical_pickup_registry", "95491fe5645a164f9286f8d0be86585b63c3d06ebdae289576a58eb3d29dbaf0"},
+	{"callback_physical_terminal_pilot_registry", "145b13107cbfc75af33a01152f83ac0fb03c05a07e341c1bf3ab089b2364e098"},
+}

@@ -46,22 +46,76 @@ CREATE TABLE IF NOT EXISTS v2_routing.interactions (
 );
 ALTER TABLE v2_routing.interactions DROP CONSTRAINT IF EXISTS interactions_state_check;
 ALTER TABLE v2_routing.interactions ADD CONSTRAINT interactions_state_check
-    CHECK (state IN ('pending', 'offered', 'connecting', 'active', 'wrap_up', 'completed', 'abandoned', 'voice_timed_out', 'interrupted'));
+    CHECK (state IN ('pending', 'offered', 'connecting', 'active', 'wrap_up', 'completed', 'abandoned', 'voice_timed_out',
+        'interrupted', 'transferred', 'callback_converted', 'callback_waiting', 'callback_offered', 'callback_reserved',
+        'callback_active','callback_wrap_up','callback_completed'));
 ALTER TABLE v2_routing.interactions DROP CONSTRAINT IF EXISTS interactions_check;
 ALTER TABLE v2_routing.interactions ADD CONSTRAINT interactions_check
-    CHECK ((state IN ('pending', 'abandoned', 'voice_timed_out', 'interrupted')) = (assigned_agent_id IS NULL));
+    CHECK ((state IN ('pending', 'abandoned', 'voice_timed_out', 'interrupted', 'callback_converted', 'callback_waiting')) =
+        (assigned_agent_id IS NULL));
+ALTER TABLE v2_routing.interactions DROP CONSTRAINT IF EXISTS interactions_check1;
+ALTER TABLE v2_routing.interactions DROP CONSTRAINT IF EXISTS interaction_offer_deadline;
+ALTER TABLE v2_routing.interactions ADD CONSTRAINT interaction_offer_deadline
+    CHECK ((state IN ('offered', 'callback_offered')) = (offer_expires_at IS NOT NULL));
 ALTER TABLE v2_routing.interactions ADD COLUMN IF NOT EXISTS voice_deadline timestamptz;
 ALTER TABLE v2_routing.interactions ADD COLUMN IF NOT EXISTS voice_can_answer boolean NOT NULL DEFAULT false;
+ALTER TABLE v2_routing.interactions ADD COLUMN IF NOT EXISTS voice_browser_media boolean NOT NULL DEFAULT false;
+ALTER TABLE v2_routing.interactions DROP CONSTRAINT IF EXISTS voice_route_browser_media;
+ALTER TABLE v2_routing.interactions ADD CONSTRAINT voice_route_browser_media CHECK (
+    NOT voice_browser_media OR (voice_can_answer AND voice_deadline IS NOT NULL)
+);
 ALTER TABLE v2_routing.interactions ADD COLUMN IF NOT EXISTS voice_end_pending boolean NOT NULL DEFAULT false;
+ALTER TABLE v2_routing.interactions ADD COLUMN IF NOT EXISTS voice_call_id uuid;
+ALTER TABLE v2_routing.interactions ADD COLUMN IF NOT EXISTS voice_source_id uuid;
+ALTER TABLE v2_routing.interactions ADD COLUMN IF NOT EXISTS callback_source_id uuid;
+ALTER TABLE v2_routing.interactions ADD COLUMN IF NOT EXISTS work_kind text NOT NULL DEFAULT 'standard';
+ALTER TABLE v2_routing.interactions DROP CONSTRAINT IF EXISTS voicemail_work_kind;
+ALTER TABLE v2_routing.interactions DROP CONSTRAINT IF EXISTS interaction_work_kind;
+ALTER TABLE v2_routing.interactions ADD CONSTRAINT interaction_work_kind CHECK (
+    work_kind='standard' OR (work_kind='voicemail' AND voice_deadline IS NULL AND subject='Local voicemail'
+      AND external_id COLLATE "C" ~ '^voicemail:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
+    OR (work_kind='callback' AND voice_deadline IS NULL AND subject='Local queue callback'
+      AND external_id COLLATE "C" ~ '^callback:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'));
+ALTER TABLE v2_routing.interactions DROP CONSTRAINT IF EXISTS callback_work_link;
+ALTER TABLE v2_routing.interactions ADD CONSTRAINT callback_work_link CHECK (
+    (work_kind='callback') = (callback_source_id IS NOT NULL)
+    AND (work_kind='callback') = (state IN ('callback_waiting','callback_offered','callback_reserved',
+        'callback_active','callback_wrap_up','callback_completed'))
+    AND (callback_source_id IS NULL OR callback_source_id<>id)
+    AND (state<>'callback_converted' OR (work_kind='standard' AND voice_deadline IS NOT NULL AND voice_source_id IS NULL))
+);
+DO $voice_source_link$
+BEGIN
+    IF NOT EXISTS (SELECT FROM pg_constraint WHERE conrelid = 'v2_routing.interactions'::regclass
+        AND conname = 'voice_source_task_fk') THEN
+        ALTER TABLE v2_routing.interactions ADD CONSTRAINT voice_source_task_fk
+            FOREIGN KEY (tenant_id, voice_source_id) REFERENCES v2_routing.interactions(tenant_id, id);
+    END IF;
+    IF NOT EXISTS (SELECT FROM pg_constraint WHERE conrelid = 'v2_routing.interactions'::regclass
+        AND conname = 'callback_source_task_fk') THEN
+        ALTER TABLE v2_routing.interactions ADD CONSTRAINT callback_source_task_fk
+            FOREIGN KEY (tenant_id, callback_source_id) REFERENCES v2_routing.interactions(tenant_id, id);
+    END IF;
+END;
+$voice_source_link$;
+ALTER TABLE v2_routing.interactions DROP CONSTRAINT IF EXISTS voice_transfer_link;
+ALTER TABLE v2_routing.interactions ADD CONSTRAINT voice_transfer_link CHECK (
+    (voice_call_id IS NULL) = (voice_source_id IS NULL)
+    AND (voice_source_id IS NULL OR (voice_source_id <> id AND voice_can_answer AND voice_deadline IS NOT NULL))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS voice_transfer_destination ON v2_routing.interactions (tenant_id, voice_source_id)
+    WHERE voice_source_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS callback_destination ON v2_routing.interactions (tenant_id, callback_source_id)
+    WHERE callback_source_id IS NOT NULL;
 ALTER TABLE v2_routing.interactions DROP CONSTRAINT IF EXISTS voice_route_end_pending;
 ALTER TABLE v2_routing.interactions ADD CONSTRAINT voice_route_end_pending CHECK (
     NOT voice_end_pending OR (voice_can_answer AND state = 'active')
 );
 ALTER TABLE v2_routing.interactions DROP CONSTRAINT IF EXISTS voice_route_source;
 ALTER TABLE v2_routing.interactions ADD CONSTRAINT voice_route_source CHECK (
-    (voice_deadline IS NULL AND NOT voice_can_answer AND state NOT IN ('connecting', 'voice_timed_out', 'interrupted')) OR
+    (voice_deadline IS NULL AND NOT voice_can_answer AND state NOT IN ('connecting', 'voice_timed_out', 'interrupted', 'transferred')) OR
     (voice_deadline IS NOT NULL AND external_id COLLATE "C" ~ '^voice:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
-        AND subject = 'Local voice call' AND (voice_can_answer OR state NOT IN ('connecting', 'active', 'wrap_up', 'completed'))
+        AND subject = 'Local voice call' AND (voice_can_answer OR state NOT IN ('connecting', 'active', 'wrap_up', 'completed', 'transferred'))
         AND (offer_expires_at IS NULL OR offer_expires_at <= voice_deadline))
 );
 CREATE INDEX IF NOT EXISTS pending_order ON v2_routing.interactions (tenant_id, enqueued_at, id) WHERE state = 'pending';
@@ -69,8 +123,15 @@ CREATE INDEX IF NOT EXISTS offer_deadline ON v2_routing.interactions (tenant_id,
 CREATE INDEX IF NOT EXISTS recent_interactions ON v2_routing.interactions (tenant_id, enqueued_at DESC, id DESC);
 CREATE INDEX IF NOT EXISTS live_work_including_connecting ON v2_routing.interactions (tenant_id)
 WHERE state IN ('pending', 'offered', 'connecting', 'active', 'wrap_up');
-CREATE UNIQUE INDEX IF NOT EXISTS agent_one_open_including_connecting ON v2_routing.interactions (tenant_id, assigned_agent_id)
-WHERE state IN ('offered', 'connecting', 'active', 'wrap_up');
+CREATE INDEX IF NOT EXISTS callback_work_for_routing ON v2_routing.interactions (tenant_id)
+WHERE state IN ('callback_waiting','callback_offered','callback_reserved');
+CREATE UNIQUE INDEX IF NOT EXISTS agent_one_open_with_callback_delivery ON v2_routing.interactions (tenant_id, assigned_agent_id)
+WHERE state IN ('offered', 'connecting', 'active', 'wrap_up', 'callback_offered', 'callback_reserved', 'callback_active', 'callback_wrap_up');
+DROP INDEX IF EXISTS v2_routing.agent_one_open_with_callback_reservation;
+DROP INDEX IF EXISTS v2_routing.dormant_callback_work;
+DROP INDEX IF EXISTS v2_routing.agent_one_open_including_connecting;
+DROP INDEX IF EXISTS v2_routing.callback_work_by_tenant;
+DROP INDEX IF EXISTS v2_routing.agent_one_open_with_callback;
 DROP INDEX IF EXISTS v2_routing.live_work_by_tenant;
 DROP INDEX IF EXISTS v2_routing.agent_one_open_interaction;
 
@@ -165,3 +226,37 @@ GRANT SELECT, INSERT ON v2_routing.dispositions, v2_routing.completion_receipts 
 GRANT SELECT, INSERT ON v2_routing.disposition_groups, v2_routing.disposition_group_members TO v2_routing;
 GRANT SELECT, INSERT, DELETE ON v2_routing.queue_disposition_groups TO v2_routing;
 GRANT SELECT, INSERT, UPDATE ON v2_routing.agent_state, v2_routing.interactions TO v2_routing;
+
+CREATE OR REPLACE FUNCTION v2_routing.guard_callback_delivery_authority()
+RETURNS trigger LANGUAGE plpgsql SET search_path TO pg_catalog AS $$
+BEGIN
+    IF current_user = 'v2_routing' THEN
+        IF TG_TABLE_NAME = 'interactions' THEN
+            IF NEW.state IN ('callback_active','callback_wrap_up','callback_completed') OR
+               (TG_OP='UPDATE' AND OLD.state IN ('callback_active','callback_wrap_up','callback_completed')) THEN
+                RAISE EXCEPTION 'callback delivery lifecycle requires fixture authority' USING ERRCODE='42501';
+            END IF;
+        ELSIF TG_TABLE_NAME = 'outbox' THEN
+            IF NEW.event_kind IN ('interaction.callback_bridged','interaction.callback_wrap_up','interaction.callback_completed') OR
+               (NEW.event_kind IN ('offer.accepted','interaction.voice_bridged','interaction.wrap_up','interaction.completed') AND EXISTS (
+                   SELECT FROM v2_routing.interactions i WHERE i.tenant_id=NEW.tenant_id AND i.id=NEW.interaction_id AND i.work_kind='callback')) THEN
+                RAISE EXCEPTION 'callback delivery event requires fixture authority' USING ERRCODE='42501';
+            END IF;
+        ELSIF TG_TABLE_NAME = 'completion_receipts' AND EXISTS (
+            SELECT FROM v2_routing.interactions i WHERE i.tenant_id=NEW.tenant_id AND i.id=NEW.interaction_id AND i.work_kind='callback') THEN
+            RAISE EXCEPTION 'callback completion requires fixture authority' USING ERRCODE='42501';
+        END IF;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+REVOKE ALL ON FUNCTION v2_routing.guard_callback_delivery_authority() FROM PUBLIC;
+DROP TRIGGER IF EXISTS guard_callback_delivery_interactions ON v2_routing.interactions;
+CREATE TRIGGER guard_callback_delivery_interactions BEFORE INSERT OR UPDATE ON v2_routing.interactions
+    FOR EACH ROW EXECUTE FUNCTION v2_routing.guard_callback_delivery_authority();
+DROP TRIGGER IF EXISTS guard_callback_delivery_outbox ON v2_routing.outbox;
+CREATE TRIGGER guard_callback_delivery_outbox BEFORE INSERT ON v2_routing.outbox
+    FOR EACH ROW EXECUTE FUNCTION v2_routing.guard_callback_delivery_authority();
+DROP TRIGGER IF EXISTS guard_callback_delivery_completion ON v2_routing.completion_receipts;
+CREATE TRIGGER guard_callback_delivery_completion BEFORE INSERT ON v2_routing.completion_receipts
+    FOR EACH ROW EXECUTE FUNCTION v2_routing.guard_callback_delivery_authority();

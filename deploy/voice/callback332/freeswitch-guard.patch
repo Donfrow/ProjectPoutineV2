@@ -1,0 +1,121 @@
+diff --git a/src/switch_channel.c b/src/switch_channel.c
+index d360c8a..d3508b5 100644
+--- a/src/switch_channel.c
++++ b/src/switch_channel.c
+@@ -192,6 +192,8 @@ struct switch_channel {
+ 	switch_event_t *log_tags;
+ };
+ 
++#include "freeswitch-guard.c"
++
+ static void process_device_hup(switch_channel_t *channel);
+ static void switch_channel_check_device_state(switch_channel_t *channel, switch_channel_callstate_t callstate);
+ 
+@@ -741,6 +743,9 @@ SWITCH_DECLARE(void) switch_channel_flush_dtmf(switch_channel_t *channel)
+ SWITCH_DECLARE(void) switch_channel_uninit(switch_channel_t *channel)
+ {
+ 	void *pop;
++	switch_mutex_lock(channel->state_mutex);
++	cb_revoke_channel(channel);
++	switch_mutex_unlock(channel->state_mutex);
+ 	switch_channel_flush_dtmf(channel);
+ 	while (switch_queue_trypop(channel->dtmf_log_queue, &pop) == SWITCH_STATUS_SUCCESS) {
+ 		switch_safe_free(pop);
+@@ -2616,6 +2621,7 @@ SWITCH_DECLARE(switch_channel_state_t) switch_channel_perform_set_state(switch_c
+ 		switch_log_printf(SWITCH_CHANNEL_ID_LOG, file, func, line, switch_channel_get_uuid(channel), SWITCH_LOG_DEBUG, "(%s) State Change %s -> %s\n",
+ 						  channel->name, state_names[last_state], state_names[state]);
+ 
++		if (state >= CS_HANGUP) cb_revoke_channel(channel);
+ 		careful_set(channel, &channel->state, state);
+ 
+ 		if (state == CS_HANGUP && !channel->hangup_cause) {
+@@ -3389,6 +3395,7 @@ SWITCH_DECLARE(switch_channel_state_t) switch_channel_perform_hangup(switch_chan
+ 	/* one per customer */
+ 	switch_mutex_lock(channel->state_mutex);
+ 	if (!(channel->opaque_flags & OCF_HANGUP)) {
++		cb_revoke_channel(channel);
+ 		channel->opaque_flags |= OCF_HANGUP;
+ 		ok = 1;
+ 	}
+diff --git a/src/mod/applications/mod_commands/mod_commands.c b/src/mod/applications/mod_commands/mod_commands.c
+index a7f67c5..82a8b9c 100644
+--- a/src/mod/applications/mod_commands/mod_commands.c
++++ b/src/mod/applications/mod_commands/mod_commands.c
+@@ -5104,6 +5104,26 @@ SWITCH_STANDARD_API(pause_function)
+ }
+ 
+ #define ORIGINATE_SYNTAX "<call url> <exten>|&<application_name>(<app_args>) [<dialplan>] [<context>] [<cid_name>] [<cid_num>] [<timeout_sec>]"
++SWITCH_DECLARE(const char *) switch_poutine_callback_control(const char *command, char **argv, int argc);
++
++SWITCH_STANDARD_API(poutine_callback_guard_function)
++{
++	char *copy, *argv[8];
++	int argc;
++	const char *result = "-ERR invalid-command";
++	if (zstr(cmd) || strlen(cmd) > 220) {
++		stream->write_function(stream, "%s\n", result);
++		return SWITCH_STATUS_SUCCESS;
++	}
++	copy = strdup(cmd);
++	if (!copy) return SWITCH_STATUS_MEMERR;
++	argc = switch_separate_string(copy, ' ', argv, 8);
++	if (argc > 1) result = switch_poutine_callback_control(argv[0], argv + 1, argc - 1);
++	stream->write_function(stream, result[0] == '+' || result[0] == '-' ? "%s\n" : "+OK %s\n", result);
++	free(copy);
++	return SWITCH_STATUS_SUCCESS;
++}
++
+ SWITCH_STANDARD_API(originate_function)
+ {
+ 	switch_channel_t *caller_channel;
+@@ -7690,6 +7710,8 @@ SWITCH_MODULE_LOAD_FUNCTION(mod_commands_load)
+ 	SWITCH_ADD_API(commands_api_interface, "msleep", "Sleep N milliseconds", msleep_function, "<milliseconds>");
+ 	SWITCH_ADD_API(commands_api_interface, "nat_map", "Manage NAT", nat_map_function, "[status|republish|reinit] | [add|del] <port> [tcp|udp] [static]");
+ 	SWITCH_ADD_API(commands_api_interface, "originate", "Originate a call", originate_function, ORIGINATE_SYNTAX);
++	SWITCH_ADD_API(commands_api_interface, "poutine_callback_guard", "Disposable callback guard fixture", poutine_callback_guard_function,
++		"arm <A> <attempt> <B> <UTC-usec> <block|ready|post-clock> | <status|release|cancel|check-bridge> <attempt>");
+ 	SWITCH_ADD_API(commands_api_interface, "pause", "Pause media on a channel", pause_function, PAUSE_SYNTAX);
+ 	SWITCH_ADD_API(commands_api_interface, "pool_stats", "Core pool memory usage", pool_stats_function, "Core pool memory usage.");
+ 	SWITCH_ADD_API(commands_api_interface, "quote_shell_arg", "Quote/escape a string for use on shell command line", quote_shell_arg_function, "<data>");
+diff --git a/src/mod/endpoints/mod_sofia/sofia_glue.c b/src/mod/endpoints/mod_sofia/sofia_glue.c
+index d490ebd..ebe4c41 100644
+--- a/src/mod/endpoints/mod_sofia/sofia_glue.c
++++ b/src/mod/endpoints/mod_sofia/sofia_glue.c
+@@ -1027,6 +1027,8 @@ char *sofia_glue_get_non_extra_unknown_headers(sip_t const *sip)
+ 	return unknown;
+ }
+ 
++SWITCH_DECLARE(int) switch_poutine_callback_bind_recipient(const char *recipient, const char *attempt, const char *call_id);
++
+ switch_status_t sofia_glue_do_invite(switch_core_session_t *session)
+ {
+ 	char *alert_info = NULL;
+@@ -1357,6 +1359,16 @@ switch_status_t sofia_glue_do_invite(switch_core_session_t *session)
+ 			}
+ 		}
+ 
++		if (tech_pvt->profile->sip_port == 5072) {
++			const char *marker = switch_channel_get_variable(channel, "poutine_voice_observer");
++			const char *attempt = switch_channel_get_variable(channel, "poutine_callback_attempt");
++			if (!marker || strcmp(marker, "v2-callback-recipient") || !tech_pvt->profile->sipip ||
++				strcmp(tech_pvt->profile->sipip, "127.0.0.1") ||
++				!switch_poutine_callback_bind_recipient(switch_core_session_get_uuid(session), attempt, call_id)) {
++				switch_goto_status(SWITCH_STATUS_FALSE, end);
++			}
++		}
++
+ 		if (handle_full_from) {
+ 			from_str = (char *) handle_full_from;
+ 		}
+diff --git a/src/mod/endpoints/mod_sofia/sofia.c b/src/mod/endpoints/mod_sofia/sofia.c
+index a6757ce..1c320d5 100644
+--- a/src/mod/endpoints/mod_sofia/sofia.c
++++ b/src/mod/endpoints/mod_sofia/sofia.c
+@@ -3246,6 +3246,7 @@ void *SWITCH_THREAD_FUNC sofia_profile_thread_run(switch_thread_t *thread, void
+ 								  sofia_event_callback,	/* Callback for processing events */
+ 								  profile,	/* Additional data to pass to callback */
+ 								  TAG_IF( ! sofia_test_pflag(profile, PFLAG_TLS) || ! profile->tls_only, NUTAG_URL(profile->bindurl)),
++								  TAG_IF(profile->sip_port == 5072 && !strcmp(profile->sipip, "127.0.0.1"), NUTAG_RETRY_COUNT(0)),
+ 								  NTATAG_USER_VIA(1),
+ 								  TPTAG_PONG2PING(1),
+ 								  NTATAG_TCP_RPORT(0),

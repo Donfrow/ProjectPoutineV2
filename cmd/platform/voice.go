@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -22,14 +23,76 @@ import (
 
 const voiceTLSDirectory = "/voice-receiver-tls"
 
-func serveVoice(ctx context.Context, store *voice.Store) error {
+func (app *application) voiceClientRoots(recipient *callbackRecipientActivation) (*x509.CertPool, error) {
 	ca, err := os.ReadFile(voiceTLSDirectory + "/ca.crt")
 	if err != nil {
-		return errors.New("voice client trust root is unavailable")
+		return nil, errors.New("voice client trust root is unavailable")
 	}
 	roots := x509.NewCertPool()
 	if !roots.AppendCertsFromPEM(ca) {
-		return errors.New("voice client trust root is invalid")
+		return nil, errors.New("voice client trust root is invalid")
+	}
+	var dedicated []*x509.Certificate
+	if end := app.callbackPhysicalEndTransport; end != nil {
+		if err := end.addClientCA(roots, ca); err != nil {
+			return nil, err
+		}
+		dedicated = append(dedicated, end.clientCA)
+	}
+	if terminal := app.callbackPhysicalTerminalTransport; terminal != nil {
+		if err := terminal.addClientCA(roots, ca, app.callbackPhysicalEndTransport); err != nil {
+			return nil, err
+		}
+		dedicated = append(dedicated, terminal.clientCA)
+	}
+	if enrollment := app.callbackStationEnrollment; enrollment != nil {
+		if err := enrollment.addInstalledClientCA(roots, ca, dedicated...); err != nil {
+			return nil, err
+		}
+		dedicated = append(dedicated, enrollment.clientCA)
+	}
+	if park := app.callbackPhysicalParkTransport; park != nil {
+		if err := park.addClientCA(roots, ca, dedicated...); err != nil {
+			return nil, err
+		}
+		dedicated = append(dedicated, park.clientCA)
+	}
+	if delivery := app.callbackPhysicalDeliveryTransport; delivery != nil {
+		if err := delivery.addClientCA(roots, ca, dedicated...); err != nil {
+			return nil, err
+		}
+		dedicated = append(dedicated, delivery.clientCA)
+	}
+	if recipient != nil {
+		if err := recipient.addClientCA(roots, ca, dedicated...); err != nil {
+			return nil, err
+		}
+		dedicated = append(dedicated, recipient.clientCA)
+	}
+	if connected := app.callbackPhysicalConnectedTransport; connected != nil {
+		if err := connected.addClientCA(roots, ca, dedicated...); err != nil {
+			return nil, err
+		}
+		dedicated = append(dedicated, connected.clientCA)
+	}
+	if link := app.callbackBrowserLink; link != nil && link.activation != nil && link.activation.clientCA != nil {
+		if err := addCallbackStationClientCA(roots, link.activation.clientCA, ca, dedicated); err != nil {
+			return nil, err
+		}
+		dedicated = append(dedicated, link.activation.clientCA)
+	}
+	if station := app.callbackStation; station != nil && station.activation != nil && station.activation.clientCA != nil {
+		if err := addCallbackStationClientCA(roots, station.activation.clientCA, ca, dedicated); err != nil {
+			return nil, err
+		}
+	}
+	return roots, nil
+}
+
+func serveVoice(ctx context.Context, app *application) error {
+	roots, err := app.voiceClientRoots(app.callbackRecipientActivation)
+	if err != nil {
+		return err
 	}
 	keypair, err := tls.LoadX509KeyPair(voiceTLSDirectory+"/tls.crt", voiceTLSDirectory+"/tls.key")
 	if err != nil {
@@ -40,28 +103,31 @@ func serveVoice(ctx context.Context, store *voice.Store) error {
 		return errors.New("voice receiver could not bind")
 	}
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST "+voicewire.Path, voiceEventHandler(store))
-	mux.HandleFunc("POST "+voicewire.ClaimPath, voiceClaimHandler(store))
-	mux.HandleFunc("POST "+voicewire.EndClaimPath, voiceEndClaimHandler(store))
+	mux.HandleFunc("POST "+voicewire.Path, voiceEventHandler(app.voice))
+	mux.HandleFunc("POST "+voicewire.ClaimPath, voiceClaimHandler(app.voice))
+	mux.HandleFunc("POST "+voicewire.EndClaimPath, voiceEndClaimHandler(app.voice))
+	mux.HandleFunc("POST "+voicewire.TransferClaimPath, transferClaimHandler(app.voice))
+	mux.HandleFunc("POST "+voicewire.HoldClaimPath, holdClaimHandler(app.voice))
+	mux.HandleFunc("POST "+voicewire.WorkflowClaimPath, workflowEffectClaimHandler(app.voice))
+	mux.HandleFunc("POST "+voicewire.VoicemailUploadPath, voicemailUploadHandler(app.voice))
+	for _, path := range []string{voicewire.BrowserClaimPath, voicewire.BrowserResultPath, voicewire.BrowserLeasePath} {
+		mux.HandleFunc("POST "+path, app.browserSidecar(path))
+	}
+	for _, path := range []string{voicewire.BrowserRecoveryLostPath, voicewire.BrowserRecoveryClaimPath,
+		voicewire.BrowserRecoveryResultPath, voicewire.BrowserRecoveryAttachPath} {
+		mux.HandleFunc("POST "+path, app.browserRecoverySidecar(path))
+	}
 	server := &http.Server{
-		Handler: mux, ReadHeaderTimeout: 2 * time.Second, ReadTimeout: 4 * time.Second,
+		Handler: app.privateVoiceHandler(mux), ReadHeaderTimeout: 2 * time.Second, ReadTimeout: 4 * time.Second,
 		WriteTimeout: 5 * time.Second, IdleTimeout: 10 * time.Second, MaxHeaderBytes: 4 << 10,
 		TLSConfig: &tls.Config{
 			MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{keypair},
 			ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: roots,
-			VerifyConnection: func(state tls.ConnectionState) error {
-				if len(state.VerifiedChains) == 0 || len(state.PeerCertificates) == 0 {
-					return errors.New("voice switch identity is invalid")
-				}
-				names := state.PeerCertificates[0].DNSNames
-				if len(names) != 1 || names[0] != voicewire.SwitchName {
-					return errors.New("voice switch identity is invalid")
-				}
-				return nil
-			},
+			VerifyConnection: app.verifyPrivateVoiceTLS,
 		},
 	}
-	go store.Run(ctx)
+	go app.voice.Run(ctx)
+	go app.browser.sweep(ctx)
 	go func() {
 		<-ctx.Done()
 		shutdown, cancel := context.WithTimeout(context.Background(), 4*time.Second)
@@ -74,6 +140,176 @@ func serveVoice(ctx context.Context, store *voice.Store) error {
 		}
 	}()
 	return nil
+}
+
+func (app *application) privateVoiceHandler(mux http.Handler) http.Handler {
+	var handler http.Handler = voiceRoleHandler(mux)
+	if app.callbackStation != nil {
+		handler = app.callbackStation.privateHandler(handler)
+	}
+	if app.callbackBrowserLink != nil {
+		handler = app.callbackBrowserLink.privateHandler(handler)
+	}
+	if app.callbackRecipientEligibility != nil {
+		handler = app.callbackRecipientEligibility.privateHandler(handler)
+	}
+	if app.callbackCustodyTransfer != nil {
+		handler = app.callbackCustodyTransfer.privateHandler(handler)
+	}
+	if app.callbackPhysicalEndTransport != nil {
+		handler = app.callbackPhysicalEndTransport.privateHandler(handler)
+	}
+	if app.callbackPhysicalTerminalTransport != nil {
+		handler = app.callbackPhysicalTerminalTransport.privateHandler(handler)
+	}
+	if app.callbackStationEnrollment != nil {
+		handler = app.callbackStationEnrollment.privateHandler(handler)
+	}
+	if app.callbackPhysicalParkTransport != nil {
+		handler = app.callbackPhysicalParkTransport.privateHandler(handler)
+	}
+	if app.callbackPhysicalDeliveryTransport != nil {
+		handler = app.callbackPhysicalDeliveryTransport.privateHandler(handler)
+	}
+	if app.callbackRecipientActivation != nil {
+		handler = app.callbackRecipientActivation.privateHandler(handler)
+	}
+	if app.callbackPhysicalConnectedTransport != nil {
+		handler = app.callbackPhysicalConnectedTransport.privateHandler(handler)
+	}
+	return handler
+}
+
+func (app *application) verifyPrivateVoiceTLS(state tls.ConnectionState) error {
+	if belongs, err := app.verifyDedicatedCallbackStationClient(state); belongs {
+		return err
+	}
+	if connected := app.callbackPhysicalConnectedTransport; connected != nil {
+		allowed, belongs := connected.privateClient(&state)
+		if belongs {
+			if allowed {
+				return nil
+			}
+			return errors.New("physical callback connected broker client has the wrong trust root or purpose")
+		}
+	}
+	if recipient := app.callbackRecipientActivation; recipient != nil {
+		index, belongs := recipient.clientLane(&state)
+		if belongs {
+			if index >= 0 {
+				return nil
+			}
+			return errors.New("callback recipient client does not match its installed activation identity")
+		}
+	}
+	if delivery := app.callbackPhysicalDeliveryTransport; delivery != nil {
+		index, belongs := delivery.clientLane(&state)
+		if belongs {
+			if index >= 0 {
+				return nil
+			}
+			return errors.New("physical callback delivery client identity has the wrong trust root or purpose")
+		}
+	}
+	if park := app.callbackPhysicalParkTransport; park != nil {
+		verified, belongs := park.privateClient(&state)
+		if belongs {
+			if verified {
+				return nil
+			}
+			return errors.New("physical callback Park client identity has the wrong trust root or purpose")
+		}
+	}
+	if enrollment := app.callbackStationEnrollment; enrollment != nil && enrollment.matchesClient(&state) {
+		return enrollment.verifyConnection(state)
+	}
+	if transport := app.callbackPhysicalTerminalTransport; transport != nil {
+		path, belongs := transport.clientPath(&state)
+		if belongs {
+			if path != "" {
+				return nil
+			}
+			return errors.New("physical callback terminal client identity has the wrong trust root or purpose")
+		}
+	}
+	if transport := app.callbackPhysicalEndTransport; transport != nil {
+		end, legacy := transport.clientChains(&state)
+		worker := callbackPhysicalEndLeaf(&state) != nil
+		if end || worker {
+			if end && !legacy && worker {
+				return nil
+			}
+			return errors.New("physical callback End client identity has the wrong trust root or role")
+		}
+	}
+	if link := app.callbackBrowserLink; link != nil && callbackStationVerifiedLeaf(&state, voicewire.CallbackBrowserLinkAdapterName) != nil {
+		if link.activation == nil || link.activation.verifyAdapter(&state) {
+			return nil
+		}
+		return errors.New("callback Browser adapter does not match its installed activation identity")
+	}
+	if station := app.callbackStation; station != nil && station.activation != nil {
+		allowed, belongs := station.activation.verifyStationTLS(state)
+		if belongs {
+			if allowed {
+				return nil
+			}
+			return errors.New("callback Station client does not match its installed activation identity")
+		}
+	}
+	if app.callbackRecipientEligibility != nil &&
+		(callbackStationVerifiedLeaf(&state, voicewire.CallbackStationParkWitnessName) != nil ||
+			callbackStationVerifiedLeaf(&state, voicewire.CallbackRecipientEligibilityName) != nil) {
+		return nil
+	}
+	if custody := app.callbackCustodyTransfer; custody != nil {
+		if custody.witness != nil && callbackStationVerifiedLeaf(&state, voicewire.CallbackCustodyWitnessName) != nil ||
+			custody.transfer != nil && callbackStationVerifiedLeaf(&state, voicewire.CallbackCustodyTransferName) != nil ||
+			custody.physicalWitness != nil && callbackStationVerifiedLeaf(&state, voicewire.CallbackPhysicalCustodyWitnessName) != nil ||
+			custody.physicalTransfer != nil && callbackStationVerifiedLeaf(&state, voicewire.CallbackPhysicalCustodyTransferName) != nil {
+			return nil
+		}
+	}
+	return voiceTLSVerify(state, app.callbackStation != nil)
+}
+
+func voiceTLSVerify(state tls.ConnectionState, stationEnabled bool) error {
+	invalid := errors.New("private voice client identity is invalid")
+	if len(state.VerifiedChains) == 0 || len(state.PeerCertificates) == 0 || state.PeerCertificates[0] == nil {
+		return invalid
+	}
+	names := state.PeerCertificates[0].DNSNames
+	if len(names) != 1 {
+		return invalid
+	}
+	switch names[0] {
+	case voicewire.SwitchName, voicewire.BrowserName:
+		return nil
+	case callbackStationServiceExecutorName, callbackStationServiceWitnessName:
+		if stationEnabled && callbackStationVerifiedLeaf(&state, names[0]) != nil {
+			return nil
+		}
+	}
+	return invalid
+}
+
+func voiceRoleHandler(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.TLS == nil || len(r.TLS.PeerCertificates) != 1 || len(r.TLS.PeerCertificates[0].DNSNames) != 1 {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		name := r.TLS.PeerCertificates[0].DNSNames[0]
+		expected := voicewire.SwitchName
+		if strings.HasPrefix(r.URL.Path, "/internal/voice/v1/browser/") {
+			expected = voicewire.BrowserName
+		}
+		if name != expected {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func voiceEventHandler(store *voice.Store) http.HandlerFunc {
@@ -167,7 +403,14 @@ func voiceRequest(w http.ResponseWriter, r *http.Request, path string, destinati
 		w.WriteHeader(http.StatusUnsupportedMediaType)
 		return false
 	}
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 2048))
+	limit := int64(2048)
+	if path == voicewire.BrowserResultPath || path == voicewire.BrowserRecoveryResultPath {
+		limit = 16 << 10
+	}
+	if path == voicewire.VoicemailUploadPath {
+		limit = 36 << 10
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
 	if err != nil || !utf8.Valid(body) || !wirejson.Decode(body, destination) {
 		w.WriteHeader(http.StatusBadRequest)
 		return false
@@ -230,5 +473,5 @@ func (app *application) writeVoiceAgentSnapshot(w http.ResponseWriter, r *http.R
 		writeError(w, err)
 		return
 	}
-	write(w, http.StatusOK, snapshot)
+	app.writeAgentTransferSnapshot(w, r, session, snapshot)
 }

@@ -548,3 +548,263 @@ Admin **History** records the End request and the actual Wrap-up separately. An 
 Independent QA exercised the signed-in Agent at 390 CSS pixels on December 1, 2026, using platform `sha256:00946413ece5d83c30f0357c9b4ef538f9dac4063cbbff6b351293a6e9616a11` and switch `sha256:6283ecece3cb3ac108ee472cd9187ae7dccc2ed5296041d05e55cd1b8a078f34`. QA deliberately lost the first committed End response. The paired fixtures first verified distinct PCMU in both directions. Both legs then acknowledged switch BYEs within 4.2 seconds of the test step, including browser readiness and keyboard activation. The requesting Agent replayed the same request after Wrap-up. The database recorded one End request and one dispatch. The server denied stale revisions, unassigned and foreign Agents, and the tenant Admin. The UI returned focus to the work panel, and capacity stayed assigned until the Agent saved a disposition. A separate natural caller hangup completed without an End audit or dispatch. Its late End and an End UUID reused across interactions were refused.
 
 For the outage drill, QA paused only the exact V2 observer task while the switch continued running. The Agent workspace showed **Ending** after refreshing. The accepted request had zero dispatches. Both SIP fixtures received switch BYEs around the native 45-second bound, and the Agent reached one unconfirmed Wrap-up. Resuming the observer did not dispatch the expired End request. A second drill used the checked UID to replace only the active V2 voice pod while the command was undelivered. The replacement drained the spool from its original claim and recovered one unconfirmed Wrap-up without a stale dispatch. V1 Docker metadata, the default kubeconfig, all four V2 claims and the protected foundation pods matched baseline. QA drained and disabled the fixture.
+
+## Answering a routed call with browser audio
+
+Use a synthetic V2 tenant, a queue with an assigned Agent, and an idle switch. The browser station is available on an opted-in binding. If a native fixture is already bound, disable and drain it before switching modes.
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\deploy\local\Set-VoiceRoute.ps1 -TenantId $tenantId -QueueId $queueId -EnableBrowserMedia
+```
+
+Open the tenant HTTPS workspace using the V2 certificate. Run the loopback media helper in its own PowerShell session and leave it open throughout the voice call. It forwards TCP 28572 and reopens the forward on the same verified V2 pod and binding if the local stream closes. [HTTPS workspace tunnel](#signed-in-platform)
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\deploy\voice\Start-BrowserMediaForward.ps1
+```
+
+1. Sign in to the tenant workspace using Chrome and set Agent availability.
+2. Run the synthetic `7003` caller with the verified V2 voice image digest. Its 880 Hz tone provides a known signal in your browser.
+
+   ```powershell
+   powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\deploy\voice\Invoke-VoiceMediaFixture.ps1 -Role Caller -ExpectedDigest $voiceDigest -BrowserMedia
+   ```
+
+3. After the caller connects, choose **Get next interaction**, then **Answer call**. Allow microphone access in Chrome. **Connecting** shows the setup deadline. **Connected** follows the verified switch bridge. The local adapter handles the station SIP leg.
+4. Choose **Enable audio playback** if Chrome requires a second gesture. When finished, choose **End call**, then complete **Wrap-up** with an optional disposition. Use the workspace **Refresh** action if the screen still shows Ending after the caller exits.
+5. After the switch is idle, drain and disable the binding. Press **Ctrl+C** in the media helper terminal to close the forward if it is still running.
+
+   ```powershell
+   powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\deploy\local\Set-VoiceRoute.ps1 -Disable
+   ```
+
+The signed-in tenant origin exchanges bounded audio-only SDP tied to the current Agent assignment. The peer uses temporary session authorization and sends no call audio to persistent storage or logs. Browser media, manual SIP station media and offer-only modes use separate local binding settings. [Implementation contract](../../build_docs_v2/V2_IMPLEMENTATION_PLAN.md#browser-audio-for-a-routed-agent-call)
+
+### Browser call verification
+
+On December 1, 2026, independent QA verified a signed-in keyboard Answer on a real `7003` caller through platform `sha256:878f826124cb1e5b71e2587763961c31536fe187893a741f582df2ce5eac9244` and voice `sha256:99e6ad1fed2a0acbb5eabfbee91f2bf6404b816e6ad2f7149072a1742fe50587`. Chrome used its native `getUserMedia` path with a deterministic synthetic microphone file. The selected peer used ICE-TCP over the scoped loopback forward, and the native bridge happened before the caller's original deadline. The SIP fixture detected 12 separate 440 Hz microphone frames. Chrome decoded the caller's 880 Hz signal 57.28 dB above its 440 Hz comparison band. Keyboard End reached Wrap-up, saved a disposition, and stopped the microphone. The database held one media attempt, one station binding and one bridge.
+
+With a 390 CSS pixel viewport, QA dropped a committed Start response. Keyboard Retry sent the original offer and reached one two-way station bridge. The server refused an altered payload, another signed-in session for the same Agent, another tenant's Agent, a tenant Admin and a mismatched Origin. A different Agent in the same tenant could neither start that offered interaction nor poll the owner's committed attempt. SDP with an oversized body, non-PCMU media or an advertised UDP candidate was rejected before it could create a reservation.
+
+Chrome microphone refusal preserved the original offer and created no media attempt. With the ICE forward closed, signaling returned an answer while the station stayed unopened. The native park timeout released capture and capacity. Closing Chrome during a verified two-way call produced a real caller BYE in 10.05 seconds and one Wrap-up with a saved disposition. With the TCP peer connected, QA also suppressed the signed workspace polls. Authorization expiry produced caller BYE in 10.08 seconds and one Wrap-up with a saved disposition. Both fault cases retained a single station and bridge.
+
+QA drained and disabled its browser binding and closed the media forward. The non-V2 Docker inventory, default kubeconfig, four V2 claims and 41 protected V2 Kubernetes object identities matched baseline.
+
+## Reconnecting browser audio on an active call
+
+Use the same opted-in browser route and local TCP media forward described above. Answer a synthetic `7003` call and wait for **Connected**. Reload the Agent page while the call is active and keep the same signed-in session. When the adapter detects the lost browser connection, the Agent sees **Audio disconnected**, **Reconnect audio** and the **Reconnect by** deadline.
+
+Choose **Reconnect audio** and allow microphone access. The adapter keeps the original station silent until the replacement browser peer is verified. **Connected** returns after audio attaches. Choose **Enable audio playback** if Chrome prompts for a gesture. Use **End call** and complete **Wrap-up** on the same work item.
+
+The recovery window lasts up to eight seconds from verified peer loss and ends earlier if the original native deadline arrives first. The exact request can be retried within that window. One recovered peer can attach to the original station. If the window expires without attach, the switch call ends and the Agent completes Wrap-up. [Recovery contract](../../build_docs_v2/V2_IMPLEMENTATION_PLAN.md#reconnecting-browser-audio-on-an-active-call)
+
+### Browser recovery verification
+
+On December 1, 2026, independent QA used platform `sha256:79aa48081a1de270ce1af93a6a8d0ac068a9b13d4ee674bdd54fa0fabe6e5513` and voice `sha256:f72109205c9a0374819181459a2d37ff521efa922ff6c02c5e2e49f87ab6bfb0`. The signed-in Agent used native Chrome microphone capture at a 390 CSS pixel viewport. Before and after reload, the same `7003` caller received 12 distinct 440 Hz microphone samples. The fresh sequence followed a gap of over 180 ms. Chrome selected loopback ICE-TCP and decoded the caller's 880 Hz signal at 60.20 dB before reload and 60.11 dB after reload above the 440 Hz comparison band. The replacement attached 1.727 seconds after reload. The original media attempt, caller/station IDs, switch identity and native deadline were identical, and QA observed one station start, one bridge, one End dispatch, one Wrap-up and one saved disposition.
+
+Microphone capture resumed only after the Agent chose **Reconnect audio**. After QA discarded a successful Recover response, keyboard **Retry reconnect** sent the same request and SDP and kept the fixed deadline. The server refused recovery while the healthy original peer was present, even with its own cookie. It also refused a new session for the same Agent, an unassigned Agent in the same tenant, a foreign tenant Agent, a tenant Admin, a mismatched Origin or revision, a changed request ID or SDP, and a poll from the obsolete peer.
+
+In a separate call, QA reloaded Chrome and let the deadline pass. The adapter closed recovery 7.998 seconds after detaching the old peer. The caller acknowledged its native BYE 5.140 seconds after the attach deadline and 17.201 seconds after SIP establishment. The original 45-second cap stayed in place, and the Agent completed one Wrap-up and disposition.
+
+QA held the replacement peer before its remote description could be applied and chose **End call**. The switch applied one End, and only the original audio session carried samples. In a separate call, suppressing signed-in polls while the native ICE connection stayed live caused ordinary authorization expiry. The caller received BYE after 9.910 seconds, and the adapter kept recovery closed.
+
+Revoking the original signed-in session during grace blocked that cookie and a fresh cookie for the same Agent. The caller received native BYE 5.282 seconds after revocation. The call produced one Wrap-up and saved disposition.
+
+For the adapter restart drill, QA held a claimed replacement before attach and sent `SIGTERM` only to the checked `voice-browser` process. The caller received native BYE in 5.204 seconds and the Agent completed one Wrap-up. Kubernetes restarted the adapter in the same pod with the same image. The server refused the old recovery candidate and stale revision, and playback stayed closed for that candidate.
+
+The first revocation setup stopped at the initial browser ICE connection. The isolated rerun reached the original bridge and exercised revocation. Final checks found the route disabled, the switch idle, the observer healthy and TCP 28572 closed. The non-V2 Docker inventory, default kubeconfig, four V2 claims, foundation pods and 41 protected V2 identities matched baseline.
+
+## Settling a withdrawn or unconfirmed voice Answer
+
+Use the existing local manual station or browser route. In the Agent workspace, **Answer call** applies to the current offer and assignment. A confirmed caller hangup before connection shows **The caller ended the call before it connected.** A verified switch timeout shows **The voice call timed out before connection.** A technical or unconfirmed outcome shows **The local voice call is no longer available.** The previous assigned Agent can read the recent status for the affected interaction. The workspace clears the station code or browser audio setup and makes **Get next interaction** available after settlement.
+
+When the switch command was claimed and terminal evidence is missing, the workspace holds the reservation until the earlier original native deadline plus the one-second allowance. After the setup deadline, it shows **Waiting for the switch to confirm the call outcome.** Positive pickup requires timely switch proof for the exact caller and station. Unconfirmed effects settle in the existing Voice interruptions cohort. A late Answer cannot reopen the work or initiate a second bridge. [Settlement contract](../../build_docs_v2/V2_IMPLEMENTATION_PLAN.md#settling-a-withdrawn-or-unconfirmed-voice-answer)
+
+### Voice settlement verification
+
+Independent QA used platform `sha256:efab57977123d18457641c63d3a6f92f691b56daf57d4e8814b934fa0711dab4` and switch `sha256:45da3e43551ed20cc20223fc54a8ed05b6d6b8203087cedc20e82f3cdd4898e9` on December 1, 2026. QA held keyboard Answer on a manual offer while the real `7003` caller reached its switch timeout. Submitting the original request through the same signed-in session after settlement returned a denial. The Agent saw the timeout notice and the pairing code stayed clear.
+
+On another manual offer, an exact Answer replay succeeded during Connecting. The real caller sent BYE before the station connected. The same request then returned HTTP 409. The original code was used in a late `7004` fixture, which reached its native timeout without binding a station or carrying peer audio. Reporting counted one admitted abandonment and one voice timeout, with zero measured pickup or handling. Supervisor showed the released reservation, and the same Agent completed the next queued interaction. An unassigned Agent in the same tenant, a foreign tenant Agent and a tenant Admin could not read the private reason.
+
+With the Chrome workspace at 390 CSS pixels, native caller BYE withdrew a displayed offer before microphone use. The live region explained the caller action, and keyboard focus stayed in the work panel. In another call, QA withheld the result of Chrome's native microphone request until after the caller left. The late track stopped before any peer or browser Start request was created.
+
+QA also held Chrome's genuine Pion answer before ICE setup could complete and kept the assigned session's lease fresh. The adapter released the pending worker 5.041 seconds after SDP acceptance when ICE stayed unready, 793 milliseconds before the normalized caller terminal event. Native terminal evidence arrived 4.986 seconds after the client BYE trigger, and the caller received the matching SIP response after 5.005 seconds. The Agent regained capacity and Chrome released capture. The old Start and Poll were refused, and no station, bridge or pickup was recorded. A separate component test verified that revoked setup authorization stops the waiting worker on its first failed check.
+
+In a companion live call, QA revoked the exact browser session while the genuine Pion answer was held. The adapter detected loss of setup authorization in 136 milliseconds. The old Poll returned HTTP 401. The original caller then sent BYE, and a new login for the same Agent verified one abandonment, zero station bindings or bridges and another available work slot.
+
+The same Agent received another routed call using the same binding and adapter pod. The native caller decoded 12 distinct microphone packets, and Chrome decoded the caller's 880 Hz tone at 60.11 dB above the comparison band. Keyboard End, a matched native BYE and one saved disposition completed the call.
+
+The browser reload regression restored audio in 3.349 seconds on the original SIP pair and deadline. The caller received 12 new microphone samples after a gap, and Chrome decoded the caller's tone at 57.12 dB above the comparison band after attach. Exact retry and scoped denial checks passed. End produced one native BYE, one Wrap-up and one disposition.
+
+Eight controlled rollback cases against the deployed PostgreSQL schema exercised receipt timing, wrong legs and observations, station/caller terminal order, and the reservation hold across retirement or disablement. A timely matching bridge opened one handling segment. A late bridge fact could not open a segment. A claim that remained unconfirmed at its cutoff produced one interruption. An observer component test separately verified the one-write behavior for an unknown command result. These cases used controlled observations. The SIP and Chrome checks above exercised the running switch and adapter. [Controlled verification](../../build_docs_v2/V2_IMPLEMENTATION_PLAN.md#settling-a-withdrawn-or-unconfirmed-voice-answer)
+
+The final platform build changed only the pending-outcome wording. Its tenant HTTPS endpoint served the updated Agent asset. The [handoff](../../build_docs_v2/V2_HANDOFF.md#local-runtime-and-first-checks) records the running image.
+
+After QA, the voice binding was disabled, switch channels and pending observer events were both zero, and TCP 28572 was closed. V1 Docker metadata, the default kubeconfig, four V2 claims, foundation pods and all 41 protected V2 object identities matched baseline.
+
+## Native cold-transfer qualification
+
+Run the disposable switch trial with the current deployed voice image digest. The command uses the V2 kubeconfig, the current image and a copy of the local dialplan. It creates a deny-all network policy before creating the temporary switch and uses an ephemeral ESL credential scoped to that pod. It removes the temporary pod, immutable configuration and policy by UID.
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\deploy\voice\Test-Voice.ps1 -TransferQualification -ExpectedDigest $voiceDigest
+```
+
+The trial checks direct SIP rejection of private extension `7005`, opens native caller `7003` and station `7004`, and verifies two-way PCMU. It checks the reciprocal pair before the fixed same-caller repark command. It never reads that command's reply. The second station opens only after the original caller's private park event and the old station's terminal event and matched SIP BYE. The test then measures the second bridge, the original native timeout and channel drain. Run this separately from the live voice restart check.
+
+On switch image `sha256:45da3e43551ed20cc20223fc54a8ed05b6d6b8203087cedc20e82f3cdd4898e9`, the direct SIP call received a matched 404, both bridges passed 12 distinct PCMU packets in each direction and only one transfer write occurred. The original caller reparked at 8.56 seconds and received the scheduled BYE at 45.3 seconds. The copied caller dialplan needed `max_session_transfers=2` for the single move because the fixture uses `Max-Forwards: 1`. [Trial scope and product dependencies](../../build_docs_v2/V2_IMPLEMENTATION_PLAN.md#qualifying-the-native-cold-transfer-path)
+
+The scratch switch drained, and all temporary resources were removed. V1 inventory, the default kubeconfig, four V2 claims and 44 established V2 resource identities matched their baseline.
+
+## Transferring a manual SIP call to another queue
+
+Use an idle V2 switch, two queues in the same synthetic tenant and a signed-in Agent in each queue. Bind the source queue and the one Agent authorized to transfer to the configured destination.
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\deploy\local\Set-VoiceRoute.ps1 -TenantId $tenantId -QueueId $sourceQueueId -EnableMedia -TransferAgentId $sourceAgentId -TransferQueueId $destinationQueueId
+```
+
+Answer the original call through the first `7004` fixture. In the source Agent workspace, choose **Transfer to queue**, check the destination name and choose **Transfer call**. Wait for the source station to receive BYE. The destination Agent can then get the queued interaction, answer with a fresh `7004` station code, and use **End call** and the ordinary Wrap-up. Stage the destination station prompt before transfer. The new queue visit has up to eight seconds from native repark to connect, within the original caller deadline. Disable the binding after the switch drains. [Manual station instructions](#answering-and-completing-a-local-voice-call)
+
+### Manual cold-transfer verification
+
+Independent QA used platform `sha256:a864ff040dcf115ada3d837f233814bce07d1ff596b53b925464c41690abda6c`, voice `sha256:0fdd3d8ef5596111bc4bac5ce16611bdc1b17ba9e612993b9c4ffc2cb483b985`, and history `sha256:28fde777a295929584977b456a0dbb036b831563a03dca2da5b1da0105d21118`. Two separate signed-in Agent workspaces at 390 CSS pixels accepted the same native caller sequentially. Each station and the caller verified 12 distinct PCMU packets through both phases. The first station acknowledged native BYE before the second opened. PostgreSQL retained the same caller and original deadline, one source task, one linked destination task and two distinct media attempts.
+
+QA discarded the committed keyboard Transfer response and replayed the exact request. One authorized destination task appeared. Other tenant and role requests, an unassigned Agent, stale revision and unapproved target queue were denied. The source task reached Transferred and released its capacity. The destination Agent ended both native legs and recorded one Wrap-up and saved disposition. The first QA pass reached target Active and the test harness pressed End before the control was ready. The rerun waited for the keyboard control and completed End. V1 inventory, four V2 claims and 41 protected V2 identities matched baseline after cleanup.
+
+With the destination Agent unavailable, a separate manual transfer admitted one target visit and offered it to no Agent. The original caller sent native BYE. The destination recorded one abandonment, the source retained its Transferred outcome, and the station ledger contained only the original attempt.
+
+## Transferring browser audio to another queue
+
+Configure the same two-queue synthetic tenant and source Agent. Enable browser media on the binding and start the shipped loopback helper before sign-in.
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\deploy\local\Set-VoiceRoute.ps1 -TenantId $tenantId -QueueId $sourceQueueId -EnableBrowserMedia -TransferAgentId $sourceAgentId -TransferQueueId $destinationQueueId
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\deploy\voice\Start-BrowserMediaForward.ps1
+```
+
+Use separate Chrome sessions for the two Agents. The source Agent answers with the microphone, chooses **Transfer to queue**, confirms the named queue and waits for the transfer result. The destination Agent selects **Get next interaction**, chooses **Answer call**, and allows microphone access. The destination session receives audio from the original caller. The original call deadline and the eight-second transfer park limit bound this setup. The destination Agent ends the call and completes Wrap-up. After the switch drains, disable the binding and press **Ctrl+C** in the media helper terminal if it remains open.
+
+### Browser cold-transfer verification
+
+Independent QA used platform `sha256:245bc5d96e59913acc15c4c192ff53b8a62a69655c49f42e1f15afd6e9cde42f` and voice `sha256:478a77fc41e19fe17eefb68014bc9b30f5526cb411cbffc223ede2a033b5ae95`. The original SIP caller decoded 12 distinct PCMU packets from each Chrome session's native capture, using 440 Hz before transfer and 660 Hz after transfer. Both Chrome sessions independently decoded the caller's 880 Hz tone at 55.93 dB above the comparison band through selected ICE-TCP. After the source station received BYE, the shipped helper reopened TCP 28572 once on the same pod and binding before the destination answered. The caller leg, switch identity and hard deadline stayed the same, while the two station legs and linked queue tasks stayed distinct.
+
+The source Chrome session stopped its microphone and playback after handoff. The server denied its old Start and Poll requests, its recovery status query and its attempt to poll the destination session. The destination keyboard End produced one native caller BYE and one Wrap-up and disposition. Reporting and both Supervisor scopes passed on the same transferred call.
+
+In a separate call, Chrome denied microphone access to the destination. The destination created no new peer or station attempt. The original caller received BYE when the transfer park expired, and one target Voice Timeout released its reservation. The live trace that led to the loopback helper showed that a plain Windows `kubectl port-forward` could exit as the source station closed. The helper now reopens that endpoint while the same V2 pod and binding remain current.
+
+## Reviewing queue transfers in Reporting and Supervisor
+
+In Reporting, run the **Routing report** over a UTC date range. **Original interactions** counts initial admissions. **Queue visits** includes transfer arrivals. The queue table shows the source transfer-out and the destination arrival separately. Wait runs from the visit's queue entry to its verified pickup. Handling ends at confirmed transfer or the end of the connected segment. Wrap-up is measured when the Agent completes the task. The report includes the start boundary and excludes the end boundary. A duration can use earlier events when the event that completes the measure falls inside the range.
+
+In Supervisor, each granted queue shows transfer arrivals and transfers out from the last 24 hours. A Supervisor sees only the queues granted to that account. The Reporting role can read the tenant's historical report.
+
+### Transfer report verification
+
+On platform `sha256:245bc5d96e59913acc15c4c192ff53b8a62a69655c49f42e1f15afd6e9cde42f`, independent QA completed a real native cold transfer and verified one original entry, one final completion, two queue visits, one transfer arrival and one transfer-out. Both queue visits had one measured pickup, wait and handling interval. The destination alone had a wrap-up interval. An interval ending at the exact source transfer timestamp excluded the transfer. An interval starting at the same timestamp included its source handling duration. A source-only Supervisor saw one transfer-out in the source queue. A destination-only Supervisor saw one arrival in the destination queue. A foreign tenant's report returned no activity from the fixture, and the Agent role was denied the report. Signed-in Reporting rendered both queue rows and the totals at 390 CSS pixels.
+
+After the transfer fixtures drained, the browser route was disabled, the switch had zero channels, the observer had zero pending events and the local media forward was closed. V1 Docker metadata, the default kubeconfig, four V2 claims, foundation pods and all 41 protected V2 identities matched baseline.
+
+## Holding an active local voice call
+
+Use an idle switch and a synthetic tenant and queue. Add `-EnableHold` to the [manual media route](#answering-and-completing-a-local-voice-call) or the [browser media route](#answering-a-routed-call-with-browser-audio). Reuse the same station and browser forward procedures. For a manual test, start the Caller with `-AgentEndsCall` so it waits for switch termination. For Chrome, run the Caller with `-BrowserMedia`.
+
+After the Agent sees **Connected**, select **Hold call**. **Holding** is pending. **Held** means the switch has confirmed hold for that pair. Both directions of participant audio pause. Choose **Resume call** and wait for **Connected** to restore the original call. **End call** is also available while held. Complete the same interaction in Wrap-up, then drain and disable the route. The original native deadline applies during hold.
+
+For a connected Chrome call, **Mute microphone** disables the current browser microphone track while incoming audio continues. **Unmute microphone** restores microphone transmission. Hold pauses both directions and maintains the current microphone setting.
+
+### Hold verification
+
+On platform `sha256:e2639e8e2344f8a4f6b5c6f00d521d0269de7cfa74908bfb36a0c07360236dcb` and voice `sha256:d9eb8027fd3ed9416ac56a919360cd360e89515eec8d27975b2f563676e7551b`, the signed-in Agent sent Hold, Resume and a second Hold from the workspace. Independent UDP sampling received 45 distinct peer PCMU frames in each direction before Hold, zero while Held, and 45 in each direction after Resume. The station confirmed its matched SIP re-INVITEs with `recvonly`, `sendrecv`, then `recvonly`. The caller and station IDs, confirmed bridge, media attempt and deadline stayed fixed. Exactly three durable intents were confirmed. An exact request replay succeeded, and changed, stale, unassigned and foreign-tenant requests were denied. Ending while held produced both native BYEs, one Wrap-up and one disposition. The Agent regained capacity.
+
+Chrome separately verified microphone mute and native Hold. After a 250 millisecond buffer allowance, the caller received no 440 Hz microphone frames while Chrome continued to decode the caller's 880 Hz signal. Unmute restored the microphone. A subsequent Hold paused the caller's audio in Chrome and reduced the caller's peer sample count from 45 to zero. The microphone track remained enabled. Resume restored 45 peer frames, and the same pair completed native BYE and one disposition after the Agent used End while held.
+
+In the separate disposable native qualification, Hold silenced both directions for a full second and Resume restored 12 distinct peer frames each way. The original pair remained on its own sockets. This call reached the original 45-second cap at 44.74 seconds of fixture time. A second disposable call demonstrated native End while held. The qualification pod and its network policy were removed by UID and the protected baseline matched.
+
+## Planning and binding workflow Enqueue
+
+In Tenant Admin, create a standard Voice workflow that reaches an Enqueue step with a fixed `{"queueId":"<same-tenant queue UUID>"}` configuration. Each graph branch must reference an available queue. **Preview** and **Run published revision** show the planned destination and trace without creating queue work.
+
+For a live synthetic call, publish the approved revision. Bind its exact version to the local fixture with `Set-VoiceRoute.ps1 -TenantId $tenantId -QueueId $queueId -WorkflowId $workflowId -WorkflowRevision $revision`. The selected Enqueue queue must match the bound queue. The binding keeps the installed revision digest even if a newer revision is published. A normal Enqueue creates one queue admission. Disconnect declines admission, and the switch's original park limit releases the caller. Drain the idle route before binding a different revision.
+
+Independent QA verified a 390 CSS pixel keyboard Admin preview, immutable synthetic run replay after republish, foreign and missing queue denial across all branches, and legacy digital Disconnect. A real `7003` call took the pinned revision 1 Enqueue path after revision 2 was published, produced one trace and one offered task, and ended by caller BYE. Revision 2 used live switch arrival time for its schedule instead of the synthetic input's future time. Its Disconnect path produced one declined trace, zero routed work and a matched native BYE after 19.502 seconds. The original direct fixture still admitted calls without a workflow run. The V1 and protected V2 baselines matched.
+
+## Running the local IVR fixture
+
+Build a standard Voice graph with an Initiator, an Audio node configured with `{}`, and a Menu node configured with `{"digit":"1"}`. Connect Audio's `next` exit to Menu. Connect the Menu exits `digit:1`, `noInput` and `error` to the intended steps. A synthetic test can send `digit:1` to an Enqueue step targeting the bound queue, with Disconnect for the other two exits. **Publish voice revision** checks the live graph and its queue references. Use **Live voice runs** and **View trace** to inspect the pinned revision, digest and semantic branch outcome.
+
+Enable the approved publication on an idle synthetic route using its exact workflow ID and revision.
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\deploy\local\Set-VoiceRoute.ps1 `
+  -TenantId $tenantId -QueueId $queueId -WorkflowId $workflowId -WorkflowRevision $revision -EnableIVR
+```
+
+Add `-EnableBrowserMedia` and start the [browser forward](#answering-a-routed-call-with-browser-audio) when the selected branch should reach a signed-in Chrome Agent. The Audio step generates one fixed 440 Hz cue, and Menu accepts one bounded synthetic telephone-event input. The trace records a semantic outcome such as `chosen`, `invalid` or `no_input`. The original native park deadline bounds pre-admission work. Drain and disable the fixture before changing the binding.
+
+### Local IVR verification
+
+On platform `sha256:bb5a7f862741c97beb7ac3d131e9a7f74b07019040b674050ac0a5f4a1d08e89` and voice `sha256:8a48dfcda3855394c2ea6f9a2f1ae03e99a9c8f2ba8a7b1f3fea970269ca8443`, real synthetic SIP callers each decoded 12 distinct PCMU frames from the generated 440 Hz cue. The no-input call traversed the armed Menu to Disconnect and acknowledged native BYE 19.180 seconds from original park start. Caller BYE during a separate armed Menu interrupted the cursor at 1.660 seconds. Both cases created zero tasks and station attempts.
+
+An exact V2 observer-only restart while Menu was armed interrupted the old cursor. The menu dispatch remained a single durable record before and after restart. The switch container, pod UID and volume claim stayed in place, no task or station appeared, and the original SIP caller acknowledged native BYE after 19.962 seconds.
+
+On the final switch configuration, the native caller negotiated RTP telephone-event payload 101. The switch confirmed the received synthetic choice with the exact Menu operation and local caller scope. The pinned graph created one trace and one queue task. A signed-in Chrome Agent took it on the original SIP caller and verified 880 Hz caller audio and 440 Hz microphone audio using PCMU over selected ICE-TCP. The Agent also held and resumed the call with the microphone still muted. Resume restored incoming audio. End stopped the browser microphone and produced a matched native BYE, one Wrap-up and one disposition.
+
+A separate native telephone event took the `invalid` exit to Disconnect, with zero queue tasks or station attempts and matched BYE 19.140 seconds from original park start. Keyboard Admin verification rendered the pinned revision, digest and trace at 390 CSS pixels. Another tenant's Admin and the Agent role could not read it. Reporting counted one entry, one queue visit, one pickup, one measured handling and Wrap-up, and one completion for the chosen call. Each pre-admission case had zero routing rows.
+
+At the end of QA the route was disabled, the observer had zero pending events and the media forward was closed. V1 Docker metadata, the default kubeconfig, the four V2 claims, foundation pods and all 41 protected V2 identities matched the baseline.
+
+## Timing a local voice treatment
+
+On the same [local IVR binding](#running-the-local-ivr-fixture), add **Music on Hold** with `{"seconds":2}` and connect its `next` exit. The local switch generates a fixed 440 Hz tone. PostgreSQL preserves the saved wake time and the original caller deadline. The workflow advances after the wake is due and the switch confirms that the treatment finished on the original caller.
+
+For two distinct menu branches, set Menu to `{"digits":["1","2"]}` and connect `digit:1`, `digit:2`, `noInput` and `error`. The earlier single-choice `{"digit":"1"}` configuration still works. In **Live voice runs**, **View trace** shows `elapsed` for successful treatment and a semantic Menu result such as `chosen` or `alternative`.
+
+### Timed treatment verification
+
+Independent QA used platform `sha256:7a82c7c48072f6d578097831af0d04911644be4beb473f72efca702dd4a659d4` and voice `sha256:8e53cee04802f6191a68a5c43488854985ea2878e0bf931e74f79a921eddb343`. Two real native SIP callers each decoded 75 distinct 440 Hz PCMU frames. The first 75 arrived across 1.479 and 1.480 seconds, respectively. The saved delay was 2,000 milliseconds, and the exact Menu armed after that due time. A real digit chose Enqueue and reached a signed-in Chrome Agent on the original caller with two-way ICE-TCP audio, End and disposition. A separate native digit selected the distinct Alternative branch and created zero tasks or station attempts. The caller acknowledged native BYE at 19.262 seconds.
+
+Invalid input and no input followed their separately configured Disconnect nodes with native BYE at 19.381 and 19.362 seconds. Input sent during treatment never became an eligible Menu choice. A caller-originated BYE stopped a pending treatment after 762 milliseconds with zero tasks and station attempts.
+
+An unanswered Enqueue retained the original native cutoff and acknowledged BYE at 19.342 seconds. Restarting only the V2 observer during unresolved music left the original switch container, pod and claim in place. The old cursor was interrupted, its single attempted operation stayed fenced, and no task or station appeared. The same SIP caller acknowledged BYE at 19.861 seconds. The signed-in Admin selected the pinned workflow run by keyboard at 390 CSS pixels.
+
+## Qualifying native voicemail capture
+
+The disposable native trial uses an explicitly imported V2 candidate image. From the V2 repository root, supply the active voice image digest and the qualification image digest.
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\deploy\voice\Test-Voice.ps1 `
+  -VoicemailQualification -ExpectedDigest $voiceDigest -QualificationImageDigest $qualificationDigest
+```
+
+The isolated scratch switch verified the announcement and closed recording from the original synthetic caller. The final 20,480 PCMU bytes contained the caller's 880 Hz signal and represented 2.56 seconds. An early caller BYE closed 7,680 bytes, below the one-second archive minimum. The original native cap sent BYE after 19.46 seconds. The trial used a unique disposable pod and policy and left the installed switch, V2 claims and V1 inventory at baseline.
+
+## Capturing and reviewing a local voicemail
+
+In the synthetic tenant, build a standard Voice graph with an **Audio** cue immediately before a terminal **Voicemail** node. Configure the cue with `{}` and Voicemail with `{"queueId":"<bound queue UUID>"}`. Publish the exact version using **Publish voice revision**. Use a synthetic local caller and an idle switch.
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\deploy\local\Set-VoiceRoute.ps1 `
+  -TenantId $tenantId -QueueId $queueId -WorkflowId $workflowId -WorkflowRevision $revision `
+  -EnableIVR -EnableVoicemail
+```
+
+The switch plays the generated announcement, records the caller in private temporary storage and closes the recording. The platform verifies the exact native capture and commits one encrypted archive and one voicemail task together. Audio uses canonical mono 8 kHz PCM WAV for playback and is available for up to 24 hours. The local archive accepts recordings from one to three seconds and checks that they contain audible content. Its metadata survives expiry or purge. The original switch cutoff remains in force.
+
+1. As an assigned Agent, choose **Get next interaction**, **Accept** and **Open player**. Play the recording with the browser audio controls. Use **Start wrap-up** and **Complete interaction** to save an optional disposition. Voicemail uses ordinary Agent capacity.
+2. In Admin **Operations**, choose a Quality reviewer and the queue, then **Grant access**. In Quality **Voicemail reviews**, choose a completed item and **Open player**. Removing the grant disables later reads and unloads the open player on refresh.
+3. The tenant Admin can purge a completed recording through the signed-in `POST /api/admin/voicemail/{interactionId}/purge` endpoint with an empty JSON object. The same request can be repeated. Retained metadata includes the task record and the audited purge.
+4. Supervisor shows waiting and handling counts for voicemail within its granted queues. Reporting includes separate voicemail queued, accepted and completed totals and live-call pickups.
+5. After the synthetic caller clears the switch, drain and disable the fixture using `Set-VoiceRoute.ps1 -Disable`.
+
+### Local voicemail verification
+
+Independent QA used the same platform and voice images as [timed treatment](#timed-treatment-verification). One actual synthetic SIP caller heard the cue. The workflow produced one archive and one voicemail task, with zero live media attempts. The Agent played 2.060 seconds of the caller's 880 Hz signal, selected Wrap-up and completed the task with one disposition. The private playback API returned a canonical WAV and a matching single byte range. A multi-range request was rejected, and other roles, tenants and unassigned Agents were denied access.
+
+A separate caller BYE during claimed recording left zero playable archives and tasks. After the completed recording's native BYE, restarting only the V2 observer preserved the same archive digest, task and single attempted recording. The original switch container, pod and claim stayed in place, and the switch capture folder remained empty.
+
+Signed-in Quality used an explicit Admin queue grant to play the completed recording. Grant removal denied further reads and cleared the active browser player. Two signed Admin purge requests left one purge audit, cleared encrypted audio and preserved the completed task.
+
+Reporting showed one voicemail queued, accepted and completed, with zero live-call pickups. The counts also rendered in the signed-in Reporting workspace at 390 CSS pixels. The granted Supervisor queue showed one waiting voicemail, one handling voicemail after acceptance, and zero after completion. A foreign tenant's totals remained zero.
+
+The final cleanup check found the route disabled, no native channels or pending observer events, and the local media forward closed. V1 Docker metadata, the default kubeconfig, the four V2 claims, foundation pods and all 41 protected V2 identities matched the pre-test baseline.

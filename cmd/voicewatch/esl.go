@@ -17,17 +17,22 @@ import (
 )
 
 const (
-	eslAddress       = "127.0.0.1:8021"
-	eslSetupTimeout  = 5 * time.Second
-	eslReadTimeout   = 60 * time.Second
-	eslMaxLine       = 4096
-	eslMaxHeaders    = 12 * 1024
-	eslMaxBody       = 128 * 1024
-	eslSubscription  = "event json CHANNEL_PARK CHANNEL_HANGUP_COMPLETE CHANNEL_BRIDGE CHANNEL_UNBRIDGE HEARTBEAT\n\n"
-	eslObservationID = "v2-park"
-	eslAdmissionID   = "v2-admission"
-	eslStationID     = "v2-station"
-	stationHeader    = "variable_sip_h_X-Poutine-Station"
+	eslAddress              = "127.0.0.1:8021"
+	eslSetupTimeout         = 5 * time.Second
+	eslReadTimeout          = 60 * time.Second
+	eslMaxLine              = 4096
+	eslMaxHeaders           = 12 * 1024
+	eslMaxBody              = 128 * 1024
+	eslSubscription         = "event json CHANNEL_PARK CHANNEL_HANGUP_COMPLETE CHANNEL_BRIDGE CHANNEL_UNBRIDGE CHANNEL_HOLD CHANNEL_UNHOLD PLAYBACK_STOP DTMF RECORD_START RECORD_STOP HEARTBEAT\n\n"
+	eslObservationID        = "v2-park"
+	eslAdmissionID          = "v2-admission"
+	eslStationID            = "v2-station"
+	eslTransferID           = "v2-transfer-park"
+	eslTransferContext      = "voice-transfer"
+	eslTransferDestination  = "7005"
+	stationHeader           = "variable_sip_h_X-Poutine-Station"
+	transferReleaseVariable = "poutine_transfer_release_request"
+	transferReleaseHeader   = "variable_" + transferReleaseVariable
 )
 
 type observationEvent struct {
@@ -37,6 +42,10 @@ type observationEvent struct {
 	EndReason           string
 	PeerID              string
 	TokenDigest         string
+	TransferMarker      string
+	HoldMarker          string
+	WorkflowMarker      string
+	WorkflowResult      string
 }
 
 type eslFrame struct {
@@ -226,11 +235,80 @@ func decodeESLEvent(body []byte) (observationEvent, error) {
 				return observationEvent{}, nil
 			}
 		}
+	case "CHANNEL_HOLD", "CHANNEL_UNHOLD":
+		held := fields["Event-Name"] == "CHANNEL_HOLD"
+		function, kind := "switch_ivr_unhold", "resumed"
+		if held {
+			function, kind = "switch_ivr_hold", "held"
+		}
+		if fields["Caller-Context"] != "voice-switch" || fields["Caller-Destination-Number"] != "7004" ||
+			fields["Call-Direction"] != "inbound" || fields["variable_poutine_voice_observer"] != eslStationID ||
+			fields["Event-Calling-Function"] != function || !eslUUID(fields[holdMarkerHeader]) ||
+			!eslUUID(fields["Unique-ID"]) {
+			return observationEvent{}, nil
+		}
+		event.Kind, event.Admission, event.LegID, event.HoldMarker = kind, true, fields["Unique-ID"], fields[holdMarkerHeader]
+	case "PLAYBACK_STOP", "DTMF":
+		marker, leg := fields[workflowMarkerHeader], fields["Unique-ID"]
+		if !eslUUID(marker) || !eslUUID(leg) || fields["Caller-Context"] != "voice-switch" ||
+			fields["Caller-Destination-Number"] != "7003" || fields["Call-Direction"] != "inbound" ||
+			fields["variable_poutine_voice_observer"] != eslAdmissionID {
+			return observationEvent{}, nil
+		}
+		result := "played"
+		if fields["Event-Name"] == "DTMF" {
+			if fields["DTMF-Source"] != "RTP" || fields["DTMF-Category"] == "" {
+				return observationEvent{}, nil
+			}
+			result = fields["DTMF-Category"]
+		} else {
+			if fields["Event-Calling-Function"] != "switch_ivr_play_file" ||
+				fields["Playback-File-Type"] != "tone_stream" || fields["Playback-Status"] != "done" {
+				return observationEvent{}, nil
+			}
+			switch fields["Playback-File-Path"] {
+			case workflowTone:
+			case workflowHoldTone:
+				result = "elapsed"
+			default:
+				return observationEvent{}, nil
+			}
+		}
+		event.Kind, event.Admission, event.LegID = "workflow_effect", true, leg
+		event.WorkflowMarker, event.WorkflowResult = marker, result
+	case "RECORD_START", "RECORD_STOP":
+		marker, leg := fields[workflowMarkerHeader], fields["Unique-ID"]
+		if !eslUUID(marker) || !eslUUID(leg) || fields["Caller-Context"] != "voice-switch" ||
+			fields["Caller-Destination-Number"] != "7003" || fields["Call-Direction"] != "inbound" ||
+			fields["variable_poutine_voice_observer"] != eslAdmissionID ||
+			fields["Event-Calling-Function"] != "switch_ivr_record_file_event" ||
+			fields["Record-File-Path"] != capturePath(marker) {
+			return observationEvent{}, nil
+		}
+		event.Kind = "voicemail_start"
+		if fields["Event-Name"] == "RECORD_STOP" {
+			event.Kind = "voicemail_stop"
+		}
+		event.Admission, event.LegID, event.WorkflowMarker = true, leg, marker
 	case "CHANNEL_PARK", "CHANNEL_HANGUP_COMPLETE":
-		if fields["Caller-Context"] != "voice-switch" || fields["Call-Direction"] != "inbound" {
+		if fields["Call-Direction"] != "inbound" {
+			return observationEvent{}, nil
+		}
+		switch fields["Caller-Context"] {
+		case eslTransferContext:
+			if fields["Caller-Destination-Number"] != eslTransferDestination || fields["variable_poutine_voice_observer"] != eslTransferID {
+				return observationEvent{}, nil
+			}
+			event.Admission = true
+			if fields["Event-Name"] == "CHANNEL_PARK" {
+				event.Kind = "repark"
+			}
+		case "voice-switch":
+		default:
 			return observationEvent{}, nil
 		}
 		switch {
+		case fields["Caller-Context"] == eslTransferContext:
 		case fields["Caller-Destination-Number"] == "7002" && fields["variable_poutine_voice_observer"] == eslObservationID:
 		case fields["Caller-Destination-Number"] == "7003" && fields["variable_poutine_voice_observer"] == eslAdmissionID:
 			event.Admission = true
@@ -244,6 +322,9 @@ func decodeESLEvent(body []byte) (observationEvent, error) {
 				event.Kind, event.TokenDigest = "station", digest
 			} else {
 				event.Kind = "station_end"
+				if marker := fields[transferReleaseHeader]; eslUUID(marker) {
+					event.TransferMarker = marker
+				}
 			}
 		default:
 			return observationEvent{}, nil
@@ -309,7 +390,21 @@ func eslEventFields(body []byte) (map[string]string, error) {
 			return nil, errors.New("invalid ESL event field value")
 		}
 		switch name {
-		case "Hangup-Cause", "variable_sip_hangup_disposition":
+		case "DTMF-Digit":
+			digit, valid := eslFieldString(raw)
+			_, seen := fields["DTMF-Category"]
+			switch {
+			case seen || !valid || len(digit) != 1 || !strings.ContainsAny(digit, "0123456789ABCD*#"):
+				fields["DTMF-Category"] = ""
+			case digit == "1":
+				fields["DTMF-Category"] = "chosen"
+			case digit == "2":
+				fields["DTMF-Category"] = "alternative"
+			default:
+				fields["DTMF-Category"] = "invalid"
+			}
+		case "Hangup-Cause", "variable_sip_hangup_disposition", transferReleaseHeader, holdMarkerHeader, "Event-Calling-Function",
+			workflowMarkerHeader, "Playback-File-Path", "Playback-File-Type", "Playback-Status", "DTMF-Source", "Record-File-Path":
 			value, valid := eslFieldString(raw)
 			previous, seen := fields[name]
 			// FreeSWITCH's hangup-complete builder and its channel-data helper

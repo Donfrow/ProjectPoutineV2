@@ -172,6 +172,14 @@ function Initialize-Database {
     if (!$runSecret.data.key -or [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($runSecret.data.key)) -cnotmatch '^[0-9a-f]{64}$') {
         throw 'The V2 workflow run comparison key is invalid.'
     }
+    $voicemailSecret = Get-PlatformSecret 'platform-voicemail-key'
+    if (!$voicemailSecret) {
+        Set-PlatformSecret 'platform-voicemail-key' @{ key = [Text.Encoding]::UTF8.GetBytes((New-PlatformValue)) }
+        $voicemailSecret = Get-PlatformSecret 'platform-voicemail-key'
+    }
+    if (!$voicemailSecret.data.key -or [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($voicemailSecret.data.key)) -cnotmatch '^[0-9a-f]{64}$') {
+        throw 'The V2 local voicemail key is invalid.'
+    }
     if (!$sms) {
         Set-PlatformSecret 'platform-sms-fixture' @{
             dsn = (New-DatabaseDsn 'v2_sms')
@@ -250,23 +258,31 @@ function Initialize-VoiceTls {
 
     $serverName = 'voice-ingress.projectpoutine-v2.svc.cluster.local'
     $clientName = 'voice-switch.projectpoutine-v2.internal'
+    $browserName = 'voice-browser.projectpoutine-v2.internal'
     $serverSecret = Get-PlatformSecret 'voice-ingress-server'
     $clientSecret = Get-PlatformSecret 'voice-ingress-client'
+    $browserSecret = Get-PlatformSecret 'voice-ingress-browser'
     $caPath = Join-Path $Directory 'voice-ca.pem'
     $caKey = Join-Path $Directory 'voice-ca.key'
     $generation = $serverSecret.metadata.annotations.'projectpoutine.tls-generation'
-    if ($serverSecret -and $clientSecret -and $generation -match '^[a-f0-9]{64}$' -and
+    if ($serverSecret -and $clientSecret -and $browserSecret -and $generation -match '^[a-f0-9]{64}$' -and
         $generation -eq $clientSecret.metadata.annotations.'projectpoutine.tls-generation' -and
-        $serverSecret.data.'ca.crt' -ceq $clientSecret.data.'ca.crt') {
+        $generation -eq $browserSecret.metadata.annotations.'projectpoutine.tls-generation' -and
+        $serverSecret.data.'ca.crt' -ceq $clientSecret.data.'ca.crt' -and
+        $serverSecret.data.'ca.crt' -ceq $browserSecret.data.'ca.crt') {
         [IO.File]::WriteAllBytes($caPath, [Convert]::FromBase64String($serverSecret.data.'ca.crt'))
         $serverCert = Join-Path $Directory 'voice-existing-server.pem'
         $clientCert = Join-Path $Directory 'voice-existing-client.pem'
+        $browserCert = Join-Path $Directory 'voice-existing-browser.pem'
         [IO.File]::WriteAllBytes($serverCert, [Convert]::FromBase64String($serverSecret.data.'tls.crt'))
         [IO.File]::WriteAllBytes($clientCert, [Convert]::FromBase64String($clientSecret.data.'tls.crt'))
+        [IO.File]::WriteAllBytes($browserCert, [Convert]::FromBase64String($browserSecret.data.'tls.crt'))
         & $openssl verify -CAfile $caPath -purpose sslserver -verify_hostname $serverName $serverCert | Out-Null
         $serverValid = $LASTEXITCODE -eq 0
         & $openssl verify -CAfile $caPath -purpose sslclient -verify_hostname $clientName $clientCert | Out-Null
-        if ($serverValid -and $LASTEXITCODE -eq 0 -and (Get-FileHash -LiteralPath $caPath).Hash -eq $generation) {
+        $clientValid = $LASTEXITCODE -eq 0
+        & $openssl verify -CAfile $caPath -purpose sslclient -verify_hostname $browserName $browserCert | Out-Null
+        if ($serverValid -and $clientValid -and $LASTEXITCODE -eq 0 -and (Get-FileHash -LiteralPath $caPath).Hash -eq $generation) {
             return $generation
         }
     }
@@ -290,11 +306,16 @@ basicConstraints = critical,CA:false
 keyUsage = critical,digitalSignature
 extendedKeyUsage = clientAuth
 subjectAltName = DNS:$clientName
+[browser]
+basicConstraints = critical,CA:false
+keyUsage = critical,digitalSignature
+extendedKeyUsage = clientAuth
+subjectAltName = DNS:$browserName
 "@ | Set-Content -LiteralPath $config -Encoding ascii
     Invoke-OpenSsl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 365 -sha256 `
         -keyout $caKey -out $caPath -config $config -extensions ca -subj '/CN=ProjectPoutine V2 Voice CA' | Out-Null
     $generation = (Get-FileHash -LiteralPath $caPath).Hash.ToLowerInvariant()
-    foreach ($mode in @('server', 'client')) {
+    foreach ($mode in @('server', 'client', 'browser')) {
         $key = Join-Path $Directory "voice-$mode.key"
         $cert = Join-Path $Directory "voice-$mode.pem"
         $request = Join-Path $Directory "voice-$mode.csr"

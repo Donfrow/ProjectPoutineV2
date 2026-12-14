@@ -33,6 +33,10 @@ type QueueSnapshot struct {
 	Active            int64    `json:"active"`
 	WrapUp            int64    `json:"wrapUp"`
 	OldestWaitSeconds *float64 `json:"oldestWaitSeconds"`
+	TransferArrivals  int64    `json:"transferArrivals24h"`
+	TransferOuts      int64    `json:"transferOuts24h"`
+	VoicemailWaiting  int64    `json:"voicemailWaiting"`
+	VoicemailHandling int64    `json:"voicemailHandling"`
 }
 
 type AgentSnapshot struct {
@@ -186,20 +190,32 @@ func (s *Store) Supervisor(ctx context.Context, tenant, userID string) (Supervis
 
 func queueSnapshots(ctx context.Context, tx *sql.Tx, tenant, userID string, asOf time.Time) ([]QueueSnapshot, error) {
 	rows, err := tx.QueryContext(ctx, `WITH visible_work AS (
-		SELECT i.queue_id,i.enqueued_at,CASE WHEN i.state = 'offered' AND i.offer_expires_at <= $3 THEN 'pending' ELSE i.state END AS state
+		SELECT i.queue_id,i.enqueued_at,i.work_kind,CASE WHEN i.state = 'offered' AND i.offer_expires_at <= $3 THEN 'pending' ELSE i.state END AS state
 		FROM v2_routing.interactions AS i WHERE i.tenant_id = $1 AND i.state IN ('pending','offered','connecting','active','wrap_up')
 		AND (i.state NOT IN ('pending','offered') OR i.voice_deadline IS NULL OR i.voice_deadline > $3::timestamptz)
 	), queue_counts AS (
 		SELECT queue_id,count(*) FILTER (WHERE state = 'pending') AS pending,count(*) FILTER (WHERE state = 'offered') AS offered,
 		       count(*) FILTER (WHERE state = 'connecting') AS connecting,count(*) FILTER (WHERE state = 'active') AS active,
 		       count(*) FILTER (WHERE state = 'wrap_up') AS wrap_up,
+		       count(*) FILTER (WHERE work_kind='voicemail' AND state IN ('pending','offered')) AS voicemail_waiting,
+		       count(*) FILTER (WHERE work_kind='voicemail' AND state IN ('active','wrap_up')) AS voicemail_handling,
 		       min(enqueued_at) FILTER (WHERE state = 'pending') AS oldest
 		FROM visible_work GROUP BY queue_id
+	), transfer_counts AS (
+		SELECT i.queue_id,count(*) FILTER (WHERE e.event_kind='interaction.voice_transfer_arrived') AS arrivals,
+		       count(*) FILTER (WHERE e.event_kind='interaction.voice_transferred') AS outs
+		FROM v2_routing.outbox AS e
+		JOIN v2_routing.interactions AS i ON i.tenant_id=e.tenant_id AND i.id=e.interaction_id
+		WHERE e.tenant_id=$1 AND e.occurred_at >= $3::timestamptz-interval '24 hours' AND e.occurred_at <= $3
+		  AND e.event_kind IN ('interaction.voice_transfer_arrived','interaction.voice_transferred')
+		GROUP BY i.queue_id
 	)
 	SELECT q.id,q.name,COALESCE(c.pending,0),COALESCE(c.offered,0),COALESCE(c.connecting,0),COALESCE(c.active,0),COALESCE(c.wrap_up,0),
-	       CASE WHEN c.oldest IS NOT NULL THEN greatest(0,extract(epoch FROM ($3::timestamptz - c.oldest)))::double precision END
+	       CASE WHEN c.oldest IS NOT NULL THEN greatest(0,extract(epoch FROM ($3::timestamptz - c.oldest)))::double precision END,
+	       COALESCE(t.arrivals,0),COALESCE(t.outs,0),COALESCE(c.voicemail_waiting,0),COALESCE(c.voicemail_handling,0)
 	FROM v2_operations.supervisor_queues AS g JOIN v2_routing.queues AS q ON q.tenant_id=g.tenant_id AND q.id=g.queue_id
 	LEFT JOIN queue_counts AS c ON c.queue_id=q.id
+	LEFT JOIN transfer_counts AS t ON t.queue_id=q.id
 	WHERE g.tenant_id=$1 AND g.supervisor_id=$2 ORDER BY lower(q.name),q.id`, tenant, userID, asOf)
 	if err != nil {
 		return nil, err
@@ -209,7 +225,8 @@ func queueSnapshots(ctx context.Context, tx *sql.Tx, tenant, userID string, asOf
 	for rows.Next() {
 		var queue QueueSnapshot
 		var oldest sql.NullFloat64
-		if err := rows.Scan(&queue.ID, &queue.Name, &queue.Pending, &queue.Offered, &queue.Connecting, &queue.Active, &queue.WrapUp, &oldest); err != nil {
+		if err := rows.Scan(&queue.ID, &queue.Name, &queue.Pending, &queue.Offered, &queue.Connecting, &queue.Active, &queue.WrapUp,
+			&oldest, &queue.TransferArrivals, &queue.TransferOuts, &queue.VoicemailWaiting, &queue.VoicemailHandling); err != nil {
 			return nil, err
 		}
 		if oldest.Valid {

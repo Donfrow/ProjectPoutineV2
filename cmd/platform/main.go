@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"crypto/subtle"
 	"crypto/tls"
 	"database/sql"
@@ -50,24 +51,44 @@ var (
 )
 
 type application struct {
-	system     bool
-	host       string
-	origin     string
-	token      string
-	identity   *identity.Store
-	router     *routing.Store
-	routingDB  *sql.DB
-	workflows  *workflowauthor.Store
-	runKey     []byte
-	chats      *chat.Store
-	operations *operations.Store
-	quality    *quality.Store
-	sms        *sms.Store
-	smsKey     []byte
-	voice      *voice.Store
-	databases  []*sql.DB
-	hashSlots  chan struct{}
-	attempts   loginLimiter
+	system          bool
+	host            string
+	origin          string
+	token           string
+	identity        *identity.Store
+	router          *routing.Store
+	routingDB       *sql.DB
+	workflows       *workflowauthor.Store
+	runKey          []byte
+	chats           *chat.Store
+	operations      *operations.Store
+	quality         *quality.Store
+	sms             *sms.Store
+	smsKey          []byte
+	voice           *voice.Store
+	callbackStation *callbackStationService
+	browser         browserRendezvous
+	databases       []*sql.DB
+	hashSlots       chan struct{}
+	attempts        loginLimiter
+
+	callbackBrowserPendingEnabled       bool
+	callbackPhysicalEndEnabled          bool
+	callbackPhysicalConnectedEndEnabled bool
+	callbackPhysicalEndTransport        *callbackPhysicalEndTransport
+	callbackPhysicalTerminalTransport   *callbackPhysicalTerminalTransport
+	callbackPhysicalParkTransport       *callbackPhysicalParkTransport
+	callbackPhysicalDeliveryTransport   *callbackPhysicalDeliveryTransport
+	callbackPhysicalConnectedTransport  *callbackPhysicalConnectedTransport
+	callbackPhysicalOwner               *callbackPhysicalEndScope
+	callbackStationEnrollment           *callbackStationEnrollmentTransport
+	callbackPhysicalCompletionEnabled   bool
+	callbackLifecycleDB                 *sql.DB
+	callbackBrowserLink                 *callbackBrowserLinkService
+	callbackBrowserBinding              *callbackBrowserBinding
+	callbackRecipientActivation         *callbackRecipientActivation
+	callbackRecipientEligibility        *callbackRecipientEligibilityService
+	callbackCustodyTransfer             *callbackCustodyTransferService
 }
 
 type loginLimiter struct {
@@ -105,7 +126,14 @@ func main() {
 			os.Getenv("OPS_SCOPE_DB") != "" || os.Getenv("OPS_SUPERVISOR_DB") != "" || os.Getenv("OPS_REPORTING_DB") != "" ||
 			os.Getenv("QUALITY_DB") != "" || os.Getenv("MATCH_REDIS_ADDR") != "" || os.Getenv("MATCH_REDIS_PASSWORD") != "" ||
 			os.Getenv("WORKFLOW_RUN_KEY") != "" || os.Getenv("SMS_DB") != "" || os.Getenv("SMS_FIXTURE_KEY") != "" ||
-			os.Getenv("VOICE_INGRESS_ENABLED") != "" {
+			os.Getenv("VOICE_INGRESS_ENABLED") != "" || callbackStationServiceConfigured() || os.Getenv(callbackBrowserPendingEnv) != "" ||
+			os.Getenv(callbackBrowserLinkEnabledEnv) != "" || os.Getenv(callbackBrowserLinkControlDSNEnv) != "" ||
+			os.Getenv(callbackBrowserLinkRuntimeDSNEnv) != "" || os.Getenv(callbackBrowserLinkTenantEnv) != "" ||
+			os.Getenv(callbackBrowserActiveEnabledEnv) != "" || callbackRecipientEligibilityConfigured() || callbackCustodyTransferConfigured() ||
+			callbackPhysicalCustodyWitnessConfigured() || callbackPhysicalCustodyTransferConfigured() ||
+			callbackPhysicalEndTransportConfigured() || callbackPhysicalTerminalTransportConfigured() ||
+			callbackStationEnrollmentConfigured() || callbackBrowserBindingConfigured() || callbackPhysicalParkTransportConfigured() ||
+			callbackPhysicalDeliveryTransportConfigured() || callbackPhysicalConnectedTransportConfigured() || callbackPhysicalOwnerConfigured() {
 			log.Fatal("invalid system credentials or mode")
 		}
 	case "tenant":
@@ -132,6 +160,141 @@ func main() {
 		app.routingDB = work
 		if os.Getenv("VOICE_INGRESS_ENABLED") == "true" {
 			app.voice = voice.New(work)
+			if err := app.voice.ConfigureVoicemail(os.Getenv("VOICEMAIL_MEDIA_KEY")); err != nil {
+				log.Fatal("invalid V2 voicemail configuration")
+			}
+		}
+		pendingBrowser, err := configuredCallbackBrowserPending(os.Getenv(callbackBrowserPendingEnv), app.voice != nil)
+		if err != nil {
+			log.Fatal(err)
+		}
+		app.callbackBrowserPendingEnabled = pendingBrowser
+		startup, cancelStartup := context.WithTimeout(context.Background(), 5*time.Second)
+		endTransport, err := configuredCallbackPhysicalEndTransport(startup, app.voice != nil)
+		if err != nil {
+			cancelStartup()
+			log.Fatal(err)
+		}
+		if endTransport != nil {
+			app.callbackPhysicalEndTransport = endTransport
+			app.databases = append(app.databases, endTransport.db)
+		}
+		terminalTransport, err := configuredCallbackPhysicalTerminalTransport(startup, app.voice != nil)
+		if err != nil {
+			cancelStartup()
+			log.Fatal(err)
+		}
+		if terminalTransport != nil {
+			app.callbackPhysicalTerminalTransport = terminalTransport
+			app.databases = append(app.databases, terminalTransport.report, terminalTransport.wrap)
+		}
+		parkTransport, err := configuredCallbackPhysicalParkTransport(startup, app.voice != nil)
+		if err != nil {
+			cancelStartup()
+			log.Fatal(err)
+		}
+		if parkTransport != nil {
+			app.callbackPhysicalParkTransport = parkTransport
+			app.databases = append(app.databases, parkTransport.db)
+		}
+		deliveryTransport, err := configuredCallbackPhysicalDeliveryTransport(startup, app.voice != nil)
+		if err != nil {
+			cancelStartup()
+			log.Fatal(err)
+		}
+		if deliveryTransport != nil {
+			app.callbackPhysicalDeliveryTransport = deliveryTransport
+			app.databases = append(app.databases, deliveryTransport.dbs[:]...)
+		}
+		enrollment, err := configuredCallbackStationEnrollment(startup, app.voice != nil)
+		if err != nil {
+			cancelStartup()
+			log.Fatal(err)
+		}
+		if enrollment != nil {
+			app.callbackStationEnrollment = enrollment
+			app.databases = append(app.databases, enrollment.db)
+		}
+		if callbackRecipientActivationConfigured() && legacyCallbackRecipientConfigured() {
+			cancelStartup()
+			log.Fatal("callback recipient activation requires exclusive authority over its private routes")
+		}
+		recipientEligibility, err := configuredCallbackRecipientEligibilityService(startup, app.voice != nil && pendingBrowser &&
+			os.Getenv(callbackStationServiceEnabledEnv) == "true" && os.Getenv(callbackBrowserLinkEnabledEnv) == "true" &&
+			os.Getenv(callbackBrowserActiveEnabledEnv) == "true")
+		if err != nil {
+			cancelStartup()
+			log.Fatal(err)
+		}
+		custodyTransfer, err := newConfiguredCallbackCustodyTransferService(startup, app.voice != nil, recipientEligibility)
+		if err != nil {
+			cancelStartup()
+			if recipientEligibility != nil {
+				_ = recipientEligibility.Close()
+			}
+			log.Fatal(err)
+		}
+		physicalCustody, err := configuredCallbackPhysicalCustodyWitnessService(startup, recipientEligibility)
+		if err != nil {
+			cancelStartup()
+			if custodyTransfer != nil {
+				_ = custodyTransfer.Close()
+			}
+			if recipientEligibility != nil {
+				_ = recipientEligibility.Close()
+			}
+			log.Fatal(err)
+		}
+		if custodyTransfer == nil {
+			custodyTransfer = physicalCustody
+		} else if physicalCustody != nil {
+			custodyTransfer.physicalWitness = physicalCustody.physicalWitness
+		}
+		physicalTransfer, err := configuredCallbackPhysicalCustodyTransferService(startup, custodyTransfer)
+		if err != nil {
+			cancelStartup()
+			if custodyTransfer != nil {
+				_ = custodyTransfer.Close()
+			}
+			if recipientEligibility != nil {
+				_ = recipientEligibility.Close()
+			}
+			log.Fatal(err)
+		}
+		if physicalTransfer != nil {
+			custodyTransfer.physicalTransfer = physicalTransfer.physicalTransfer
+		}
+		if callbackBrowserBindingConfigured() && !callbackBrowserBindingExclusive() {
+			cancelStartup()
+			log.Fatal("callback Browser binding cannot start alongside Station or active Browser authority")
+		}
+		station, browserLink, err := configuredCallbackStationServices(startup, app.voice != nil, pendingBrowser)
+		if err != nil {
+			cancelStartup()
+			if custodyTransfer != nil {
+				_ = custodyTransfer.Close()
+			}
+			if recipientEligibility != nil {
+				_ = recipientEligibility.Close()
+			}
+			log.Fatal(err)
+		}
+		if station != nil {
+			app.callbackStation = station
+			app.databases = append(app.databases, station.claimDB, station.evidenceDB)
+		}
+		if browserLink != nil {
+			app.callbackBrowserLink = browserLink
+			defer browserLink.Close()
+		}
+		cancelStartup()
+		if recipientEligibility != nil {
+			app.callbackRecipientEligibility = recipientEligibility
+			defer recipientEligibility.Close()
+		}
+		if custodyTransfer != nil {
+			app.callbackCustodyTransfer = custodyTransfer
+			defer custodyTransfer.Close()
 		}
 		authoring := openDB("WORKFLOW_DB")
 		app.workflows = workflowauthor.New(authoring)
@@ -164,6 +327,46 @@ func main() {
 		app.smsKey = rootKey
 		app.databases = append(app.databases, work, authoring, chatDB, scopeDB, supervisorDB, reportingDB, qualityDB, smsDB)
 	}
+	bindingStartup, cancelBindingStartup := context.WithTimeout(context.Background(), 5*time.Second)
+	binding, err := configuredCallbackBrowserBinding(bindingStartup, app)
+	if err != nil {
+		cancelBindingStartup()
+		log.Fatal(err)
+	}
+	if binding != nil {
+		app.callbackBrowserBinding = binding
+		if binding.link.activation != nil {
+			app.callbackBrowserLink = binding.link
+		}
+		if binding.station != nil {
+			app.callbackStation = binding.station
+			// The Station logins can stay sealed during promotion and arm.
+			defer binding.station.claimDB.Close()
+			defer binding.station.evidenceDB.Close()
+		}
+		if binding.recipient != nil {
+			app.callbackRecipientActivation = binding.recipient
+			defer binding.recipient.close()
+		}
+		defer binding.link.Close()
+	}
+	connectedTransport, err := configuredCallbackPhysicalConnectedTransport(bindingStartup, app.callbackBrowserLink,
+		app.callbackStation, app.callbackPhysicalDeliveryTransport)
+	if err != nil {
+		cancelBindingStartup()
+		log.Fatal(err)
+	}
+	if connectedTransport != nil {
+		app.callbackBrowserLink.physicalPickup = true
+		app.callbackBrowserLink.connectedMedia = true
+		app.callbackPhysicalConnectedTransport = connectedTransport
+		app.databases = append(app.databases, connectedTransport.db)
+	}
+	err = app.configureCallbackPhysicalOwner(bindingStartup)
+	cancelBindingStartup()
+	if err != nil {
+		log.Fatal(err)
+	}
 	for _, database := range app.databases {
 		defer database.Close()
 	}
@@ -181,7 +384,7 @@ func main() {
 		go app.sms.RunRelay(ctx, app.enqueueInteraction)
 		go app.sms.RunReplyRelay(ctx)
 		if app.voice != nil {
-			if err := serveVoice(ctx, app.voice); err != nil {
+			if err := serveVoice(ctx, app); err != nil {
 				log.Fatal(err)
 			}
 		}
@@ -228,7 +431,8 @@ func (app *application) routes() http.Handler {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
-		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; media-src 'self' blob:; img-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+		w.Header().Set("Permissions-Policy", "microphone=(self), camera=()")
 		if r.URL.Path != "/healthz" && (r.Host != app.host || (r.Method != http.MethodGet && r.Method != http.MethodHead && r.Header.Get("Origin") != app.origin)) {
 			writeError(w, errAccess)
 			return
@@ -367,9 +571,13 @@ func (app *application) logout(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &input) {
 		return
 	}
-	if err := app.identity.Logout(r.Context(), tokenFrom(r)); err != nil {
+	token := tokenFrom(r)
+	if err := app.identity.Logout(r.Context(), token); err != nil {
 		writeError(w, err)
 		return
+	}
+	if app.callbackBrowserLink != nil && token != "" {
+		app.stopCallbackBrowserLink(sha256.Sum256([]byte(token)), "")
 	}
 	setSessionCookie(w, "", -1)
 	write(w, http.StatusOK, map[string]string{"status": "signed_out"})
@@ -411,7 +619,9 @@ func (app *application) tenantRoutes(mux *http.ServeMux) {
 	app.workflowRoutes(mux)
 	app.chatRoutes(mux)
 	app.operationsRoutes(mux)
+	app.callbackLifecycleRoutes(mux)
 	app.qualityRoutes(mux)
+	app.voicemailRoutes(mux)
 	app.smsRoutes(mux)
 	app.dispositionRoutes(mux)
 	mux.HandleFunc("POST /api/login", app.login)
@@ -487,13 +697,27 @@ func (app *application) tenantRoutes(mux *http.ServeMux) {
 		return app.router.Enqueue(r.Context(), s.TenantID, input.QueueID, externalID, subject)
 	}))
 	mux.HandleFunc("GET /api/agent", app.authorized("agent", func(w http.ResponseWriter, r *http.Request, s identity.Session) {
-		result, err := app.router.Agent(r.Context(), s.TenantID, s.UserID)
+		var voiceID string
+		if values, ok := r.URL.Query()["voiceId"]; ok {
+			if len(values) != 1 || !ids(values[0]) {
+				writeError(w, errInput)
+				return
+			}
+			voiceID = values[0]
+		}
+		result, err := app.router.AgentWithVoiceWithdrawal(r.Context(), s.TenantID, s.UserID, voiceID)
 		if err != nil {
 			writeError(w, err)
 			return
 		}
-		write(w, http.StatusOK, result)
+		app.writeAgentTransferSnapshot(w, r, s, result)
 	}))
+	for route, action := range map[string]string{
+		"/transfer/targets": "targets", "/transfer/status": "status", "/transfer": "request",
+	} {
+		mux.HandleFunc("POST /api/agent/voice"+route, app.authorized("agent", app.transferAction(action)))
+	}
+	mux.HandleFunc("POST /api/agent/voice/hold", app.authorized("agent", app.holdAgent))
 	type availability struct {
 		Available *bool `json:"available"`
 	}
@@ -507,6 +731,17 @@ func (app *application) tenantRoutes(mux *http.ServeMux) {
 		return app.router.Next(r.Context(), s.TenantID, s.UserID)
 	}))
 	mux.HandleFunc("POST /api/agent/voice/answer", app.authorized("agent", app.voiceAnswer))
+	mux.HandleFunc("POST /api/agent/voice/callback/reserve", app.authorized("agent", app.reserveAgentCallback))
+	mux.HandleFunc("GET /api/agent/voice/callback/reservation", app.authorized("agent", app.agentCallbackReservation))
+	mux.HandleFunc("POST /api/agent/voice/callback/cancel", app.authorized("agent", app.cancelAgentCallback))
+	app.callbackBrowserPendingRoutes(mux)
+	if app.callbackPhysicalEndEnabled || app.callbackPhysicalConnectedEndEnabled {
+		mux.HandleFunc("POST "+callbackPhysicalEndPath, app.authorized("agent", app.requestCallbackPhysicalEnd))
+	}
+	mux.HandleFunc("POST /api/agent/voice/browser/start", app.authorized("agent", app.browserStart))
+	mux.HandleFunc("POST /api/agent/voice/browser/poll", app.authorized("agent", app.browserPoll))
+	mux.HandleFunc("POST /api/agent/voice/browser/recover/status", app.authorized("agent", app.browserRecoveryStatus))
+	mux.HandleFunc("POST /api/agent/voice/browser/recover", app.authorized("agent", app.browserRecover))
 	mux.HandleFunc("POST /api/agent/voice/end", app.authorized("agent", app.voiceEnd))
 	type transition struct {
 		ID       string `json:"id"`

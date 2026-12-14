@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param()
+param([switch] $BuildOnly)
 
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
@@ -27,21 +27,50 @@ function Invoke-Kube {
 function Invoke-Ctr {
     Invoke-Docker exec $server /bin/ctr --namespace k8s.io @args
 }
-function Build-VoiceObserver([string] $Destination) {
+function Build-VoiceBinary([string] $BuildRoot, [string] $Package, [string] $Destination, [switch] $Browser) {
     $go = (Get-Command go.exe -CommandType Application).Source
     $settings = @{
         GOOS = 'linux'; GOARCH = 'amd64'; CGO_ENABLED = '0'; GOCACHE = (Join-Path $runtime 'go-cache')
         GOTOOLCHAIN = 'local'; GOPROXY = 'off'; GOSUMDB = 'off'; GOENV = 'off'; GOWORK = 'off'; GOFLAGS = ''
     }
     $previous = @{}
-    Push-Location -LiteralPath $root
+    if ($Browser) {
+        $cache = Join-Path $runtime 'webrtc-transport/modules'
+        if (!(Test-Path -LiteralPath $cache)) {
+            $cache = Join-Path $runtime 'browser-media-modules'
+            New-Item -ItemType Directory -Path $cache -Force | Out-Null
+        }
+        $settings.GOMODCACHE = $cache
+        $settings.GOPROXY = 'https://proxy.golang.org'
+        $settings.GOSUMDB = 'sum.golang.org'
+    }
+    Push-Location -LiteralPath $BuildRoot
     try {
         foreach ($name in $settings.Keys) {
             $previous[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
             [Environment]::SetEnvironmentVariable($name, $settings[$name], 'Process')
         }
-        & $go build -trimpath -buildvcs=false -ldflags '-s -w -buildid=' -o $Destination ./cmd/voicewatch
-        if ($LASTEXITCODE -ne 0) { throw 'V2 voice observer build failed.' }
+        if ($Browser) {
+            & $go mod download
+            if ($LASTEXITCODE -ne 0) { throw 'Could not fetch pinned V2 browser media dependencies.' }
+            # The root module is local source and has no downloaded zip.
+            # Verify the exact external graph without that local replacement.
+            $verifyMod = Join-Path (Split-Path -Parent $Destination) 'browser-media-verify.mod'
+            $verifySum = [IO.Path]::ChangeExtension($verifyMod, '.sum')
+            Copy-Item -LiteralPath 'go.mod' -Destination $verifyMod
+            Copy-Item -LiteralPath 'go.sum' -Destination $verifySum
+            try {
+                & $go mod edit "-modfile=$verifyMod" -droprequire projectpoutinev2 -dropreplace projectpoutinev2
+                if ($LASTEXITCODE -ne 0) { throw 'Could not isolate the V2 browser media verification graph.' }
+                & $go mod verify "-modfile=$verifyMod"
+                if ($LASTEXITCODE -ne 0) { throw 'V2 browser media dependency verification failed.' }
+            } finally {
+                Remove-Item -LiteralPath @($verifyMod,$verifySum) -ErrorAction SilentlyContinue
+            }
+            $env:GOPROXY = 'off'
+        }
+        & $go build -mod=readonly -trimpath -buildvcs=false -ldflags '-s -w -buildid=' -o $Destination $Package
+        if ($LASTEXITCODE -ne 0) { throw "V2 voice binary build failed for $Package." }
     } finally {
         foreach ($name in $previous.Keys) { [Environment]::SetEnvironmentVariable($name, $previous[$name], 'Process') }
         Pop-Location
@@ -136,7 +165,7 @@ if ($dockerfile -notmatch ('(?m)^FROM ' + [regex]::Escape($lock.baseImage) + ' A
 }
 $manifest = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'voice.yaml') -Encoding utf8 -Raw
 $placeholder = 'projectpoutine-v2/voice:resolve-local-digest'
-if ([regex]::Matches($manifest, [regex]::Escape($placeholder)).Count -ne 2 -or
+if ([regex]::Matches($manifest, [regex]::Escape($placeholder)).Count -ne 3 -or
     $manifest -match '(?im)^kind:\s*(Service|Ingress)\s*$|^\s*(hostPort\s*:|hostNetwork\s*:\s*true)' -or
     $manifest -notmatch '(?m)^\s+egress:\s*\[\]\s*$' -or $manifest -notmatch '(?m)^\s+ingress:\s*\[\]\s*$') {
     throw 'The V2 voice manifest must describe deny-all pod networking and no exposure.'
@@ -157,7 +186,8 @@ try {
     foreach ($entry in @('Dockerfile', 'modules.conf', 'sources.lock.json')) {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot $entry) -Destination $buildContext
     }
-    Build-VoiceObserver (Join-Path $buildContext 'voicewatch')
+    Build-VoiceBinary $root './cmd/voicewatch' (Join-Path $buildContext 'voicewatch')
+    Build-VoiceBinary (Join-Path $PSScriptRoot 'browsermedia') '.' (Join-Path $buildContext 'browsermedia') -Browser
     foreach ($source in $lock.archives) {
         $destination = Join-Path $buildContext $source.file
         $cache = Join-Path (Join-Path $runtime 'voice-sources') $source.file
@@ -195,6 +225,10 @@ try {
     $image = "$repository@$digest"
     if ($image -notin @(Invoke-Ctr images ls --quiet)) { Invoke-Ctr images tag $tag $image | Out-Null }
     if ($image -notin @(Invoke-Ctr images ls --quiet)) { throw 'The V2 voice image was not imported by digest.' }
+    if ($BuildOnly) {
+        Write-Output "Imported isolated V2 voice candidate $image without applying runtime resources."
+        return
+    }
     Initialize-ESLSecret
     $manifest.Replace($placeholder, $image) |
         & $kubectl --kubeconfig $kubeconfig --context $context -n $namespace apply -f -
@@ -202,10 +236,10 @@ try {
     Invoke-Kube -n $namespace rollout status deployment/voice-switch --timeout=125s
     $pods = Invoke-Kube -n $namespace get pods -l 'app.kubernetes.io/name=voice-switch' -o json | ConvertFrom-Json
     $current = @($pods.items | Where-Object { !$_.metadata.deletionTimestamp })
-    if ($current.Count -ne 1 -or $current[0].spec.containers.Count -ne 2 -or $current[0].status.containerStatuses.Count -ne 2) {
-        throw 'Expected one private V2 voice pod with the switch and observer.'
+    if ($current.Count -ne 1 -or $current[0].spec.containers.Count -ne 3 -or $current[0].status.containerStatuses.Count -ne 3) {
+        throw 'Expected one private V2 voice pod with the switch, observer and browser adapter.'
     }
-    foreach ($component in @('voice-switch', 'voice-observer')) {
+    foreach ($component in @('voice-switch', 'voice-observer', 'voice-browser')) {
         $container = $current[0].spec.containers | Where-Object name -eq $component
         $status = $current[0].status.containerStatuses | Where-Object name -eq $component
         if ($container.image -ne $image -or !$status.ready -or ($status.imageID -notlike "*@$digest" -and $status.imageID -ne $configID)) {

@@ -1,0 +1,277 @@
+diff --git a/src/freeswitch-guard.c b/src/freeswitch-guard.c
+index 0e0264c..67e5ae9 100644
+--- a/src/freeswitch-guard.c
++++ b/src/freeswitch-guard.c
+@@ -21,6 +21,8 @@ typedef struct {
+ 	int64_t utc_cutoff, mono_cutoff;
+ 	int blocked, post_clock, revoked, bound, attempted, sent;
+ 	const char *status;
++	int bridge_requested, bridge_scheduled, bridge_entered, bridge_committed, bridge_blocked;
++	const char *bridge_status, *bridge_denial;
+ } cb_permit_t;
+ 
+ /* A disposable boot has deliberately bounded, non-evicting tombstones.
+@@ -254,19 +256,26 @@ unlock_session:
+ 	return status;
+ }
+ 
++#include "freeswitch-bridge-guard.c"
++
+ SWITCH_DECLARE(const char *) switch_poutine_callback_control(const char *command, char **argv, int argc)
+ {
+ 	cb_permit_t *p;
+ 	const char *result = "-ERR unknown-permit";
+ 	if (!strcmp(command, "arm") && argc == 5) return cb_arm(argv[0], argv[1], argv[2], argv[3], argv[4]);
++	if (!strcmp(command, "bridge") && argc == 2) return cb_bridge_request(argv[0], argv[1]);
+ 	if (argc != 1 || !cb_uuid(argv[0])) return "-ERR invalid-command";
+ 	pthread_mutex_lock(&cb_lock);
+ 	p = cb_find(argv[0], 0);
+ 	if (p && !strcmp(command, "status")) {
+ 		/* Status is a fixed enum string. The API supplies the +OK prefix. */
+-		result = p->status;
++		result = p->bridge_status ? p->bridge_status : p->status;
+ 	} else if (p && !strcmp(command, "release")) {
+-		if (p->blocked) {
++		if (p->bridge_blocked && p->bridge_status && !strcmp(p->bridge_status, "bridge-waiting")) {
++			p->bridge_blocked = 0;
++			p->bridge_status = "bridge-released";
++			result = "+OK bridge-released";
++		} else if (p->blocked) {
+ 			p->blocked = 0;
+ 			p->status = "released";
+ 			result = "+OK released";
+diff --git a/src/switch_ivr_bridge.c b/src/switch_ivr_bridge.c
+index 527058f..231f91e 100644
+--- a/src/switch_ivr_bridge.c
++++ b/src/switch_ivr_bridge.c
+@@ -30,6 +30,18 @@
+  */
+ 
+ #include <switch.h>
++#include <stdint.h>
++
++SWITCH_DECLARE(int) switch_poutine_bridge_protected(const char *agent, const char *recipient);
++SWITCH_DECLARE(int) switch_poutine_bridge_schedule(const char *agent, const char *recipient, const char *attempt);
++SWITCH_DECLARE(int) switch_poutine_bridge_enter(const char *agent, const char *recipient);
++SWITCH_DECLARE(int) switch_poutine_bridge_wait(const char *agent, const char *recipient);
++SWITCH_DECLARE(void) switch_poutine_bridge_finish_denial(const char *agent, const char *recipient);
++SWITCH_DECLARE(int) switch_poutine_bridge_commit(const char *agent, const char *recipient, int live_answered,
++	char attempt[37], int64_t *commit_utc);
++
++static switch_status_t poutine_multi_threaded_bridge(switch_core_session_t *session, switch_core_session_t *peer_session,
++	switch_input_callback_function_t input_callback, void *session_data, void *peer_session_data, int poutine_path);
+ #define DEFAULT_LEAD_FRAMES 10
+ 
+ static const switch_state_handler_table_t audio_bridge_peer_state_handlers;
+@@ -1247,7 +1259,12 @@ static switch_status_t uuid_bridge_on_soft_execute(switch_core_session_t *sessio
+ 			switch_event_fire(&event);
+ 		}
+ 
+-		switch_ivr_multi_threaded_bridge(session, other_session, NULL, NULL, NULL);
++		{
++			int poutine_path = switch_poutine_bridge_enter(switch_core_session_get_uuid(session),
++				switch_core_session_get_uuid(other_session));
++			if (poutine_path < 0) goto done;
++			poutine_multi_threaded_bridge(session, other_session, NULL, NULL, NULL, poutine_path);
++		}
+ 
+ 		state = switch_channel_get_state(channel);
+ 		if (!switch_channel_test_flag(channel, CF_TRANSFER) &&
+@@ -1529,7 +1546,17 @@ static void check_bridge_export(switch_channel_t *channel, switch_channel_t *pee
+ 	switch_channel_process_export(channel, peer_channel, NULL, SWITCH_BRIDGE_EXPORT_VARS_VARIABLE);
+ }
+ 
++static switch_status_t poutine_signal_bridge(switch_core_session_t *session, switch_core_session_t *peer_session);
++
+ SWITCH_DECLARE(switch_status_t) switch_ivr_signal_bridge(switch_core_session_t *session, switch_core_session_t *peer_session)
++{
++	if (switch_poutine_bridge_protected(switch_core_session_get_uuid(session), switch_core_session_get_uuid(peer_session))) {
++		return SWITCH_STATUS_FALSE;
++	}
++	return poutine_signal_bridge(session, peer_session);
++}
++
++static switch_status_t poutine_signal_bridge(switch_core_session_t *session, switch_core_session_t *peer_session)
+ {
+ 	switch_channel_t *caller_channel = switch_core_session_get_channel(session);
+ 	switch_channel_t *peer_channel = switch_core_session_get_channel(peer_session);
+@@ -1599,6 +1626,32 @@ SWITCH_DECLARE(switch_status_t) switch_ivr_signal_bridge(switch_core_session_t *
+ 	return SWITCH_STATUS_SUCCESS;
+ }
+ 
++static int poutine_bridge_media_supported(switch_channel_t *channel)
++{
++	return !(switch_channel_test_flag(channel, CF_PROXY_MODE) ||
++		switch_channel_test_flag(channel, CF_PROXY_MEDIA) ||
++		switch_channel_test_flag(channel, CF_BYPASS_MEDIA_AFTER_BRIDGE) ||
++		switch_channel_test_flag(channel, CF_INNER_BRIDGE) ||
++		switch_channel_test_flag(channel, CF_ARRANGED_BRIDGE));
++}
++
++static void poutine_clear_bridge_preparation(switch_channel_t *channel)
++{
++	switch_channel_set_private(channel, "_bridge_", NULL);
++	switch_channel_set_variable(channel, SWITCH_UUID_BRIDGE, NULL);
++	switch_channel_set_variable(channel, SWITCH_BRIDGE_VARIABLE, NULL);
++	switch_channel_set_variable(channel, SWITCH_BRIDGE_UUID_VARIABLE, NULL);
++	switch_channel_set_variable(channel, SWITCH_BRIDGE_CHANNEL_VARIABLE, NULL);
++	switch_channel_set_variable(channel, SWITCH_SIGNAL_BOND_VARIABLE, NULL);
++	switch_channel_set_variable(channel, SWITCH_LAST_BRIDGE_VARIABLE, NULL);
++	switch_channel_clear_flag(channel, CF_BRIDGE_ORIGINATOR);
++	switch_channel_clear_flag(channel, CF_UUID_BRIDGE_ORIGINATOR);
++	switch_channel_clear_flag(channel, CF_BRIDGED);
++	switch_channel_clear_flag(channel, CF_MEDIA_BRIDGE_TTL);
++	switch_channel_clear_flag(channel, CF_REDIRECT);
++	switch_channel_clear_flag(channel, CF_TRANSFER);
++}
++
+ static void abort_call(switch_channel_t *caller_channel, switch_channel_t *peer_channel)
+ {
+ 	switch_call_cause_t cause = switch_channel_get_cause(caller_channel);
+@@ -1611,9 +1664,15 @@ static void abort_call(switch_channel_t *caller_channel, switch_channel_t *peer_
+ }
+ 
+ SWITCH_DECLARE(switch_status_t) switch_ivr_multi_threaded_bridge(switch_core_session_t *session,
+-																 switch_core_session_t *peer_session,
+-																 switch_input_callback_function_t input_callback, void *session_data,
+-																 void *peer_session_data)
++	switch_core_session_t *peer_session, switch_input_callback_function_t input_callback,
++	void *session_data, void *peer_session_data)
++{
++	return poutine_multi_threaded_bridge(session, peer_session, input_callback, session_data, peer_session_data, 0);
++}
++
++static switch_status_t poutine_multi_threaded_bridge(switch_core_session_t *session,
++	switch_core_session_t *peer_session, switch_input_callback_function_t input_callback,
++	void *session_data, void *peer_session_data, int poutine_path)
+ {
+ 	switch_ivr_bridge_data_t *a_leg = switch_core_session_alloc(session, sizeof(*a_leg));
+ 	switch_ivr_bridge_data_t *b_leg = switch_core_session_alloc(peer_session, sizeof(*b_leg));
+@@ -1623,12 +1682,20 @@ SWITCH_DECLARE(switch_status_t) switch_ivr_multi_threaded_bridge(switch_core_ses
+ 	switch_status_t status = SWITCH_STATUS_SUCCESS;
+ 	switch_channel_state_t state;
+ 	switch_event_t *event;
+-	int br = 0;
++	int br = 0, poutine_committed = 0;
+ 	int inner_bridge = switch_channel_test_flag(caller_channel, CF_INNER_BRIDGE);
+ 	const char *var;
+ 	switch_call_cause_t cause;
+ 	switch_core_session_message_t msg = { 0 };
+ 
++	if (!poutine_path && switch_poutine_bridge_protected(switch_core_session_get_uuid(session),
++		switch_core_session_get_uuid(peer_session))) return SWITCH_STATUS_FALSE;
++
++	if (poutine_path && (!poutine_bridge_media_supported(caller_channel) || !poutine_bridge_media_supported(peer_channel))) {
++		status = SWITCH_STATUS_FALSE;
++		goto done;
++	}
++
+ 	if (switch_channel_test_flag(caller_channel, CF_PROXY_MODE)) {
+ 		switch_log_printf(SWITCH_CHANNEL_SESSION_LOG(session), SWITCH_LOG_DEBUG, "Call has no media... Redirecting to signal bridge.\n");
+ 		return switch_ivr_signal_bridge(session, peer_session);
+@@ -1683,10 +1750,12 @@ SWITCH_DECLARE(switch_status_t) switch_ivr_multi_threaded_bridge(switch_core_ses
+ 
+ 		switch_channel_set_variable(peer_channel, "call_uuid", switch_core_session_get_uuid(session));
+ 
+-		switch_channel_set_bridge_time(caller_channel);
+-		switch_channel_set_bridge_time(peer_channel);
++		if (!poutine_path) {
++			switch_channel_set_bridge_time(caller_channel);
++			switch_channel_set_bridge_time(peer_channel);
++		}
+ 
+-		if (switch_event_create(&event, SWITCH_EVENT_CHANNEL_BRIDGE) == SWITCH_STATUS_SUCCESS) {
++		if (!poutine_path && switch_event_create(&event, SWITCH_EVENT_CHANNEL_BRIDGE) == SWITCH_STATUS_SUCCESS) {
+ 			switch_event_add_header_string(event, SWITCH_STACK_BOTTOM, "Bridge-A-Unique-ID", switch_core_session_get_uuid(session));
+ 			switch_event_add_header_string(event, SWITCH_STACK_BOTTOM, "Bridge-B-Unique-ID", switch_core_session_get_uuid(peer_session));
+ 			switch_channel_event_set_data(caller_channel, event);
+@@ -1783,6 +1852,36 @@ SWITCH_DECLARE(switch_status_t) switch_ivr_multi_threaded_bridge(switch_core_ses
+ 
+ 			}
+ 
++			if (poutine_path) {
++				char attempt[37];
++				int64_t commit_utc;
++				const char *agent_uuid = switch_core_session_get_uuid(session);
++				const char *recipient_uuid = switch_core_session_get_uuid(peer_session);
++				int released = switch_poutine_bridge_wait(agent_uuid, recipient_uuid);
++				int live_answered = released && switch_channel_ready(caller_channel) && switch_channel_ready(peer_channel) &&
++					poutine_bridge_media_supported(caller_channel) && poutine_bridge_media_supported(peer_channel) &&
++					switch_channel_test_flag(caller_channel, CF_ANSWERED) && switch_channel_test_flag(peer_channel, CF_ANSWERED);
++				if (!released || !switch_poutine_bridge_commit(agent_uuid, recipient_uuid, live_answered, attempt, &commit_utc)) {
++					status = SWITCH_STATUS_FALSE;
++					abort_call(caller_channel, peer_channel);
++					switch_core_session_rwunlock(peer_session);
++					goto done;
++				}
++				poutine_committed = 1;
++				switch_channel_set_bridge_time(caller_channel);
++				switch_channel_set_bridge_time(peer_channel);
++				if (switch_event_create(&event, SWITCH_EVENT_CHANNEL_BRIDGE) == SWITCH_STATUS_SUCCESS) {
++					switch_event_add_header_string(event, SWITCH_STACK_BOTTOM, "Bridge-A-Unique-ID", switch_core_session_get_uuid(session));
++					switch_event_add_header_string(event, SWITCH_STACK_BOTTOM, "Bridge-B-Unique-ID", switch_core_session_get_uuid(peer_session));
++					switch_event_add_header_string(event, SWITCH_STACK_BOTTOM, "Poutine-Callback-Bridge-Commit", attempt);
++					switch_event_add_header(event, SWITCH_STACK_BOTTOM, "Poutine-Callback-Bridge-Commit-UTC-Usec", "%lld", (long long) commit_utc);
++					switch_channel_event_set_data(caller_channel, event);
++					switch_event_add_presence_data_cols(peer_channel, event, "Bridge-B-PD-");
++					switch_event_fire(&event);
++					br = 1;
++				}
++			}
++
+ 			switch_channel_set_private(peer_channel, "_bridge_", b_leg);
+ 
+ 			if (switch_channel_test_flag(peer_channel, CF_ARRANGED_BRIDGE)) {
+@@ -1874,6 +1973,11 @@ SWITCH_DECLARE(switch_status_t) switch_ivr_multi_threaded_bridge(switch_core_ses
+ 
+   done:
+ 
++	if (poutine_path && !poutine_committed) {
++		poutine_clear_bridge_preparation(caller_channel);
++		poutine_clear_bridge_preparation(peer_channel);
++		switch_poutine_bridge_finish_denial(switch_core_session_get_uuid(session), switch_core_session_get_uuid(peer_session));
++	}
+ 	switch_channel_set_variable(peer_channel, "call_uuid", switch_core_session_get_uuid(peer_session));
+ 
+ 	if (br && switch_event_create(&event, SWITCH_EVENT_CHANNEL_UNBRIDGE) == SWITCH_STATUS_SUCCESS) {
+@@ -2002,7 +2106,19 @@ static void cleanup_proxy_mode_a(switch_core_session_t *session)
+ }
+ 
+ 
++static switch_status_t poutine_uuid_bridge(const char *originator_uuid, const char *originatee_uuid, const char *attempt);
++
+ SWITCH_DECLARE(switch_status_t) switch_ivr_uuid_bridge(const char *originator_uuid, const char *originatee_uuid)
++{
++	return poutine_uuid_bridge(originator_uuid, originatee_uuid, NULL);
++}
++
++SWITCH_DECLARE(switch_status_t) switch_poutine_uuid_bridge(const char *originator_uuid, const char *originatee_uuid, const char *attempt)
++{
++	return attempt ? poutine_uuid_bridge(originator_uuid, originatee_uuid, attempt) : SWITCH_STATUS_FALSE;
++}
++
++static switch_status_t poutine_uuid_bridge(const char *originator_uuid, const char *originatee_uuid, const char *attempt)
+ {
+ 	switch_core_session_t *originator_session, *originatee_session, *swap_session;
+ 	switch_channel_t *originator_channel, *originatee_channel, *swap_channel;
+@@ -2010,11 +2126,20 @@ SWITCH_DECLARE(switch_status_t) switch_ivr_uuid_bridge(const char *originator_uu
+ 	switch_caller_profile_t *originator_cp, *originatee_cp;
+ 	switch_channel_state_t state;
+ 
++	if (switch_poutine_bridge_schedule(originator_uuid, originatee_uuid, attempt) < 0) return SWITCH_STATUS_FALSE;
++
+ 	if ((originator_session = switch_core_session_locate(originator_uuid))) {
+ 		if ((originatee_session = switch_core_session_locate(originatee_uuid))) {
+ 			originator_channel = switch_core_session_get_channel(originator_session);
+ 			originatee_channel = switch_core_session_get_channel(originatee_session);
+ 
++			if (attempt && (!poutine_bridge_media_supported(originator_channel) || !poutine_bridge_media_supported(originatee_channel) ||
++				!switch_channel_test_flag(originator_channel, CF_ANSWERED) || !switch_channel_test_flag(originatee_channel, CF_ANSWERED))) {
++				switch_core_session_rwunlock(originatee_session);
++				switch_core_session_rwunlock(originator_session);
++				return SWITCH_STATUS_FALSE;
++			}
++
+ 			switch_ivr_check_hold(originator_session);
+ 			switch_ivr_check_hold(originatee_session);
+ 	

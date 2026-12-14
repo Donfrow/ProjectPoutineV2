@@ -26,9 +26,25 @@ func main() {
 }
 
 func command(args []string) error {
+	const usage = "voicewatch accepts run, snapshot, health, delivery-status, prepare-journal-rollback, station-execute, " +
+		"station-relay, station-witness, station-witness-submit, station-relay-park, station-witness-park, station-witness-park-submit, " +
+		"station-recipient-eligibility, station-relay-terminal-custody, station-terminal-custody, station-terminal-custody-inspect, " +
+		"station-relay-terminal-custody-park, station-terminal-custody-park, station-witness-terminal-custody-submit, " +
+		"station-terminal-custody-continue, station-relay-terminal-custody-continue, station-witness-terminal-custody-continue, " +
+		"station-relay-terminal-custody-transfer, station-request-physical-custody-transfer, station-terminal-custody-recipient, " +
+		"station-relay-terminal-custody-recipient, station-execute-physical-admission, station-request-physical-recipient-transfer, " +
+		"station-recipient-admission-read, station-recipient-admission-broker, station-recipient-admission-inspect, station-recipient-admission-public-key, " +
+		"station-recipient-admission-read-park, station-recipient-admission-broker-park, station-recipient-admission-inspect-park, " +
+		"station-recipient-admission-read-bridge-media, " +
+		"station-recipient-park-proof-submit, station-recipient-park-proof-replay, " +
+		"station-physical-bridge-grant, station-physical-end, station-physical-connected-end, station-dispatch-physical-end, " +
+		"station-physical-connected, station-physical-connected-confirm-replay, station-enroll-callback, station-enroll-callback-pinned, station-sign-operator-plan, station-project-physical-wrap, " +
+		"station-witness-physical-pickup-native, station-project-physical-pickup, " +
+		"station-witness-terminal-pair-submit, station-witness-terminal-pair-replay, " +
+		"station-terminal-custody-recipient-proof or station-relay-terminal-custody-recipient-proof"
 	action := "run"
 	if len(args) > 1 {
-		return errors.New("voicewatch accepts run, snapshot, health or delivery-status")
+		return errors.New(usage)
 	}
 	if len(args) == 1 {
 		action = args[0]
@@ -82,8 +98,44 @@ func command(args []string) error {
 			LastPressure *time.Time `json:"lastPressure,omitempty"`
 		}{os.Getenv("VOICE_BINDING_GENERATION") != "", os.Getenv("VOICE_MEDIA_ENABLED") == "true", spool.state.Active != nil,
 			len(spool.state.Pending), spool.state.LastOutcome, spool.state.LastPressure})
+	case "prepare-journal-rollback":
+		return prepareJournalRollback(observationDirectory)
+	case "station-enroll-callback":
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		return runStationEnrollment(ctx, os.Stdout)
+	case "station-enroll-callback-pinned":
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		return runPinnedStationEnrollment(ctx, os.Stdout)
+	case "station-sign-operator-plan":
+		return runStationOperatorSigner(os.Stdin, os.Stdout)
+	case "station-project-physical-wrap":
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		return runStationPhysicalWrap(ctx, os.Stdout)
+	case "station-project-physical-pickup":
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		return runStationPhysicalPickupProject(ctx, os.Stdout)
+	case "station-execute", "station-relay", "station-witness", "station-witness-submit", "station-relay-park", "station-witness-park",
+		"station-witness-park-submit", "station-recipient-eligibility", "station-relay-terminal-custody", "station-terminal-custody", "station-terminal-custody-inspect",
+		"station-relay-terminal-custody-park", "station-terminal-custody-park", "station-witness-terminal-custody-submit",
+		"station-terminal-custody-continue", "station-relay-terminal-custody-continue", "station-witness-terminal-custody-continue",
+		"station-relay-terminal-custody-transfer", "station-request-physical-custody-transfer", "station-terminal-custody-recipient",
+		"station-relay-terminal-custody-recipient", "station-execute-physical-admission", "station-request-physical-recipient-transfer",
+		"station-recipient-admission-read", "station-recipient-admission-broker", "station-recipient-admission-inspect", "station-recipient-admission-public-key",
+		"station-recipient-admission-read-park", "station-recipient-admission-broker-park", "station-recipient-admission-inspect-park",
+		"station-recipient-admission-read-bridge-media",
+		"station-recipient-park-proof-submit", "station-recipient-park-proof-replay",
+		"station-physical-bridge-grant", "station-physical-end", "station-physical-connected-end", "station-dispatch-physical-end",
+		"station-physical-connected", "station-physical-connected-confirm-replay",
+		"station-witness-physical-pickup-native",
+		"station-witness-terminal-pair-submit", "station-witness-terminal-pair-replay",
+		"station-terminal-custody-recipient-proof", "station-relay-terminal-custody-recipient-proof":
+		return commandStationRelay(action)
 	default:
-		return errors.New("voicewatch accepts run, snapshot, health or delivery-status")
+		return errors.New(usage)
 	}
 }
 
@@ -117,6 +169,9 @@ func runObserver(ctx context.Context, dir, password, binding string, ingress *ht
 	if err := spool.retire(time.Now()); err != nil {
 		return err
 	}
+	if err := clearPastCaptures(voicemailCaptureDir); err != nil {
+		return errors.New("previous observer voicemail scratch could not be removed")
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	if ingress != nil {
@@ -126,10 +181,10 @@ func runObserver(ctx context.Context, dir, password, binding string, ingress *ht
 			drained <- spool.drain(ctx, ingress)
 			cancel()
 		}()
-		if mediaEnabled {
+		if binding != "" {
 			workers++
 			go func() {
-				drained <- spool.commandWorker(ctx, ingress, password)
+				drained <- spool.commandWorker(ctx, ingress, password, mediaEnabled)
 				cancel()
 			}()
 		}
@@ -174,7 +229,8 @@ func runObserver(ctx context.Context, dir, password, binding string, ingress *ht
 				if binding == "" {
 					return nil
 				}
-				if !mediaEnabled && event.Kind != "park" && event.Kind != "hangup" {
+				if !mediaEnabled && event.Kind != "park" && event.Kind != "hangup" && event.Kind != "workflow_effect" &&
+					event.Kind != "voicemail_start" && event.Kind != "voicemail_stop" {
 					return nil
 				}
 				deliveryFailure = spool.open(binding, now)

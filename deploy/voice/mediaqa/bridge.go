@@ -11,6 +11,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"projectpoutinev2/internal/localsip"
 )
 
 var stationCodePattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
@@ -26,9 +28,9 @@ func readStationCode() (string, error) {
 
 func runBridgeFixture(ctx context.Context, mode string) error {
 	station := strings.HasPrefix(mode, "bridge-station")
-	extension, role, target := "7003", "caller", admissionURI
+	extension, role, target := "7003", "caller", localsip.Admission
 	if station {
-		extension, role, target = "7004", "station", stationURI
+		extension, role, target = "7004", "station", localsip.Station
 	}
 	sip, err := net.ListenUDP("udp4", loopback(0))
 	if err != nil {
@@ -40,16 +42,21 @@ func runBridgeFixture(ctx context.Context, mode string) error {
 		return fmt.Errorf("open local RTP fixture: %w", err)
 	}
 	defer rtp.Close()
-	dialog := newDialog(sip, target)
+	dialog := localsip.NewDialog(sip, target)
 	if station {
-		dialog.stationCode, err = readStationCode()
+		if _, err := dialog.EnableStationHold(); err != nil {
+			return err
+		}
+		code, err := readStationCode()
 		if err != nil {
 			return err
 		}
+		if err := dialog.SetStationCode(code); err != nil {
+			return err
+		}
 	}
-	defer dialog.cleanup(ctx)
-	port, err := dialog.establish(ctx, rtp.LocalAddr().(*net.UDPAddr).Port)
-	dialog.stationCode = ""
+	defer dialog.Cleanup(ctx)
+	port, err := dialog.Establish(ctx, rtp.LocalAddr().(*net.UDPAddr).Port)
 	if err != nil {
 		return err
 	}
@@ -59,7 +66,7 @@ func runBridgeFixture(ctx context.Context, mode string) error {
 	defer stopMedia()
 	if mode == "bridge-station-expire" {
 		go stream.keepalive(mediaCtx)
-		if err := dialog.awaitRemoteBye(ctx); err != nil {
+		if err := dialog.AwaitRemoteBye(ctx); err != nil {
 			return err
 		}
 		fmt.Println("V2 loopback 7004 received a matched switch BYE for an unbridged station.")
@@ -80,7 +87,7 @@ func runBridgeFixture(ctx context.Context, mode string) error {
 	}
 
 	if mode == "bridge-station" || mode == "bridge-caller-remote-bye" {
-		if err := dialog.awaitRemoteBye(ctx); err != nil {
+		if err := dialog.AwaitRemoteBye(ctx); err != nil {
 			return err
 		}
 		fmt.Printf("V2 loopback %s received a matched switch BYE.\n", extension)
@@ -97,7 +104,7 @@ func runBridgeFixture(ctx context.Context, mode string) error {
 		return ctx.Err()
 	case <-timer.C:
 	}
-	if err := dialog.terminate(ctx); err != nil {
+	if err := dialog.Terminate(ctx); err != nil {
 		return err
 	}
 	fmt.Printf("V2 loopback %s received a matched 200 reply to the client BYE.\n", extension)

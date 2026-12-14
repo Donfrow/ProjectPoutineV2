@@ -20,12 +20,13 @@ const maxWorkflowRuns = 100
 var runUUID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
 type RunRecord struct {
-	RequestID string           `json:"requestId"`
-	Revision  int64            `json:"revision"`
-	Digest    string           `json:"digest"`
-	Status    string           `json:"status"`
-	Trace     []workflow.Visit `json:"trace"`
-	CreatedAt time.Time        `json:"createdAt"`
+	RequestID      string           `json:"requestId"`
+	Revision       int64            `json:"revision"`
+	Digest         string           `json:"digest"`
+	Status         string           `json:"status"`
+	Trace          []workflow.Visit `json:"trace"`
+	CreatedAt      time.Time        `json:"createdAt"`
+	EnqueueQueueID string           `json:"enqueueQueueId,omitempty"`
 }
 
 type runInput struct {
@@ -82,7 +83,7 @@ func runFingerprint(key, encoded []byte, digest string) []byte {
 	return mac.Sum(nil)
 }
 
-const runColumns = `request_id::text,revision,digest,status,trace,created_at`
+const runColumns = `request_id::text,revision,digest,status,trace,created_at,coalesce(enqueue_queue_id::text,'')`
 
 func decodeRunTrace(record *RunRecord, data []byte) error {
 	record.CreatedAt = record.CreatedAt.UTC()
@@ -107,7 +108,7 @@ func (s *Store) Runs(ctx context.Context, tenant, workflowID string) ([]RunRecor
 		for rows.Next() {
 			var record RunRecord
 			var data []byte
-			if err := rows.Scan(&record.RequestID, &record.Revision, &record.Digest, &record.Status, &data, &record.CreatedAt); err != nil {
+			if err := rows.Scan(&record.RequestID, &record.Revision, &record.Digest, &record.Status, &data, &record.CreatedAt, &record.EnqueueQueueID); err != nil {
 				return nil, err
 			}
 			if err := decodeRunTrace(&record, data); err != nil {
@@ -124,7 +125,7 @@ func existingRun(ctx context.Context, tx *sql.Tx, tenant, request string) (RunRe
 	var trace, fingerprint []byte
 	err := tx.QueryRowContext(ctx, `SELECT `+runColumns+`,fingerprint FROM v2_workflow.runs
 		WHERE tenant_id=$1 AND request_id=$2`, tenant, request).
-		Scan(&record.RequestID, &record.Revision, &record.Digest, &record.Status, &trace, &record.CreatedAt, &fingerprint)
+		Scan(&record.RequestID, &record.Revision, &record.Digest, &record.Status, &trace, &record.CreatedAt, &record.EnqueueQueueID, &fingerprint)
 	if err != nil {
 		return RunRecord{}, nil, err
 	}
@@ -199,19 +200,21 @@ func (s *Store) Run(ctx context.Context, tenant, actor, workflowID, requestID st
 		if result.Status == "invalid_input" {
 			return RunRecord{}, ErrInput
 		}
-		if (result.Status != "completed" && result.Status != "evaluation_error") || result.Digest != revision.Digest || len(result.Trace) == 0 {
+		if (result.Status != "completed" && result.Status != "evaluation_error" && result.Status != workflow.EnqueuePlanned) ||
+			result.Digest != revision.Digest || len(result.Trace) == 0 {
 			return RunRecord{}, ErrConflict
 		}
 		trace, err := json.Marshal(result.Trace)
 		if err != nil {
 			return RunRecord{}, err
 		}
-		record := RunRecord{RequestID: requestID, Revision: expectedActive, Digest: revision.Digest, Status: result.Status, Trace: result.Trace}
+		record := RunRecord{RequestID: requestID, Revision: expectedActive, Digest: revision.Digest, Status: result.Status,
+			Trace: result.Trace, EnqueueQueueID: result.EnqueueQueueID}
 		err = tx.QueryRowContext(ctx, `INSERT INTO v2_workflow.runs
-			(tenant_id,workflow_id,request_id,actor_id,revision,digest,fingerprint,status,trace)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb) RETURNING created_at`,
+			(tenant_id,workflow_id,request_id,actor_id,revision,digest,fingerprint,status,trace,enqueue_queue_id)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,nullif($10,'')::uuid) RETURNING created_at`,
 			tenant, workflowID, requestID, actor, record.Revision, record.Digest, runFingerprint(fingerprintKey, encoded, record.Digest),
-			record.Status, string(trace)).Scan(&record.CreatedAt)
+			record.Status, string(trace), record.EnqueueQueueID).Scan(&record.CreatedAt)
 		if err != nil {
 			return RunRecord{}, err
 		}

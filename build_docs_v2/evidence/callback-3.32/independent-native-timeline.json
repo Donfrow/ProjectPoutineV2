@@ -1,0 +1,23 @@
+{
+    "originalDeadline":  "2026-12-14T02:54:46.437712+00:00",
+    "checkout":  "2026-12-14T02:54:34.146452+00:00",
+    "answer":  "2026-12-14T02:54:34.233798+00:00",
+    "ready":  "2026-12-14T02:54:34.485312+00:00",
+    "readyUntil":  "2026-12-14T02:54:39.485312+00:00",
+    "claim":  "2026-12-14T02:54:34.808603+00:00",
+    "agentParkCommit":  "2026-12-14T02:54:35.744027+00:00",
+    "nativeTransfer":  "2026-12-14T02:54:36.437302+00:00",
+    "recipientAnswer":  "2026-12-14T02:54:36.535945+00:00",
+    "recipientPark":  "2026-12-14T02:54:36.535945+00:00",
+    "bridge":  "2026-12-14T02:54:36.91738+00:00",
+    "pickup":  "2026-12-14T02:54:37.599664+00:00",
+    "stationMediaPackets":  12,
+    "recipientMediaPackets":  12,
+    "uniqueSpend":  1,
+    "finalNativeChannelsAbsent":  true,
+    "completedRevision":  6,
+    "nextWork":  "563d05d9-8edb-43dc-b2c5-291924fb8e7e",
+    "nextOffer":  "2026-12-14T02:54:43.689563+00:00",
+    "nextOfferRevision":  2,
+    "originalClaimRetained":  true
+}

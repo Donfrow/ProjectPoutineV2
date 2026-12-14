@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"bytes"
+	"fmt"
 
 	"projectpoutinev2/internal/wirejson"
 )
@@ -9,31 +10,65 @@ import (
 // ValidateSynthetic checks every path available to the local synthetic runner.
 // Conditions and schedules still require appropriately typed inputs.
 func ValidateSynthetic(graph Graph) []Issue {
+	return validateExecutionGraph(graph, false, false)
+}
+
+// ValidateVoiceGraph checks a bounded standard voice graph eligible for a
+// pinned local call, including its allowlisted switch effects.
+func ValidateVoiceGraph(graph Graph) []Issue {
+	return validateExecutionGraph(graph, true, false)
+}
+
+func validateExecutionGraph(graph Graph, voiceEffects, bookingPreview bool) []Issue {
 	if issues := Validate(graph); len(issues) != 0 {
 		return issues
+	}
+	if voiceEffects && !standardVoice(graph) {
+		return []Issue{{Code: "unsupported_voice_role", Field: "role", Message: "Publish a standard voice workflow for local calls."}}
 	}
 	if graph.Role != "standard" {
 		return []Issue{{Code: "unsupported_synthetic_role", Field: "role", Message: "Publish only standard voice or digital workflows for synthetic use."}}
 	}
 
+	nonCuePredecessors := make(map[string]bool)
+	if voiceEffects {
+		for _, node := range graph.Nodes {
+			if node.Kind != VoiceAudio {
+				for _, target := range node.Exits {
+					nonCuePredecessors[target] = true
+				}
+			}
+		}
+	}
 	var issues []Issue
 	for _, node := range graph.Nodes {
-		if issue := syntheticNodeIssue(node); issue != nil {
+		var issue *Issue
+		if voiceEffects && node.Kind == VoiceCallback {
+			issue = callbackNodeIssue(node, graph.Nodes, bookingPreview)
+		} else if voiceEffects && isVoiceEffect(node.Kind) {
+			issue = voiceEffectIssue(node, nonCuePredecessors[node.ID])
+		} else {
+			issue = syntheticNodeIssue(node, standardVoice(graph))
+		}
+		if issue != nil {
 			issues = append(issues, *issue)
 			if len(issues) == maxIssues {
 				return issues
 			}
 		}
 	}
-	if cycle, tooLong := syntheticPathLimits(graph.Nodes); cycle {
-		issues = append(issues, Issue{Code: "synthetic_cycle", Field: "exits", Message: "Published synthetic workflows must have no cycles."})
+	if cycle, tooLong, tooManyVoiceEffects := executionPathLimits(graph.Nodes); cycle {
+		issues = append(issues, Issue{Code: "synthetic_cycle", Field: "exits", Message: "Published local workflows must have no cycles."})
 	} else if tooLong {
-		issues = append(issues, Issue{Code: "synthetic_path_limit", Field: "exits", Message: "Every synthetic path must finish within 128 steps."})
+		issues = append(issues, Issue{Code: "synthetic_path_limit", Field: "exits", Message: "Every published path must finish within 128 steps."})
+	} else if voiceEffects && tooManyVoiceEffects {
+		issues = append(issues, Issue{Code: "voice_effect_path_limit", Field: "exits",
+			Message: fmt.Sprintf("A voice path can include at most %d native voice steps in total.", MaxVoiceEffectsPerPath)})
 	}
 	return issues
 }
 
-func syntheticNodeIssue(node Node) *Issue {
+func syntheticNodeIssue(node Node, voice bool) *Issue {
 	issue := Issue{Code: "unsupported_synthetic_config", NodeID: node.ID, Field: "config"}
 	switch node.Kind {
 	case "start", "disconnect":
@@ -83,6 +118,16 @@ func syntheticNodeIssue(node Node) *Issue {
 			}
 		}
 		return nil
+	case "enqueue":
+		if !voice {
+			issue.Code, issue.Field = "synthetic_runtime_required", "kind"
+			issue.Message = "Fixed Enqueue preview is available for standard voice workflows."
+			break
+		}
+		_, issue.Message = parseEnqueue(node)
+		if issue.Message == "" {
+			return nil
+		}
 	default:
 		issue.Code, issue.Field = "synthetic_runtime_required", "kind"
 		issue.Message = "This node requires a runtime beyond synthetic workflow publication."
@@ -90,10 +135,11 @@ func syntheticNodeIssue(node Node) *Issue {
 	return &issue
 }
 
-func syntheticPathLimits(nodes []Node) (cycle, tooLong bool) {
+func executionPathLimits(nodes []Node) (cycle, tooLong, tooManyVoiceEffects bool) {
 	byID := make(map[string]Node, len(nodes))
 	incoming := make(map[string]int, len(nodes))
 	depth := make(map[string]int, len(nodes))
+	voiceEffects := make(map[string]int, len(nodes))
 	var pending []string
 	for _, node := range nodes {
 		byID[node.ID] = node
@@ -113,13 +159,19 @@ func syntheticPathLimits(nodes []Node) (cycle, tooLong bool) {
 		pending = pending[:len(pending)-1]
 		visited++
 		tooLong = tooLong || depth[id] > maxVisits
-		for _, next := range byID[id].Exits {
+		node := byID[id]
+		if isVoiceEffect(node.Kind) {
+			voiceEffects[id]++
+			tooManyVoiceEffects = tooManyVoiceEffects || voiceEffects[id] > MaxVoiceEffectsPerPath
+		}
+		for _, next := range node.Exits {
 			depth[next] = max(depth[next], depth[id]+1)
+			voiceEffects[next] = max(voiceEffects[next], voiceEffects[id])
 			incoming[next]--
 			if incoming[next] == 0 {
 				pending = append(pending, next)
 			}
 		}
 	}
-	return visited != len(nodes), tooLong
+	return visited != len(nodes), tooLong, tooManyVoiceEffects
 }

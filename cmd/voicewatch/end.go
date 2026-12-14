@@ -15,6 +15,7 @@ const maxEndDispatches = 128
 type connectedPair struct {
 	command  voicewire.BridgeCommand
 	deadline time.Time
+	provenAt time.Time
 }
 
 type endDispatch struct {
@@ -26,7 +27,8 @@ func (s *deliverySpool) pruneConnected(event observationEvent, now time.Time) {
 	for attempt, pair := range s.connected {
 		command := pair.command
 		if command.Observation != s.state.Active.Observation || !pair.deadline.After(now) ||
-			(command.Core == event.CoreID && pairEnded(command, event)) {
+			(command.Core == event.CoreID && pairEnded(command, event) &&
+				(event.Kind != "unbridged" || !event.At.Before(pair.provenAt))) {
 			delete(s.connected, attempt)
 		}
 	}
@@ -71,13 +73,26 @@ func fetchEndCommand(ctx context.Context, client *http.Client, claim voicewire.C
 }
 
 func (s *deliverySpool) eligibleEnd(command voicewire.EndCommand, now time.Time) bool {
+	if !command.Valid() || !s.eligibleLivePair(command.BridgeCommand, now) {
+		return false
+	}
+	for _, prior := range s.state.TransferDispatches {
+		if prior.Command.Attempt == command.Attempt {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *deliverySpool) eligibleLivePair(command voicewire.BridgeCommand, now time.Time) bool {
 	if !command.Valid() || s.state.Active == nil || s.state.Active.Observation != command.Observation ||
 		!command.Deadline.After(now) {
 		return false
 	}
 	pair := s.connected[command.Attempt]
 	return pair.deadline.After(now) && pair.command.Observation == command.Observation && pair.command.Core == command.Core &&
-		pair.command.Caller == command.Caller && pair.command.Station == command.Station
+		pair.command.Caller == command.Caller && pair.command.Station == command.Station &&
+		pair.command.Transfer == command.Transfer
 }
 
 func (s *deliverySpool) dispatchEnd(command voicewire.EndCommand, now time.Time, write func() error) error {

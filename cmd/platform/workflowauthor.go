@@ -85,23 +85,26 @@ func (app *application) workflowRoutes(mux *http.ServeMux) {
 		workflowResult(w, http.StatusOK, value, err)
 	}))
 	mux.HandleFunc("POST /api/admin/workflows/{id}/publish", app.workflowByID(func(w http.ResponseWriter, r *http.Request, s identity.Session, id string) {
-		var input struct {
-			ExpectedHead   int64  `json:"expectedHead"`
-			ExpectedActive *int64 `json:"expectedActive"`
-		}
-		if !decode(w, r, &input) {
-			return
-		}
-		if input.ExpectedHead < 1 || input.ExpectedActive == nil || *input.ExpectedActive < 0 {
-			workflowResult(w, 0, nil, workflowauthor.ErrInput)
-			return
-		}
-		value, err := app.workflows.Publish(r.Context(), s.TenantID, s.UserID, id, input.ExpectedHead, *input.ExpectedActive)
-		workflowResult(w, http.StatusOK, value, err)
+		app.publishWorkflow(w, r, s, id, false)
+	}))
+	mux.HandleFunc("POST /api/admin/workflows/{id}/publish-voice", app.workflowByID(func(w http.ResponseWriter, r *http.Request, s identity.Session, id string) {
+		app.publishWorkflow(w, r, s, id, true)
 	}))
 	mux.HandleFunc("GET /api/admin/workflows/{id}/runs", app.workflowByID(func(w http.ResponseWriter, r *http.Request, s identity.Session, id string) {
 		items, err := app.workflows.Runs(r.Context(), s.TenantID, id)
 		workflowResult(w, http.StatusOK, map[string]any{"runs": items}, err)
+	}))
+	mux.HandleFunc("GET /api/admin/workflows/{id}/voice-runs", app.workflowByID(func(w http.ResponseWriter, r *http.Request, s identity.Session, id string) {
+		if app.voice == nil {
+			workflowResult(w, 0, nil, workflowauthor.ErrNotFound)
+			return
+		}
+		if _, err := app.workflows.Get(r.Context(), s.TenantID, id); err != nil {
+			workflowResult(w, 0, nil, err)
+			return
+		}
+		runs, err := app.voice.WorkflowRuns(r.Context(), s.TenantID, id)
+		workflowResult(w, http.StatusOK, map[string]any{"runs": runs}, err)
 	}))
 	mux.HandleFunc("POST /api/admin/workflows/{id}/runs", app.workflowByID(func(w http.ResponseWriter, r *http.Request, s identity.Session, id string) {
 		var input struct {
@@ -119,6 +122,26 @@ func (app *application) workflowRoutes(mux *http.ServeMux) {
 		value, err := app.workflows.Run(r.Context(), s.TenantID, s.UserID, id, input.RequestID, input.ExpectedActive, input.Variables, app.runKey)
 		workflowResult(w, http.StatusCreated, value, err)
 	}))
+}
+
+func (app *application) publishWorkflow(w http.ResponseWriter, r *http.Request, s identity.Session, id string, voice bool) {
+	var input struct {
+		ExpectedHead   int64  `json:"expectedHead"`
+		ExpectedActive *int64 `json:"expectedActive"`
+	}
+	if !decode(w, r, &input) {
+		return
+	}
+	if input.ExpectedHead < 1 || input.ExpectedActive == nil || *input.ExpectedActive < 0 {
+		workflowResult(w, 0, nil, workflowauthor.ErrInput)
+		return
+	}
+	publish := app.workflows.Publish
+	if voice {
+		publish = app.workflows.PublishVoice
+	}
+	value, err := publish(r.Context(), s.TenantID, s.UserID, id, input.ExpectedHead, *input.ExpectedActive)
+	workflowResult(w, http.StatusOK, value, err)
 }
 
 func (app *application) workflowByID(handle func(http.ResponseWriter, *http.Request, identity.Session, string)) http.HandlerFunc {

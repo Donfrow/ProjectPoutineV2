@@ -85,19 +85,28 @@ func scheduleMinute(clock string, end bool) (int, bool) {
 	return hour*60 + minute, true
 }
 
-func chooseScheduleExit(node Node, variables map[string]any) (string, string, bool) {
+func chooseScheduleExit(node Node, variables map[string]any, voiceReceivedAt *time.Time) (string, string, bool) {
 	schedule, problem, supported := parseWeeklySchedule(node)
 	if !supported || problem != "" {
 		return "", problem, supported
 	}
-	const badTimestamp = "Schedule requires a valid RFC3339 timestamp with an explicit UTC offset."
-	value, ok := variables[schedule.checkAtVariable].(string)
-	if !ok || !scheduleTimestamp.MatchString(value) || strings.HasSuffix(value, "-00:00") {
-		return "", badTimestamp, true
-	}
-	instant, err := time.Parse(time.RFC3339Nano, value)
-	if err != nil {
-		return "", badTimestamp, true
+	var instant time.Time
+	if voiceReceivedAt != nil {
+		if voiceReceivedAt.IsZero() {
+			return "", "Schedule requires the trusted voice intake time.", true
+		}
+		instant = *voiceReceivedAt
+	} else {
+		const badTimestamp = "Schedule requires a valid RFC3339 timestamp with an explicit UTC offset."
+		value, ok := variables[schedule.checkAtVariable].(string)
+		if !ok || !scheduleTimestamp.MatchString(value) || strings.HasSuffix(value, "-00:00") {
+			return "", badTimestamp, true
+		}
+		var err error
+		instant, err = time.Parse(time.RFC3339Nano, value)
+		if err != nil {
+			return "", badTimestamp, true
+		}
 	}
 	exit := "closed"
 	if schedule.open(instant) {

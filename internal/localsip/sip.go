@@ -1,4 +1,5 @@
-package main
+// Package localsip speaks only the fixed V2 loopback SIP fixture protocol.
+package localsip
 
 import (
 	"context"
@@ -11,25 +12,43 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"projectpoutinev2/internal/voicewire"
 )
 
 const (
-	echoURI      = "sip:7001@127.0.0.1:5060"
-	parkURI      = "sip:7002@127.0.0.1:5060"
-	admissionURI = "sip:7003@127.0.0.1:5060"
-	stationURI   = "sip:7004@127.0.0.1:5060"
+	Echo      Target = "sip:7001@127.0.0.1:5060"
+	Park      Target = "sip:7002@127.0.0.1:5060"
+	Admission Target = "sip:7003@127.0.0.1:5060"
+	Station   Target = "sip:7004@127.0.0.1:5060"
 )
+
+type Target string
 
 var (
 	contactURI = regexp.MustCompile(`(?i)^sip:(?:[A-Za-z0-9_.+!-]+@)?127\.0\.0\.1(?::5060)?(?:;transport=udp)?$`)
 	sipToken   = regexp.MustCompile(`^[A-Za-z0-9_.!%*+~'-]{1,96}$`)
 	safeHeader = regexp.MustCompile(`^[\x20-\x7e]{1,512}$`)
+	errPeerBye = errors.New("switch ended the dialog")
 )
+
+func loopback(port int) *net.UDPAddr {
+	return &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port}
+}
+
+func until(ctx context.Context, duration time.Duration) time.Time {
+	end := time.Now().Add(duration)
+	if deadline, ok := ctx.Deadline(); ok {
+		return minTime(end, deadline)
+	}
+	return end
+}
 
 type sipReply struct {
 	code int
 	head map[string][]string
 	body string
+	wire string
 }
 
 func (reply sipReply) one(name string) string {
@@ -61,12 +80,13 @@ func parseReply(raw []byte) (sipReply, bool) {
 }
 
 func splitSIPMessage(raw []byte) (string, sipReply, bool) {
-	header, body, ok := strings.Cut(string(raw), "\r\n\r\n")
+	wire := string(raw)
+	header, body, ok := strings.Cut(wire, "\r\n\r\n")
 	if !ok {
 		return "", sipReply{}, false
 	}
 	lines := strings.Split(header, "\r\n")
-	reply := sipReply{head: make(map[string][]string), body: body}
+	reply := sipReply{head: make(map[string][]string), body: body, wire: wire}
 	for _, line := range lines[1:] {
 		name, value, ok := strings.Cut(line, ":")
 		if !ok || name == "" || name[0] == ' ' || name[0] == '\t' {
@@ -115,7 +135,7 @@ func responseContact(value string) (string, bool) {
 	return value, contactURI.MatchString(value)
 }
 
-type sipDialog struct {
+type Dialog struct {
 	conn                        *net.UDPConn
 	localPort                   int
 	id, from, inviteBranch      string
@@ -124,31 +144,83 @@ type sipDialog struct {
 	remoteTo, target, byeBranch string
 	ack                         []byte
 	inviteSent, finished        bool
+	stationMedia                *stationRenegotiation
+	protected                   protectedStationPolicy
+}
+
+// Only the build-tagged constructor supplies a protected policy and connected
+// socket. The ordinary SIP dialog retains its fixed 5060 path.
+type protectedStationPolicy interface {
+	begin(int) error
+	contact() string
+	initialHeader() string
+	matchesReply(*Dialog, sipReply, string, string) bool
+	provisional(sipReply) error
+	acknowledge(context.Context, *Dialog, sipReply) error
+	replaysInvite(sipReply) bool
+	remoteBye(*Dialog, []byte) ([]byte, string)
 }
 
 func branch() string { return "z9hG4bK-" + rand.Text() }
 
-func newDialog(conn *net.UDPConn, target string) *sipDialog {
-	return &sipDialog{conn: conn, localPort: conn.LocalAddr().(*net.UDPAddr).Port,
-		id: rand.Text() + "@127.0.0.1", from: rand.Text(), inviteBranch: branch(), target: target, initialTarget: target}
+func NewDialog(conn *net.UDPConn, target Target) *Dialog {
+	return &Dialog{conn: conn, localPort: conn.LocalAddr().(*net.UDPAddr).Port,
+		id: rand.Text() + "@127.0.0.1", from: rand.Text(), inviteBranch: branch(), target: string(target), initialTarget: string(target)}
 }
 
-func (dialog *sipDialog) send(packet []byte) (int, error) {
+// SetStationCode adds the verified one-use capability to the fixed station INVITE.
+func (dialog *Dialog) SetStationCode(code string) error {
+	if Target(dialog.initialTarget) != Station {
+		return errors.New("station code requires the fixed loopback station")
+	}
+	if _, ok := voicewire.StationDigest(code); !ok {
+		return errors.New("invalid station code")
+	}
+	dialog.stationCode = code
+	return nil
+}
+
+func (dialog *Dialog) send(packet []byte) (int, error) {
+	if dialog.protected != nil {
+		return dialog.conn.Write(packet)
+	}
 	return dialog.conn.WriteToUDP(packet, loopback(5060))
 }
 
-func (dialog *sipDialog) receive(buffer []byte) (count int, fromSwitch bool, err error) {
+func (dialog *Dialog) sendForContext(ctx context.Context, packet []byte) (int, error) {
+	if dialog.protected != nil {
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
+	}
+	return dialog.send(packet)
+}
+
+func (dialog *Dialog) receive(buffer []byte) (count int, fromSwitch bool, err error) {
+	if dialog.protected != nil {
+		count, err = dialog.conn.Read(buffer)
+		// A full buffer cannot distinguish an exact fit from a truncated UDP
+		// datagram. Do not let either reach the protected SIP parser.
+		return count, err == nil && count < len(buffer), err
+	}
 	count, peer, err := dialog.conn.ReadFromUDP(buffer)
 	return count, err == nil && peer.IP.Equal(loopback(5060).IP) && peer.Port == 5060, err
 }
 
-func (dialog *sipDialog) request(method, target, via string, seq int, to, body string) []byte {
+func (dialog *Dialog) request(method, target, via string, seq int, to, body string) []byte {
 	var packet strings.Builder
+	from, contact := "sip:mediaqa@127.0.0.1", fmt.Sprintf("sip:mediaqa@127.0.0.1:%d", dialog.localPort)
+	if dialog.protected != nil {
+		from = dialog.protected.contact()
+		contact = from
+	}
 	fmt.Fprintf(&packet, "%s %s SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:%d;branch=%s;rport\r\nMax-Forwards: 1\r\n",
 		method, target, dialog.localPort, via)
-	fmt.Fprintf(&packet, "From: <sip:mediaqa@127.0.0.1>;tag=%s\r\nTo: %s\r\nCall-ID: %s\r\nCSeq: %d %s\r\n",
-		dialog.from, to, dialog.id, seq, method)
-	fmt.Fprintf(&packet, "Contact: <sip:mediaqa@127.0.0.1:%d>\r\n", dialog.localPort)
+	fmt.Fprintf(&packet, "From: <%s>;tag=%s\r\nTo: %s\r\nCall-ID: %s\r\nCSeq: %d %s\r\nContact: <%s>\r\n",
+		from, dialog.from, to, dialog.id, seq, method, contact)
+	if method == "INVITE" && dialog.protected != nil {
+		packet.WriteString(dialog.protected.initialHeader())
+	}
 	if method == "INVITE" && dialog.stationCode != "" {
 		fmt.Fprintf(&packet, "X-Poutine-Station: %s\r\n", dialog.stationCode)
 	}
@@ -159,19 +231,26 @@ func (dialog *sipDialog) request(method, target, via string, seq int, to, body s
 	return []byte(packet.String())
 }
 
-func (dialog *sipDialog) matches(reply sipReply, method, via string, seq int) bool {
+func (dialog *Dialog) matches(reply sipReply, method, via string, seq int) bool {
 	sequence := strings.Fields(reply.one("cseq"))
 	return reply.one("call-id") == dialog.id && parameter(reply.one("from"), "tag") == dialog.from &&
 		parameter(reply.one("via"), "branch") == via && len(sequence) == 2 &&
-		sequence[0] == strconv.Itoa(seq) && sequence[1] == method
+		sequence[0] == strconv.Itoa(seq) && sequence[1] == method &&
+		(dialog.protected == nil || dialog.protected.matchesReply(dialog, reply, method, via))
 }
 
-func (dialog *sipDialog) exchange(ctx context.Context, method, via string, seq int, packet []byte, timeout time.Duration) (sipReply, error) {
+func (dialog *Dialog) retransmittedAnswer(reply sipReply) bool {
+	return reply.code == 200 && dialog.matches(reply, "INVITE", dialog.inviteBranch, 1) &&
+		parameter(reply.one("to"), "tag") == parameter(dialog.remoteTo, "tag") &&
+		(dialog.protected == nil || (len(dialog.ack) != 0 && dialog.protected.replaysInvite(reply)))
+}
+
+func (dialog *Dialog) exchange(ctx context.Context, method, via string, seq int, packet []byte, timeout time.Duration) (sipReply, error) {
 	deadline := until(ctx, timeout)
 	if err := dialog.conn.SetWriteDeadline(deadline); err != nil {
 		return sipReply{}, err
 	}
-	if _, err := dialog.send(packet); err != nil {
+	if _, err := dialog.sendForContext(ctx, packet); err != nil {
 		return sipReply{}, err
 	}
 	retransmit, delay := time.Now().Add(500*time.Millisecond), 500*time.Millisecond
@@ -185,9 +264,12 @@ func (dialog *sipDialog) exchange(ctx context.Context, method, via string, seq i
 			return sipReply{}, err
 		}
 		count, fromSwitch, err := dialog.receive(buffer)
+		if dialog.protected != nil && ctx.Err() != nil {
+			return sipReply{}, ctx.Err()
+		}
 		if err != nil {
 			if errors.Is(err, os.ErrDeadlineExceeded) && time.Now().Before(deadline) {
-				if _, err := dialog.send(packet); err != nil {
+				if _, err := dialog.sendForContext(ctx, packet); err != nil {
 					return sipReply{}, err
 				}
 				delay = min(delay*2, time.Second)
@@ -208,14 +290,23 @@ func (dialog *sipDialog) exchange(ctx context.Context, method, via string, seq i
 		if !valid {
 			if strings.HasPrefix(string(buffer[:count]), "BYE ") {
 				remoteBye++
+				if method == "BYE" {
+					packet, mismatch := dialog.remoteByeReply(buffer[:count])
+					if mismatch == "" {
+						if _, err := dialog.sendForContext(ctx, packet); err != nil {
+							return sipReply{}, err
+						}
+						dialog.finished = true
+						return sipReply{}, errPeerBye
+					}
+				}
 			} else {
 				malformed++
 			}
 			continue
 		}
-		if method == "BYE" && reply.code == 200 && dialog.matches(reply, "INVITE", dialog.inviteBranch, 1) &&
-			parameter(reply.one("to"), "tag") == parameter(dialog.remoteTo, "tag") {
-			if _, err := dialog.send(dialog.ack); err != nil {
+		if method == "BYE" && dialog.retransmittedAnswer(reply) {
+			if _, err := dialog.sendForContext(ctx, dialog.ack); err != nil {
 				return sipReply{}, err
 			}
 			continue
@@ -225,7 +316,15 @@ func (dialog *sipDialog) exchange(ctx context.Context, method, via string, seq i
 			continue
 		}
 		if reply.code >= 200 {
+			if dialog.protected != nil && ctx.Err() != nil {
+				return sipReply{}, ctx.Err()
+			}
 			return reply, nil
+		}
+		if dialog.protected != nil {
+			if err := dialog.protected.provisional(reply); err != nil {
+				return sipReply{}, err
+			}
 		}
 		provisional++
 		if method == "INVITE" {
@@ -243,7 +342,10 @@ func minTime(left, right time.Time) time.Time {
 	return right
 }
 
-func (dialog *sipDialog) acknowledgeInvite(reply sipReply) error {
+func (dialog *Dialog) acknowledgeInvite(ctx context.Context, reply sipReply) error {
+	if dialog.protected != nil {
+		return dialog.protected.acknowledge(ctx, dialog, reply)
+	}
 	to := reply.one("to")
 	if !safeHeader.MatchString(to) || !sipToken.MatchString(parameter(to, "tag")) {
 		return errors.New("SIP response did not establish a valid To tag")
@@ -268,16 +370,34 @@ func (dialog *sipDialog) acknowledgeInvite(reply sipReply) error {
 	return nil
 }
 
-func (dialog *sipDialog) establish(ctx context.Context, rtpPort int) (int, error) {
+func (dialog *Dialog) Establish(ctx context.Context, rtpPort int) (int, error) {
+	switch Target(dialog.initialTarget) {
+	case Echo, Park, Admission:
+	case Station:
+		if dialog.stationCode == "" {
+			return 0, errors.New("fixed station requires a one-use code")
+		}
+	default:
+		if dialog.protected == nil || dialog.inviteSent {
+			return 0, errors.New("SIP target is outside the V2 fixtures")
+		}
+		if err := dialog.protected.begin(rtpPort); err != nil {
+			return 0, err
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
 	const sdpPrefix = "v=0\r\no=mediaqa 1 1 IN IP4 127.0.0.1\r\ns=V2 loopback audio\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\n"
 	sdp := sdpPrefix + fmt.Sprintf("m=audio %d RTP/AVP 0\r\na=rtpmap:0 PCMU/8000\r\na=ptime:20\r\na=sendrecv\r\n", rtpPort)
 	dialog.inviteSent = true
-	reply, err := dialog.exchange(ctx, "INVITE", dialog.inviteBranch, 1,
-		dialog.request("INVITE", dialog.initialTarget, dialog.inviteBranch, 1, "<"+dialog.initialTarget+">", sdp), 3*time.Second)
+	packet := dialog.request("INVITE", dialog.initialTarget, dialog.inviteBranch, 1, "<"+dialog.initialTarget+">", sdp)
+	dialog.stationCode = ""
+	reply, err := dialog.exchange(ctx, "INVITE", dialog.inviteBranch, 1, packet, 3*time.Second)
 	if err != nil {
 		return 0, fmt.Errorf("SIP INVITE: %w", err)
 	}
-	if err := dialog.acknowledgeInvite(reply); err != nil {
+	if err := dialog.acknowledgeInvite(ctx, reply); err != nil {
 		return 0, fmt.Errorf("SIP ACK: %w", err)
 	}
 	if reply.code != 200 {
@@ -287,15 +407,38 @@ func (dialog *sipDialog) establish(ctx context.Context, rtpPort int) (int, error
 	if !strings.EqualFold(strings.TrimSpace(mediaType), "application/sdp") {
 		return 0, errors.New("SIP answer did not provide SDP")
 	}
-	return mediaPort(reply.body)
+	peerPort, err := mediaPort(reply.body)
+	if dialog.protected != nil && ctx.Err() != nil {
+		return 0, ctx.Err()
+	}
+	if err == nil && dialog.stationMedia != nil {
+		dialog.stationMedia.localRTP, dialog.stationMedia.peerRTP = rtpPort, peerPort
+	}
+	return peerPort, err
 }
 
-func (dialog *sipDialog) terminate(ctx context.Context) error {
+func (dialog *Dialog) Terminate(ctx context.Context) error {
+	return dialog.terminate(ctx, true)
+}
+
+// TerminateConfirmed requires a final response to this endpoint's BYE.
+// A crossed BYE can close the dialog but does not prove that response.
+func (dialog *Dialog) TerminateConfirmed(ctx context.Context) error {
+	return dialog.terminate(ctx, false)
+}
+
+func (dialog *Dialog) terminate(ctx context.Context, acceptPeerBye bool) error {
+	if dialog.protected != nil && (len(dialog.ack) == 0 || dialog.finished) {
+		return errors.New("protected station dialog is unavailable")
+	}
 	if dialog.byeBranch == "" {
 		dialog.byeBranch = branch()
 	}
 	reply, err := dialog.exchange(ctx, "BYE", dialog.byeBranch, 2,
 		dialog.request("BYE", dialog.target, dialog.byeBranch, 2, dialog.remoteTo, ""), 7*time.Second)
+	if acceptPeerBye && errors.Is(err, errPeerBye) {
+		return nil
+	}
 	if err != nil {
 		return fmt.Errorf("SIP BYE: %w", err)
 	}
@@ -306,7 +449,10 @@ func (dialog *sipDialog) terminate(ctx context.Context) error {
 	return nil
 }
 
-func (dialog *sipDialog) remoteByeReply(raw []byte) ([]byte, string) {
+func (dialog *Dialog) remoteByeReply(raw []byte) ([]byte, string) {
+	if dialog.protected != nil {
+		return dialog.protected.remoteBye(dialog, raw)
+	}
 	line, message, valid := splitSIPMessage(raw)
 	target := fmt.Sprintf("sip:mediaqa@127.0.0.1:%d", dialog.localPort)
 	fields := strings.Fields(line)
@@ -337,19 +483,33 @@ func (dialog *sipDialog) remoteByeReply(raw []byte) ([]byte, string) {
 	return []byte(reply), ""
 }
 
-func (dialog *sipDialog) awaitRemoteBye(ctx context.Context) error {
-	if err := dialog.conn.SetDeadline(until(ctx, 48*time.Second)); err != nil {
+func (dialog *Dialog) AwaitRemoteBye(ctx context.Context) error {
+	deadline := until(ctx, 48*time.Second)
+	if err := dialog.conn.SetWriteDeadline(deadline); err != nil {
 		return err
 	}
 	buffer := make([]byte, 8192)
 	var requests, untrusted int
 	lastMismatch := "none"
-	for range 64 {
+	for packets := 0; packets < 64 && time.Now().Before(deadline); {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err := dialog.conn.SetReadDeadline(minTime(deadline, time.Now().Add(150*time.Millisecond))); err != nil {
+			return err
+		}
 		count, fromSwitch, err := dialog.receive(buffer)
+		if dialog.protected != nil && ctx.Err() != nil {
+			return ctx.Err()
+		}
 		if err != nil {
+			if errors.Is(err, os.ErrDeadlineExceeded) && ctx.Err() == nil {
+				continue
+			}
 			return fmt.Errorf("waiting for a switch BYE (BYE requests=%d, other sources=%d, last mismatch=%s): %w",
 				requests, untrusted, lastMismatch, err)
 		}
+		packets++
 		if !fromSwitch {
 			untrusted++
 			continue
@@ -361,16 +521,25 @@ func (dialog *sipDialog) awaitRemoteBye(ctx context.Context) error {
 				lastMismatch = mismatch
 				continue
 			}
-			if _, err := dialog.send(packet); err != nil {
+			if _, err := dialog.sendForContext(ctx, packet); err != nil {
 				return err
 			}
 			dialog.finished = true
 			return nil
 		}
+		if dialog.stationMedia != nil {
+			if packet, handled := dialog.remoteMediaReply(buffer[:count]); handled {
+				if packet != nil {
+					if _, err := dialog.send(packet); err != nil {
+						return err
+					}
+				}
+				continue
+			}
+		}
 		reply, valid := parseReply(buffer[:count])
-		if valid && reply.code == 200 && dialog.matches(reply, "INVITE", dialog.inviteBranch, 1) &&
-			parameter(reply.one("to"), "tag") == parameter(dialog.remoteTo, "tag") {
-			if _, err := dialog.send(dialog.ack); err != nil {
+		if valid && dialog.retransmittedAnswer(reply) {
+			if _, err := dialog.sendForContext(ctx, dialog.ack); err != nil {
 				return err
 			}
 		}
@@ -378,7 +547,7 @@ func (dialog *sipDialog) awaitRemoteBye(ctx context.Context) error {
 	return errors.New("no matching loopback BYE within the bounded park receive window")
 }
 
-func (dialog *sipDialog) cleanup(ctx context.Context) {
+func (dialog *Dialog) Cleanup(ctx context.Context) {
 	if !dialog.inviteSent || dialog.finished {
 		return
 	}
@@ -387,7 +556,7 @@ func (dialog *sipDialog) cleanup(ctx context.Context) {
 	_ = dialog.conn.SetDeadline(until(ctx, 2*time.Second))
 	if dialog.remoteTo != "" {
 		_, _ = dialog.send(dialog.ack)
-		_ = dialog.terminate(ctx)
+		_ = dialog.Terminate(ctx)
 		return
 	}
 	_, _ = dialog.send(dialog.request("CANCEL", dialog.initialTarget, dialog.inviteBranch, 1, "<"+dialog.initialTarget+">", ""))
@@ -402,9 +571,9 @@ func (dialog *sipDialog) cleanup(ctx context.Context) {
 		}
 		reply, valid := parseReply(buffer[:count])
 		if valid && reply.code >= 200 && dialog.matches(reply, "INVITE", dialog.inviteBranch, 1) {
-			_ = dialog.acknowledgeInvite(reply)
+			_ = dialog.acknowledgeInvite(ctx, reply)
 			if dialog.remoteTo != "" {
-				_ = dialog.terminate(ctx)
+				_ = dialog.Terminate(ctx)
 			}
 			return
 		}

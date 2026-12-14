@@ -19,7 +19,7 @@ var (
 )
 
 const (
-	interactionFields = `id, queue_id, subject, state, revision, offer_expires_at, voice_deadline, voice_can_answer, voice_end_pending`
+	interactionFields = `id, queue_id, subject, state, revision, offer_expires_at, voice_deadline, voice_can_answer, voice_end_pending, voice_browser_media, work_kind`
 	maxLiveWork       = 1000
 	matchBatch        = 16
 )
@@ -41,6 +41,7 @@ type Interaction struct {
 	VoiceCanAnswer       bool         `json:"voiceCanAnswer,omitempty"`
 	VoiceConnectDeadline *time.Time   `json:"voiceConnectDeadline,omitempty"`
 	VoiceEndPending      bool         `json:"voiceEndPending,omitempty"`
+	VoiceMediaMode       string       `json:"voiceMediaMode,omitempty"`
 	voiceDeadline        *time.Time
 }
 
@@ -50,15 +51,25 @@ type AdminSnapshot struct {
 }
 
 type AgentSnapshot struct {
-	Available    bool          `json:"available"`
-	Work         *Interaction  `json:"work"`
-	Dispositions []Disposition `json:"dispositions,omitempty"`
+	Available        bool             `json:"available"`
+	Work             *Interaction     `json:"work"`
+	CallbackOffer    *Interaction     `json:"callbackOffer,omitempty"`
+	CallbackReserved bool             `json:"callbackReserved,omitempty"`
+	Dispositions     []Disposition    `json:"dispositions,omitempty"`
+	VoiceWithdrawal  *VoiceWithdrawal `json:"voiceWithdrawal,omitempty"`
+}
+
+type VoiceWithdrawal struct {
+	InteractionID string `json:"interactionId"`
+	Revision      int64  `json:"revision"`
+	Reason        string `json:"reason"`
 }
 
 type Store struct {
-	db              *sql.DB
-	matcher         CandidateMatcher
-	requiresMatcher bool
+	db                     *sql.DB
+	matcher                CandidateMatcher
+	requiresMatcher        bool
+	promotedBrowserIntents bool
 }
 
 func New(db *sql.DB) *Store { return &Store{db: db} }
@@ -100,8 +111,10 @@ type scanner interface{ Scan(...any) error }
 func scanInteraction(row scanner, additional ...any) (Interaction, error) {
 	var interaction Interaction
 	var expires, voiceDeadline sql.NullTime
+	var browserMedia bool
+	var kind string
 	fields := []any{&interaction.ID, &interaction.QueueID, &interaction.Subject, &interaction.State, &interaction.Revision,
-		&expires, &voiceDeadline, &interaction.VoiceCanAnswer, &interaction.VoiceEndPending}
+		&expires, &voiceDeadline, &interaction.VoiceCanAnswer, &interaction.VoiceEndPending, &browserMedia, &kind}
 	err := row.Scan(append(fields, additional...)...)
 	if expires.Valid {
 		instant := expires.Time.UTC()
@@ -114,6 +127,12 @@ func scanInteraction(row scanner, additional ...any) (Interaction, error) {
 		if interaction.State == "connecting" {
 			interaction.VoiceConnectDeadline = &instant
 		}
+	}
+	if browserMedia {
+		interaction.VoiceMediaMode = "browser"
+	}
+	if kind == "voicemail" || kind == "callback" {
+		interaction.Channel = kind
 	}
 	return interaction, err
 }
@@ -171,20 +190,23 @@ func (s *Store) Enqueue(ctx context.Context, tenant, queueID, externalID, subjec
 	if !uuidPattern.MatchString(queueID) {
 		return Interaction{}, ErrNotFound
 	}
-	if !validText(externalID, 128) || !validText(subject, 256) {
+	if !validText(externalID, 128) || !validText(subject, 256) || strings.HasPrefix(strings.ToLower(externalID), "voicemail:") ||
+		strings.HasPrefix(strings.ToLower(externalID), "callback:") {
 		return Interaction{}, ErrConflict
 	}
 	return InTenant(ctx, s.db, tenant, func(tx *sql.Tx) (Interaction, error) {
-		return enqueue(ctx, tx, tenant, queueID, externalID, subject, nil, false)
+		return enqueue(ctx, tx, tenant, queueID, externalID, subject, nil, false, false, "standard")
 	})
 }
 
-func enqueue(ctx context.Context, tx *sql.Tx, tenant, queueID, externalID, subject string, deadline *time.Time, voiceCanAnswer bool) (Interaction, error) {
+func enqueue(ctx context.Context, tx *sql.Tx, tenant, queueID, externalID, subject string, deadline *time.Time, voiceCanAnswer, browserMedia bool, kind string) (Interaction, error) {
 	existing, err := scanInteraction(tx.QueryRowContext(ctx, `SELECT `+interactionFields+`
 		FROM v2_routing.interactions WHERE tenant_id = $1 AND external_id = $2`, tenant, externalID))
 	if err == nil {
 		if !strings.EqualFold(existing.QueueID, queueID) || existing.Subject != subject ||
-			existing.VoiceCanAnswer != voiceCanAnswer || (existing.voiceDeadline == nil) != (deadline == nil) ||
+			(existing.Channel == "voicemail") != (kind == "voicemail") ||
+			existing.VoiceCanAnswer != voiceCanAnswer || (existing.VoiceMediaMode == "browser") != browserMedia ||
+			(existing.voiceDeadline == nil) != (deadline == nil) ||
 			(deadline != nil && !existing.voiceDeadline.Equal(*deadline)) {
 			return Interaction{}, ErrConflict
 		}
@@ -201,9 +223,10 @@ func enqueue(ctx context.Context, tx *sql.Tx, tenant, queueID, externalID, subje
 	if count >= maxLiveWork {
 		return Interaction{}, ErrConflict
 	}
-	item, err := scanInteraction(tx.QueryRowContext(ctx, `INSERT INTO v2_routing.interactions (tenant_id, queue_id, external_id, subject, voice_deadline, voice_can_answer)
-		SELECT tenant_id, id, $3, $4, $5, $6 FROM v2_routing.queues WHERE tenant_id = $1 AND id = $2
-		RETURNING `+interactionFields, tenant, queueID, externalID, subject, deadline, voiceCanAnswer))
+	item, err := scanInteraction(tx.QueryRowContext(ctx, `INSERT INTO v2_routing.interactions (tenant_id, queue_id, external_id, subject,
+		voice_deadline, voice_can_answer, voice_browser_media,work_kind)
+	SELECT tenant_id, id, $3, $4, $5, $6, $7,$8 FROM v2_routing.queues WHERE tenant_id = $1 AND id = $2
+	RETURNING `+interactionFields, tenant, queueID, externalID, subject, deadline, voiceCanAnswer, browserMedia, kind))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Interaction{}, ErrNotFound
 	}
@@ -234,7 +257,8 @@ func (s *Store) Admin(ctx context.Context, tenant string) (AdminSnapshot, error)
 		if err := queues.Err(); err != nil {
 			return out, err
 		}
-		interactions, err := tx.QueryContext(ctx, `SELECT i.id,i.queue_id,i.subject,i.state,i.revision,i.offer_expires_at,i.voice_deadline,i.voice_can_answer,i.voice_end_pending,c.disposition_id,c.disposition_label
+		interactions, err := tx.QueryContext(ctx, `SELECT i.id,i.queue_id,i.subject,i.state,i.revision,i.offer_expires_at,
+			i.voice_deadline,i.voice_can_answer,i.voice_end_pending,i.voice_browser_media,i.work_kind,c.disposition_id,c.disposition_label
 			FROM v2_routing.interactions AS i LEFT JOIN v2_routing.completion_receipts AS c
 			ON c.tenant_id=i.tenant_id AND c.interaction_id=i.id AND i.state='completed'
 			WHERE i.tenant_id = $1 ORDER BY i.enqueued_at DESC, i.id DESC LIMIT 200`, tenant)
@@ -258,6 +282,15 @@ func (s *Store) Admin(ctx context.Context, tenant string) (AdminSnapshot, error)
 }
 
 func expireOffers(ctx context.Context, tx *sql.Tx, tenant string) error {
+	if err := ExpireVoicemail(ctx, tx, tenant); err != nil {
+		return err
+	}
+	if err := expireCallbackOffers(ctx, tx, tenant); err != nil {
+		return err
+	}
+	if err := expireCallbackReservations(ctx, tx, tenant); err != nil {
+		return err
+	}
 	_, err := tx.ExecContext(ctx, `WITH due AS (
 		SELECT id, assigned_agent_id FROM v2_routing.interactions
 		WHERE tenant_id = $1 AND state = 'offered' AND voice_deadline IS NULL AND offer_expires_at <= clock_timestamp()
@@ -286,13 +319,23 @@ func agentSnapshot(ctx context.Context, tx *sql.Tx, tenant, agentID string) (Age
 	if err != nil {
 		return out, err
 	}
-	item, err := scanInteraction(tx.QueryRowContext(ctx, `SELECT `+interactionFields+` FROM v2_routing.interactions
-		WHERE tenant_id = $1 AND assigned_agent_id = $2 AND state IN ('offered', 'connecting', 'active', 'wrap_up')
-		AND (offer_expires_at IS NULL OR offer_expires_at > clock_timestamp())`, tenant, agentID))
+	item, err := scanInteraction(tx.QueryRowContext(ctx, `SELECT `+interactionFields+` FROM v2_routing.interactions AS i
+		WHERE tenant_id = $1 AND assigned_agent_id = $2 AND state IN `+occupiedStates+`
+		AND (offer_expires_at IS NULL OR offer_expires_at > clock_timestamp())
+		AND (i.state<>'offered' OR `+voicemailRouteLive+`)
+		AND (i.state<>'callback_offered' OR (`+callbackOfferLive+` AND `+callbackOfferOwner+`))`, tenant, agentID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return out, nil
 	}
 	if err == nil {
+		if item.State == "callback_reserved" || item.State == "callback_active" || item.State == "callback_wrap_up" {
+			out.CallbackReserved = true
+			return out, nil
+		}
+		if item.State == "callback_offered" {
+			out.CallbackOffer = &item
+			return out, nil
+		}
 		out.Work = &item
 		if item.State == "wrap_up" {
 			out.Dispositions, err = dispositionOptions(ctx, tx, tenant, item.QueueID)
@@ -302,14 +345,40 @@ func agentSnapshot(ctx context.Context, tx *sql.Tx, tenant, agentID string) (Age
 }
 
 func (s *Store) Agent(ctx context.Context, tenant, agentID string) (AgentSnapshot, error) {
-	if !uuidPattern.MatchString(agentID) {
+	return s.AgentWithVoiceWithdrawal(ctx, tenant, agentID, "")
+}
+
+func (s *Store) AgentWithVoiceWithdrawal(ctx context.Context, tenant, agentID, voiceID string) (AgentSnapshot, error) {
+	if !uuidPattern.MatchString(agentID) || (voiceID != "" && !uuidPattern.MatchString(voiceID)) {
 		return AgentSnapshot{}, ErrNotFound
 	}
 	return InTenant(ctx, s.db, tenant, func(tx *sql.Tx) (AgentSnapshot, error) {
 		if err := expireOffers(ctx, tx, tenant); err != nil {
 			return AgentSnapshot{}, err
 		}
-		return agentSnapshot(ctx, tx, tenant, agentID)
+		snapshot, err := agentSnapshot(ctx, tx, tenant, agentID)
+		if err != nil || voiceID == "" {
+			return snapshot, err
+		}
+		var notice VoiceWithdrawal
+		err = tx.QueryRowContext(ctx, `SELECT i.id,i.revision,
+			CASE e.event_kind WHEN 'interaction.abandoned' THEN 'caller_ended'
+			                  WHEN 'interaction.voice_timed_out' THEN 'timed_out' ELSE 'unavailable' END
+			FROM v2_routing.interactions i JOIN v2_routing.outbox e
+			  ON e.tenant_id=i.tenant_id AND e.interaction_id=i.id AND e.revision=i.revision
+			WHERE i.tenant_id=$1 AND i.id=$2 AND e.agent_id=$3 AND i.voice_deadline IS NOT NULL
+			  AND e.occurred_at > clock_timestamp()-interval '2 minutes'
+			  AND ((i.state='abandoned' AND e.event_kind='interaction.abandoned')
+			    OR (i.state='voice_timed_out' AND e.event_kind='interaction.voice_timed_out')
+			    OR (i.state='interrupted' AND e.event_kind IN ('interaction.interrupted','interaction.voice_end_unknown','interaction.voice_connect_failed')))`,
+			tenant, voiceID, agentID).Scan(&notice.InteractionID, &notice.Revision, &notice.Reason)
+		if errors.Is(err, sql.ErrNoRows) {
+			return snapshot, nil
+		}
+		if err == nil {
+			snapshot.VoiceWithdrawal = &notice
+		}
+		return snapshot, err
 	})
 }
 
@@ -328,13 +397,21 @@ func (s *Store) SetAvailable(ctx context.Context, tenant, agentID string, availa
 			THEN clock_timestamp() ELSE v2_routing.agent_state.idle_since END`, tenant, agentID, available); err != nil {
 			return AgentSnapshot{}, err
 		}
+		if !available {
+			if err := expireCallbackOffers(ctx, tx, tenant); err != nil {
+				return AgentSnapshot{}, err
+			}
+			if err := expireCallbackReservations(ctx, tx, tenant); err != nil {
+				return AgentSnapshot{}, err
+			}
+		}
 		return agentSnapshot(ctx, tx, tenant, agentID)
 	})
 }
 
 func matchOne(ctx context.Context, tx *sql.Tx, tenant string) (bool, error) {
-	var interactionID, agentID string
-	err := tx.QueryRowContext(ctx, `SELECT i.id, candidate.agent_id FROM v2_routing.interactions AS i
+	var offer preparedOffer
+	err := tx.QueryRowContext(ctx, `SELECT i.id,i.queue_id,i.revision,candidate.agent_id FROM v2_routing.interactions AS i
 		JOIN LATERAL (
 			SELECT a.agent_id FROM v2_routing.queue_members AS m
 			JOIN v2_routing.agent_state AS a ON a.tenant_id = m.tenant_id AND a.agent_id = m.agent_id
@@ -342,28 +419,18 @@ func matchOne(ctx context.Context, tx *sql.Tx, tenant string) (bool, error) {
 			WHERE m.tenant_id = i.tenant_id AND m.queue_id = i.queue_id AND a.available AND u.active AND u.role = 'agent'
 			AND NOT EXISTS (SELECT FROM v2_routing.interactions AS current_work
 				WHERE current_work.tenant_id = a.tenant_id AND current_work.assigned_agent_id = a.agent_id
-				AND current_work.state IN ('offered', 'connecting', 'active', 'wrap_up'))
+				AND current_work.state IN `+occupiedStates+`)
 			ORDER BY a.idle_since, a.agent_id LIMIT 1
 		) AS candidate ON TRUE
-		WHERE i.tenant_id = $1 AND i.state = 'pending' AND `+voiceRouteLive+`
-		ORDER BY i.enqueued_at, i.id LIMIT 1`, tenant).Scan(&interactionID, &agentID)
+		WHERE i.tenant_id = $1 AND `+matchableWork+`
+		ORDER BY `+matchRank+` LIMIT 1`, tenant).Scan(&offer.interaction, &offer.queue, &offer.revision, &offer.agent)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	item, err := scanInteraction(tx.QueryRowContext(ctx, `UPDATE v2_routing.interactions AS i SET state = 'offered',
-		assigned_agent_id = $3, offer_expires_at = least(voice_deadline, clock_timestamp() + interval '30 seconds'), revision = revision + 1
-		WHERE tenant_id = $1 AND id = $2 AND state = 'pending' AND `+voiceRouteLive+`
-		RETURNING `+interactionFields, tenant, interactionID, agentID))
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	return true, appendEvent(ctx, tx, tenant, item, "offer.created", agentID)
+	return commitCandidate(ctx, tx, tenant, offer)
 }
 
 func (s *Store) Next(ctx context.Context, tenant, agentID string) (AgentSnapshot, error) {
@@ -389,7 +456,7 @@ func (s *Store) Next(ctx context.Context, tenant, agentID string) (AgentSnapshot
 				return AgentSnapshot{}, err
 			}
 			for _, offer := range offers {
-				if err := commitCandidate(ctx, tx, tenant, offer); err != nil {
+				if _, err := commitCandidate(ctx, tx, tenant, offer); err != nil {
 					return AgentSnapshot{}, err
 				}
 			}
@@ -438,13 +505,15 @@ func (s *Store) transition(ctx context.Context, tenant, agentID, id, action stri
 		if err != nil {
 			return AgentSnapshot{}, err
 		}
-		var owns bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT FROM v2_routing.interactions
-			WHERE tenant_id = $1 AND id = $2 AND assigned_agent_id = $3)`, tenant, id, agentID).Scan(&owns); err != nil {
+		var kind string
+		if err := tx.QueryRowContext(ctx, `SELECT work_kind FROM v2_routing.interactions
+			WHERE tenant_id = $1 AND id = $2 AND assigned_agent_id = $3`, tenant, id, agentID).Scan(&kind); errors.Is(err, sql.ErrNoRows) {
+			return AgentSnapshot{}, ErrNotFound
+		} else if err != nil {
 			return AgentSnapshot{}, err
 		}
-		if !owns {
-			return AgentSnapshot{}, ErrNotFound
+		if kind == "callback" {
+			return AgentSnapshot{}, ErrConflict
 		}
 		if completion.requestID != "" {
 			replayed, err := completionReplayed(ctx, tx, tenant, agentID, id, revision, completion)
@@ -455,12 +524,13 @@ func (s *Store) transition(ctx context.Context, tenant, agentID, id, action stri
 				return snapshot, nil
 			}
 		}
-		item, err := scanInteraction(tx.QueryRowContext(ctx, `UPDATE v2_routing.interactions
+		item, err := scanInteraction(tx.QueryRowContext(ctx, `UPDATE v2_routing.interactions AS i
 			SET state = $6, assigned_agent_id = CASE WHEN $6 = 'pending' THEN NULL ELSE assigned_agent_id END,
 			    offer_expires_at = NULL, revision = revision + 1
 			WHERE tenant_id = $1 AND id = $2 AND assigned_agent_id = $3 AND revision = $4 AND state = $5
 			  AND (voice_deadline IS NULL OR $6 = 'completed')
-			  AND (offer_expires_at IS NULL OR offer_expires_at > clock_timestamp()) RETURNING `+interactionFields,
+			  AND (offer_expires_at IS NULL OR offer_expires_at > clock_timestamp())
+			  AND (i.state<>'offered' OR `+voicemailRouteLive+`) RETURNING `+interactionFields,
 			tenant, id, agentID, revision, change.from, change.to))
 		if errors.Is(err, sql.ErrNoRows) {
 			return AgentSnapshot{}, ErrConflict

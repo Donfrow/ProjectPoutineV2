@@ -285,6 +285,15 @@ func (s *Store) Save(ctx context.Context, tenant, actor, id string, expectedHead
 }
 
 func (s *Store) Publish(ctx context.Context, tenant, actor, id string, expectedHead, expectedActive int64) (Detail, error) {
+	return s.publish(ctx, tenant, actor, id, expectedHead, expectedActive, workflow.ValidateSynthetic)
+}
+
+func (s *Store) PublishVoice(ctx context.Context, tenant, actor, id string, expectedHead, expectedActive int64) (Detail, error) {
+	return s.publish(ctx, tenant, actor, id, expectedHead, expectedActive, workflow.ValidateVoiceGraph)
+}
+
+func (s *Store) publish(ctx context.Context, tenant, actor, id string, expectedHead, expectedActive int64,
+	validate func(workflow.Graph) []workflow.Issue) (Detail, error) {
 	return tenantTx(ctx, s.db, tenant, false, func(tx *sql.Tx) (Detail, error) {
 		summary, err := findSummary(ctx, tx, tenant, id, true)
 		if err != nil {
@@ -297,6 +306,13 @@ func (s *Store) Publish(ctx context.Context, tenant, actor, id string, expectedH
 		if err == nil {
 			if publication.Previous != expectedActive {
 				return Detail{}, ErrConflict
+			}
+			item, err := loadRevision(ctx, tx, tenant, id, expectedHead)
+			if err != nil {
+				return Detail{}, err
+			}
+			if issues := validate(item.Graph); len(issues) != 0 {
+				return Detail{}, &InvalidGraph{Issues: issues}
 			}
 			response, err := detail(ctx, tx, tenant, summary)
 			response.Publication = &publication
@@ -312,8 +328,11 @@ func (s *Store) Publish(ctx context.Context, tenant, actor, id string, expectedH
 		if err != nil {
 			return Detail{}, err
 		}
-		if issues := workflow.ValidateSynthetic(item.Graph); len(issues) != 0 {
+		if issues := validate(item.Graph); len(issues) != 0 {
 			return Detail{}, &InvalidGraph{Issues: issues}
+		}
+		if err := checkVoiceQueueTargets(ctx, tx, tenant, workflow.VoiceQueueTargets(item.Graph)); err != nil {
+			return Detail{}, err
 		}
 		err = tx.QueryRowContext(ctx, `INSERT INTO v2_workflow.publications
 			(tenant_id,workflow_id,number,previous,author_id) VALUES ($1,$2,$3,$4,$5)
@@ -330,4 +349,50 @@ func (s *Store) Publish(ctx context.Context, tenant, actor, id string, expectedH
 		response.Publication = &publication
 		return response, err
 	})
+}
+
+func checkVoiceQueueTargets(ctx context.Context, tx *sql.Tx, tenant string, targets []workflow.QueueTarget) error {
+	if len(targets) == 0 {
+		return nil
+	}
+	queueIDs := make([]string, 0, len(targets))
+	for _, target := range targets {
+		queueIDs = append(queueIDs, target.QueueID)
+	}
+	encoded, err := json.Marshal(queueIDs)
+	if err != nil {
+		return err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT q.id::text FROM v2_routing.queues q
+		WHERE q.tenant_id=$1 AND q.id IN (SELECT id::uuid FROM jsonb_array_elements_text($2::jsonb) AS refs(id))`,
+		tenant, string(encoded))
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	owned := make(map[string]bool)
+	for rows.Next() {
+		var queueID string
+		if err := rows.Scan(&queueID); err != nil {
+			return err
+		}
+		owned[queueID] = true
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	var issues []workflow.Issue
+	for _, target := range targets {
+		if !owned[target.QueueID] {
+			issues = append(issues, workflow.Issue{Code: target.Kind + "_queue_unavailable", NodeID: target.NodeID, Field: "config.queueId",
+				Message: "Choose a queue in this tenant."})
+			if len(issues) == 64 {
+				break
+			}
+		}
+	}
+	if len(issues) > 0 {
+		return &InvalidGraph{Issues: issues}
+	}
+	return nil
 }

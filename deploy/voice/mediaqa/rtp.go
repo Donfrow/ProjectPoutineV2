@@ -9,53 +9,14 @@ import (
 	"fmt"
 	"net"
 	"os"
-	"slices"
-	"strconv"
-	"strings"
 	"time"
 )
 
 const (
-	firstSwitchRTP = 16384
-	lastSwitchRTP  = 16407
-	samplesPerRTP  = 160
-	probeFrames    = 30
-	minimumEcho    = 4
+	samplesPerRTP = 160
+	probeFrames   = 30
+	minimumEcho   = 4
 )
-
-func mediaPort(body string) (int, error) {
-	port, connectionFound := 0, false
-	for _, raw := range strings.Split(body, "\n") {
-		line := strings.TrimSpace(raw)
-		switch {
-		case strings.HasPrefix(line, "c="):
-			if !slices.Equal(strings.Fields(strings.TrimPrefix(line, "c=")), []string{"IN", "IP4", "127.0.0.1"}) {
-				return 0, errors.New("SIP answer offered a non-loopback media address")
-			}
-			connectionFound = true
-		case strings.HasPrefix(line, "m="):
-			parts := strings.Fields(strings.TrimPrefix(line, "m="))
-			if port != 0 || len(parts) < 4 || parts[0] != "audio" || parts[2] != "RTP/AVP" || !slices.Contains(parts[3:], "0") {
-				return 0, errors.New("SIP answer did not offer one PCMU audio stream")
-			}
-			value, err := strconv.Atoi(parts[1])
-			if err != nil || value < firstSwitchRTP || value > lastSwitchRTP || value%2 != 0 {
-				return 0, errors.New("SIP answer offered a media port outside the switch RTP fixture")
-			}
-			port = value
-		case strings.HasPrefix(line, "a=rtpmap:0 "):
-			if !strings.EqualFold(line, "a=rtpmap:0 PCMU/8000") && !strings.EqualFold(line, "a=rtpmap:0 PCMU/8000/1") {
-				return 0, errors.New("SIP answer mapped payload 0 away from PCMU")
-			}
-		case line == "a=inactive" || line == "a=sendonly" || line == "a=recvonly":
-			return 0, errors.New("SIP answer did not permit bidirectional media")
-		}
-	}
-	if !connectionFound || port == 0 {
-		return 0, errors.New("SIP answer did not include bounded loopback PCMU media")
-	}
-	return port, nil
-}
 
 type rtpFrame struct {
 	sequence  uint16

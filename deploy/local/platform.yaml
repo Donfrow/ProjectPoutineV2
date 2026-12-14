@@ -70,7 +70,7 @@ spec:
   template:
     metadata:
       labels: {app.kubernetes.io/name: platform-tenant, app.kubernetes.io/part-of: platform, projectpoutine.version: v2}
-      annotations: {projectpoutine.tls-generation: 'resolve-local-ca', projectpoutine.voice-tls-generation: 'resolve-voice-ca', projectpoutine.voice-media: 'v2'}
+      annotations: {projectpoutine.tls-generation: 'resolve-local-ca', projectpoutine.voice-tls-generation: 'resolve-voice-ca', projectpoutine.voice-media: 'v2', projectpoutine.browser-media: 'v1', projectpoutine.voice-transfer: 'v1', projectpoutine.browser-transfer: 'v1', projectpoutine.voice-workflow: 'v1', projectpoutine.voice-hold: 'v1', projectpoutine.voice-ivr: 'v1', projectpoutine.voice-voicemail: 'v1', projectpoutine.voice-callback: 'v1'}
     spec:
       automountServiceAccountToken: false
       enableServiceLinks: false
@@ -103,6 +103,9 @@ spec:
             - name: WORKFLOW_RUN_KEY
               valueFrom:
                 secretKeyRef: {name: platform-workflow-runs, key: key}
+            - name: VOICEMAIL_MEDIA_KEY
+              valueFrom:
+                secretKeyRef: {name: platform-voicemail-key, key: key}
             - name: CHAT_DB
               valueFrom:
                 secretKeyRef: {name: platform-chat-db, key: dsn}

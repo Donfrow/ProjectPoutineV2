@@ -131,7 +131,7 @@ spec:
   template:
     metadata:
       labels: {app.kubernetes.io/name: history-relay, app.kubernetes.io/part-of: routing-history, app.kubernetes.io/component: history-runtime, projectpoutine.version: v2}
-      annotations: {projectpoutine.voice-events: 'v3'}
+      annotations: {projectpoutine.voice-events: 'v5'}
     spec:
       automountServiceAccountToken: false
       enableServiceLinks: false
@@ -186,7 +186,7 @@ spec:
   template:
     metadata:
       labels: {app.kubernetes.io/name: history-projector, app.kubernetes.io/part-of: routing-history, app.kubernetes.io/component: history-runtime, projectpoutine.version: v2}
-      annotations: {projectpoutine.voice-events: 'v3'}
+      annotations: {projectpoutine.voice-events: 'v5'}
     spec:
       automountServiceAccountToken: false
       enableServiceLinks: false

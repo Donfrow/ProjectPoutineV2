@@ -9,6 +9,8 @@ import (
 	"os/signal"
 	"syscall"
 	"time"
+
+	"projectpoutinev2/internal/localsip"
 )
 
 func loopback(port int) *net.UDPAddr {
@@ -34,9 +36,9 @@ func runCall(ctx context.Context) (int, error) {
 		return 0, fmt.Errorf("open local RTP socket: %w", err)
 	}
 	defer rtp.Close()
-	dialog := newDialog(sip, echoURI)
-	defer dialog.cleanup(ctx)
-	port, err := dialog.establish(ctx, rtp.LocalAddr().(*net.UDPAddr).Port)
+	dialog := localsip.NewDialog(sip, localsip.Echo)
+	defer dialog.Cleanup(ctx)
+	port, err := dialog.Establish(ctx, rtp.LocalAddr().(*net.UDPAddr).Port)
 	if err != nil {
 		return 0, err
 	}
@@ -51,7 +53,7 @@ func runCall(ctx context.Context) (int, error) {
 		defer close(mediaDone)
 		stream.keepalive(byeCtx)
 	}()
-	err = dialog.terminate(ctx)
+	err = dialog.Terminate(ctx)
 	stopMedia()
 	<-mediaDone
 	if err != nil {
@@ -71,15 +73,15 @@ func runPark(ctx context.Context, admission, switchBye bool) error {
 		return fmt.Errorf("open local RTP socket: %w", err)
 	}
 	defer rtp.Close()
-	target, extension := parkURI, "7002"
+	target, extension := localsip.Park, "7002"
 	hold := 7 * time.Second
 	if admission {
-		target, extension = admissionURI, "7003"
+		target, extension = localsip.Admission, "7003"
 		hold = 12 * time.Second
 	}
-	dialog := newDialog(sip, target)
-	defer dialog.cleanup(ctx)
-	port, err := dialog.establish(ctx, rtp.LocalAddr().(*net.UDPAddr).Port)
+	dialog := localsip.NewDialog(sip, target)
+	defer dialog.Cleanup(ctx)
+	port, err := dialog.Establish(ctx, rtp.LocalAddr().(*net.UDPAddr).Port)
 	if err != nil {
 		return err
 	}
@@ -98,7 +100,7 @@ func runPark(ctx context.Context, admission, switchBye bool) error {
 		<-mediaDone
 	}()
 	if switchBye {
-		if err := dialog.awaitRemoteBye(ctx); err != nil {
+		if err := dialog.AwaitRemoteBye(ctx); err != nil {
 			return err
 		}
 		elapsed := time.Since(started)
@@ -116,7 +118,7 @@ func runPark(ctx context.Context, admission, switchBye bool) error {
 		return ctx.Err()
 	case <-open.C:
 	}
-	if err := dialog.terminate(ctx); err != nil {
+	if err := dialog.Terminate(ctx); err != nil {
 		return err
 	}
 	fmt.Printf("V2 loopback %s received a matched 200 reply to the client BYE.\n", extension)
@@ -152,6 +154,14 @@ func main() {
 		defer cancel()
 		if err := runBridgeFixture(ctx, mode); err != nil {
 			fmt.Fprintf(os.Stderr, "V2 loopback bridge QA: %v\n", err)
+			os.Exit(1)
+		}
+		return
+	case "browser-caller":
+		ctx, cancel := context.WithTimeout(root, 48*time.Second)
+		defer cancel()
+		if err := runBrowserCaller(ctx); err != nil {
+			fmt.Fprintf(os.Stderr, "V2 browser-microphone QA: %v\n", err)
 			os.Exit(1)
 		}
 		return

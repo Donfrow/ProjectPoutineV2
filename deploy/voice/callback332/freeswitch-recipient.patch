@@ -1,0 +1,358 @@
+diff --git a/src/freeswitch-bridge-guard.c b/src/freeswitch-bridge-guard.c
+index cedca34..7bf5072 100644
+--- a/src/freeswitch-bridge-guard.c
++++ b/src/freeswitch-bridge-guard.c
+@@ -38,7 +38,7 @@ SWITCH_DECLARE(int) switch_poutine_bridge_schedule(const char *agent, const char
+ 	if (protected || attempt) {
+ 		result = -1;
+ 		if (p && attempt && !strcmp(p->attempt, attempt) && p->bridge_requested && !p->bridge_scheduled &&
+-			p->bound && p->sent && !p->revoked && !cb_expired(p)) {
++			p->bound && p->sent && cb_recipient_ready(p) && !p->revoked && !cb_expired(p)) {
+ 			p->bridge_scheduled = 1;
+ 			result = 1;
+ 		}
+@@ -57,7 +57,7 @@ SWITCH_DECLARE(int) switch_poutine_bridge_enter(const char *agent, const char *r
+ 	p = cb_bridge_pair(agent, recipient, &protected);
+ 	if (protected) {
+ 		result = -1;
+-		if (p && p->bridge_scheduled && !p->bridge_entered) {
++		if (p && p->bridge_scheduled && !p->bridge_entered && cb_recipient_ready(p)) {
+ 			p->bridge_entered = 1;
+ 			result = 1;
+ 		}
+@@ -81,7 +81,7 @@ SWITCH_DECLARE(int) switch_poutine_bridge_wait_peer(switch_core_session_t *sessi
+ 
+ 	pthread_mutex_lock(&cb_lock);
+ 	p = cb_bridge_pair(agent, recipient, &protected);
+-	if (protected && (!p || !p->bridge_scheduled || p->bridge_entered || p->bridge_committed)) {
++	if (protected && (!p || !p->bridge_scheduled || p->bridge_entered || p->bridge_committed || !cb_recipient_ready(p))) {
+ 		result = -1;
+ 		goto done;
+ 	}
+@@ -131,7 +131,7 @@ SWITCH_DECLARE(int) switch_poutine_bridge_wait(const char *agent, const char *re
+ 	const struct timespec check = {0, 5000000};
+ 	pthread_mutex_lock(&cb_lock);
+ 	p = cb_bridge_pair(agent, recipient, &protected);
+-	if (!p || !p->bridge_entered || p->bridge_committed) goto done;
++	if (!p || !p->bridge_entered || p->bridge_committed || !cb_recipient_ready(p)) goto done;
+ 	if (p->bridge_blocked) {
+ 		p->bridge_status = "bridge-waiting";
+ 		until = cb_time(CLOCK_MONOTONIC) + 12 * CB_SECOND;
+@@ -168,7 +168,7 @@ SWITCH_DECLARE(int) switch_poutine_bridge_commit(const char *agent, const char *
+ 		int64_t mono = cb_time(CLOCK_MONOTONIC);
+ 		if (utc < 0 || mono < 0 || utc >= p->utc_cutoff || mono >= p->mono_cutoff) {
+ 			p->bridge_denial = "bridge-denied-expired";
+-		} else if (p->bound && p->sent && !p->post_clock) {
++		} else if (p->bound && p->sent && cb_recipient_ready(p) && !p->post_clock) {
+ 			p->bridge_committed = 1;
+ 			p->bridge_status = "bridge-committed";
+ 			memcpy(attempt, p->attempt, CB_UUID_SIZE);
+@@ -209,7 +209,7 @@ static const char *cb_bridge_request(const char *attempt, const char *mode)
+ 		result = "-ERR bridge-already-requested";
+ 		goto done;
+ 	}
+-	if (!p->bound || !p->sent || p->post_clock || p->revoked || cb_expired(p)) {
++	if (!p->bound || !p->sent || !cb_recipient_ready(p) || p->post_clock || p->revoked || cb_expired(p)) {
+ 		result = "-ERR bridge-denied";
+ 		goto done;
+ 	}
+diff --git a/src/freeswitch-guard.c b/src/freeswitch-guard.c
+index f158ee4..c02280e 100644
+--- a/src/freeswitch-guard.c
++++ b/src/freeswitch-guard.c
+@@ -2,6 +2,8 @@
+  * registration and revocation share the native channel state transition. */
+ #include <arpa/inet.h>
+ #include <errno.h>
++#include <limits.h>
++#include <openssl/evp.h>
+ #include <pthread.h>
+ #include <stdint.h>
+ #include <sys/socket.h>
+@@ -11,6 +13,10 @@
+ #define CB_UUID_SIZE 37
+ #define CB_BRANCH_SIZE 128
+ #define CB_SECOND 1000000LL
++#define CB_DIGEST_SIZE 32
++#define CB_PACKET_MAX 8192
++#define CB_IOV_MAX 64
++#define CB_CLOCK_TOLERANCE 2000LL
+ 
+ typedef struct {
+ 	char agent[CB_UUID_SIZE];
+@@ -19,6 +25,9 @@ typedef struct {
+ 	char branch[CB_BRANCH_SIZE];
+ 	unsigned int cseq;
+ 	int64_t utc_cutoff, mono_cutoff;
++	int64_t armed_utc, armed_mono, sent_utc, recipient_rx, recipient_utc;
++	unsigned char wire_digest[CB_DIGEST_SIZE];
++	int require_admission, recipient_admitted;
+ 	int blocked, post_clock, revoked, bound, attempted, sent;
+ 	const char *status;
+ 	int bridge_requested, bridge_scheduled, bridge_entered, bridge_committed, bridge_blocked;
+@@ -113,6 +122,43 @@ SWITCH_DECLARE(int) switch_poutine_callback_teardown_allowed(const char *call_id
+ 	return allowed;
+ }
+ 
++/* RFC 3261 token grammar, including the magic branch cookie. */
++static int cb_branch_token(const char *branch)
++{
++	static const char token[] = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-.!%*_+`'~";
++	size_t length;
++	if (!branch) return 0;
++	length = strnlen(branch, CB_BRANCH_SIZE);
++	return length >= 7 && length < CB_BRANCH_SIZE && !strncmp(branch, "z9hG4bK", 7) &&
++		strspn(branch, token) == length;
++}
++
++/* Only bounded, immutable iovecs owned by this synchronous send are hashed.
++ * Do all OpenSSL work before taking cb_lock. */
++static size_t cb_wire_digest(const struct msghdr *msg, unsigned char digest[CB_DIGEST_SIZE])
++{
++	EVP_MD_CTX *ctx;
++	size_t size = 0, i;
++	unsigned int length;
++	int ok;
++	if (!msg->msg_iov || !msg->msg_iovlen || msg->msg_iovlen > CB_IOV_MAX) return 0;
++	for (i = 0; i < msg->msg_iovlen; i++) {
++		size_t len = msg->msg_iov[i].iov_len;
++		if ((len && !msg->msg_iov[i].iov_base) || len > CB_PACKET_MAX - size) return 0;
++		size += len;
++	}
++	if (!size || !(ctx = EVP_MD_CTX_new())) return 0;
++	ok = EVP_DigestInit_ex(ctx, EVP_sha256(), NULL);
++	for (i = 0; ok && i < msg->msg_iovlen; i++) {
++		if (msg->msg_iov[i].iov_len) {
++			ok = EVP_DigestUpdate(ctx, msg->msg_iov[i].iov_base, msg->msg_iov[i].iov_len);
++		}
++	}
++	ok = ok && EVP_DigestFinal_ex(ctx, digest, &length) && length == CB_DIGEST_SIZE;
++	EVP_MD_CTX_free(ctx);
++	return ok ? size : 0;
++}
++
+ static int cb_socket(int fd, const struct msghdr *msg)
+ {
+ 	struct sockaddr_in src;
+@@ -132,7 +178,9 @@ SWITCH_DECLARE(int) switch_poutine_callback_send(const char *call_id, const char
+ {
+ 	cb_permit_t *p;
+ 	int result = -1, error = ECANCELED;
+-	int64_t until, now;
++	unsigned char digest[CB_DIGEST_SIZE];
++	size_t wire_size;
++	int64_t until, now, send_utc = -1;
+ 	const struct timespec check = {0, 5000000};
+ 	if (!cb_uuid(call_id) || !branch || strncmp(branch, "z9hG4bK", 7) || strlen(branch) >= CB_BRANCH_SIZE || !cseq || !cb_socket(fd, msg)) {
+ 		errno = ECANCELED;
+@@ -141,6 +189,19 @@ SWITCH_DECLARE(int) switch_poutine_callback_send(const char *call_id, const char
+ 	pthread_mutex_lock(&cb_lock);
+ 	p = cb_find(call_id, 1);
+ 	if (!p || !p->bound) goto deny;
++	if (p->require_admission) {
++		/* Permit slots are never evicted. Recheck all mutable state below. */
++		pthread_mutex_unlock(&cb_lock);
++		wire_size = cb_branch_token(branch) ? cb_wire_digest(msg, digest) : 0;
++		pthread_mutex_lock(&cb_lock);
++	} else {
++		wire_size = 0;
++	}
++	if (p->require_admission && (!wire_size ||
++		(p->attempted && memcmp(p->wire_digest, digest, sizeof(digest))))) {
++		p->status = "denied-digest";
++		goto deny;
++	}
+ 	if (p->blocked && !p->attempted) {
+ 		p->status = "waiting";
+ 		until = cb_time(CLOCK_MONOTONIC) + 12 * CB_SECOND;
+@@ -182,13 +243,25 @@ SWITCH_DECLARE(int) switch_poutine_callback_send(const char *call_id, const char
+ 			}
+ 		}
+ 	}
++	if (p->require_admission && !p->sent) {
++		send_utc = cb_time(CLOCK_REALTIME);
++		if (send_utc < p->armed_utc || send_utc >= p->utc_cutoff) {
++			p->status = "denied-expired";
++			goto deny;
++		}
++	}
+ 	/* One syscall. Sofia's ordinary su_vsend retries EAGAIN internally. */
+ 	result = (int) sendmsg(fd, msg, MSG_DONTWAIT | MSG_NOSIGNAL);
+-	if (result > 0) {
++	if (result > 0 && (!p->require_admission || (size_t)result == wire_size)) {
++		if (p->require_admission && !p->sent) {
++			p->sent_utc = send_utc;
++			memcpy(p->wire_digest, digest, sizeof(digest));
++		}
+ 		p->sent = 1;
+ 		p->status = p->post_clock ? "sent-after-test-pause" : "sent";
+ 	} else {
+-		error = errno;
++		error = result < 0 ? errno : EIO;
++		result = -1;
+ 		p->revoked = 1;
+ 		p->status = "denied-send";
+ 	}
+@@ -207,9 +280,10 @@ static const char *cb_arm(const char *agent, const char *attempt, const char *re
+ 	const char *status = "-ERR agent-not-live";
+ 	const char *marker, *binding;
+ 	int blocked = !strcmp(mode, "block"), post_clock = !strcmp(mode, "post-clock");
++	int require_admission = !strcmp(mode, "ready-admit");
+ 	if (!cb_uuid(agent) || !cb_uuid(attempt) || !cb_uuid(recipient)
+ 		|| !strcmp(agent, recipient) || !strcmp(agent, attempt) || !strcmp(attempt, recipient)
+-		|| (!blocked && !post_clock && strcmp(mode, "ready"))) return "-ERR invalid-arm";
++		|| (!blocked && !post_clock && !require_admission && strcmp(mode, "ready"))) return "-ERR invalid-arm";
+ 	errno = 0;
+ 	cutoff = strtoll(deadline, &end, 10);
+ 	if (end == deadline || *end || errno || cutoff <= 0) return "-ERR invalid-deadline";
+@@ -242,6 +316,9 @@ static const char *cb_arm(const char *agent, const char *attempt, const char *re
+ 			p->mono_cutoff = mono + (cutoff - utc);
+ 			p->blocked = blocked;
+ 			p->post_clock = post_clock;
++			p->require_admission = require_admission;
++			p->armed_utc = utc;
++			p->armed_mono = mono;
+ 			p->status = "armed";
+ 			status = "+OK armed";
+ 		} else {
+@@ -256,6 +333,93 @@ unlock_session:
+ 	return status;
+ }
+ 
++/* Admission is a fixed native UAS transaction receipt; it grants no replay.
++ * The loopback witness validates the socket, syntax and SDP before submitting
++ * the kernel receive stamp and full immutable datagram digest. */
++static int64_t cb_positive_decimal(const char *text)
++{
++	char *end;
++	int64_t value;
++	if (!text || text[0] < '1' || text[0] > '9' || strspn(text, "0123456789") != strlen(text)) return -1;
++	errno = 0;
++	value = strtoll(text, &end, 10);
++	return errno || *end || value <= 0 ? -1 : value;
++}
++
++static int cb_decode_digest(const char *hex, unsigned char digest[CB_DIGEST_SIZE])
++{
++	size_t i;
++	const char *digits = "0123456789abcdef";
++	if (!hex || strlen(hex) != CB_DIGEST_SIZE * 2) return 0;
++	for (i = 0; i < CB_DIGEST_SIZE; i++) {
++		const char *high = strchr(digits, hex[2 * i]);
++		const char *low = strchr(digits, hex[2 * i + 1]);
++		if (!high || !low) return 0;
++		digest[i] = (unsigned char)((high - digits) * 16 + (low - digits));
++	}
++	return 1;
++}
++
++static int cb_recipient_ready(const cb_permit_t *p)
++{
++	return !p->require_admission || p->recipient_admitted;
++}
++
++static const char *cb_recipient_admit(char **args)
++{
++	const char *attempt = args[0], *core = args[1], *call_id = args[2], *branch = args[3];
++	const char *boot = switch_core_get_uuid();
++	int64_t cseq = cb_positive_decimal(args[4]), rx = cb_positive_decimal(args[5]);
++	int64_t utc, mono, drift;
++	unsigned char digest[CB_DIGEST_SIZE];
++	cb_permit_t *p;
++	const char *result = "-ERR recipient-denied-identity";
++
++	if (!cb_uuid(attempt) || !cb_uuid(core) || !boot || strcmp(core, boot) || !cb_uuid(call_id) ||
++		!cb_branch_token(branch) || cseq < 1 || cseq > UINT_MAX || rx < 1 || !cb_decode_digest(args[6], digest)) return result;
++
++	pthread_mutex_lock(&cb_lock);
++	p = cb_find(attempt, 0);
++	if (!p || !p->require_admission || strcmp(p->recipient, call_id)) goto done;
++	if (!p->sent || p->post_clock) {
++		result = p->revoked ? "-ERR recipient-denied-terminal" : "-ERR recipient-denied-unsent";
++		goto done;
++	}
++	if (p->cseq != (unsigned int)cseq || strcmp(p->branch, branch) ||
++		memcmp(p->wire_digest, digest, sizeof(digest))) goto done;
++	if (p->revoked) {
++		result = "-ERR recipient-denied-terminal";
++		goto done;
++	}
++	if (p->recipient_admitted) {
++		result = "-ERR recipient-denied-used";
++		goto done;
++	}
++
++	utc = cb_time(CLOCK_REALTIME);
++	mono = cb_time(CLOCK_MONOTONIC);
++	if (utc < p->armed_utc || mono < p->armed_mono || utc >= p->utc_cutoff || mono >= p->mono_cutoff ||
++		p->sent_utc < p->armed_utc || rx < p->sent_utc || rx >= p->utc_cutoff || rx > utc) {
++		result = "-ERR recipient-denied-expired";
++		goto done;
++	}
++	drift = (utc - p->armed_utc) - (mono - p->armed_mono);
++	if (drift < -CB_CLOCK_TOLERANCE || drift > CB_CLOCK_TOLERANCE) {
++		result = "-ERR recipient-denied-expired";
++		goto done;
++	}
++
++	/* Atomically publish the transaction only once. No channel, allocator,
++	 * signaling, or response work runs while the terminal lock is held. */
++	p->recipient_rx = rx;
++	p->recipient_utc = utc;
++	p->recipient_admitted = 1;
++	result = "+OK recipient-admitted";
++done:
++	pthread_mutex_unlock(&cb_lock);
++	return result;
++}
++
+ #include "freeswitch-bridge-guard.c"
+ 
+ SWITCH_DECLARE(const char *) switch_poutine_callback_control(const char *command, char **argv, int argc)
+@@ -264,10 +428,14 @@ SWITCH_DECLARE(const char *) switch_poutine_callback_control(const char *command
+ 	const char *result = "-ERR unknown-permit";
+ 	if (!strcmp(command, "arm") && argc == 5) return cb_arm(argv[0], argv[1], argv[2], argv[3], argv[4]);
+ 	if (!strcmp(command, "bridge") && argc == 2) return cb_bridge_request(argv[0], argv[1]);
++	if (!strcmp(command, "recipient-admit") && argc == 7) return cb_recipient_admit(argv);
+ 	if (argc != 1 || !cb_uuid(argv[0])) return "-ERR invalid-command";
+ 	pthread_mutex_lock(&cb_lock);
+ 	p = cb_find(argv[0], 0);
+-	if (p && !strcmp(command, "status")) {
++	if (p && p->require_admission && !strcmp(command, "recipient-status")) {
++		result = p->recipient_admitted ? "+OK recipient-admitted" :
++			(p->revoked ? "+OK recipient-revoked" : "+OK recipient-pending");
++	} else if (p && !strcmp(command, "status")) {
+ 		/* Status is a fixed enum string. The API supplies the +OK prefix. */
+ 		result = p->bridge_status ? p->bridge_status : p->status;
+ 	} else if (p && !strcmp(command, "release")) {
+@@ -287,7 +455,7 @@ SWITCH_DECLARE(const char *) switch_poutine_callback_control(const char *command
+ 		p->revoked = 1;
+ 		result = "+OK cancelled";
+ 	} else if (p && !strcmp(command, "check-bridge")) {
+-		result = p->sent && !p->post_clock && !p->revoked && !cb_expired(p) ? "+OK bridge-allowed" : "-ERR bridge-denied";
++		result = p->sent && cb_recipient_ready(p) && !p->post_clock && !p->revoked && !cb_expired(p) ? "+OK bridge-allowed" : "-ERR bridge-denied";
+ 	}
+ 	pthread_mutex_unlock(&cb_lock);
+ 	return result;
+diff --git a/src/mod/applications/mod_commands/mod_commands.c b/src/mod/applications/mod_commands/mod_commands.c
+index 2377615..94e05c0 100644
+--- a/src/mod/applications/mod_commands/mod_commands.c
++++ b/src/mod/applications/mod_commands/mod_commands.c
+@@ -5111,7 +5111,7 @@ SWITCH_STANDARD_API(poutine_callback_guard_function)
+ 	char *copy, *argv[8];
+ 	int argc;
+ 	const char *result = "-ERR invalid-command";
+-	if (zstr(cmd) || strlen(cmd) > 220) {
++	if (zstr(cmd) || strlen(cmd) > 384) {
+ 		stream->write_function(stream, "%s\n", result);
+ 		return SWITCH_STATUS_SUCCESS;
+ 	}
+@@ -7711,7 +7711,7 @@ SWITCH_MODULE_LOAD_FUNCTION(mod_commands_load)
+ 	SWITCH_ADD_API(commands_api_interface, "nat_map", "Manage NAT", nat_map_function, "[status|republish|reinit] | [add|del] <port> [tcp|udp] [static]");
+ 	SWITCH_ADD_API(commands_api_interface, "originate", "Originate a call", originate_function, ORIGINATE_SYNTAX);
+ 	SWITCH_ADD_API(commands_api_interface, "poutine_callback_guard", "Disposable callback guard fixture", poutine_callback_guard_function,
+-		"arm <A> <attempt> <B> <UTC-usec> <block|ready|post-clock> | <status|release|cancel|check-bridge> <attempt>");
++		"arm <A> <attempt> <B> <UTC-usec> <block|ready|ready-admit|post-clock> | <status|release|cancel|check-bridge|recipient-status> <attempt> | recipient-admit <attempt> <core> <call-id> <branch> <cseq> <receive-usec> <sha256>");
+ 	SWITCH_ADD_API(commands_api_interface, "pause", "Pause media on a channel", pause_function, PAUSE_SYNTAX);
+ 	SWITCH_ADD_API(commands_api_interface, "pool_stats", "Core pool memory usage", pool_stats_function, "Core pool memory usage.");
+ 	SWITCH_ADD_API(commands_api_interface, "quote_shell_arg", "Quote/escape a string for use on shell command line", quote_shell_arg_function, "<data>");

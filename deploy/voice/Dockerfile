@@ -70,6 +70,7 @@ RUN --network=none set -eu; \
     /opt/freeswitch/bin/freeswitch -version
 
 COPY --chmod=0555 voicewatch /opt/freeswitch/bin/voicewatch
+COPY --chmod=0555 browsermedia /opt/freeswitch/bin/browsermedia
 WORKDIR /opt/freeswitch
 USER 65532:65532
 ENTRYPOINT ["/opt/freeswitch/bin/freeswitch"]

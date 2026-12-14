@@ -64,3 +64,37 @@ GRANT SELECT (id, slug, name, active) ON v2_identity.tenants TO v2_identity;
 GRANT SELECT, INSERT (tenant_id, email, display_name, role, salt, password_hash) ON v2_identity.users TO v2_identity;
 GRANT SELECT, INSERT, DELETE ON v2_identity.sessions TO v2_identity;
 GRANT SELECT (tenant_id, id, role, active) ON v2_identity.users TO v2_routing;
+
+DROP POLICY IF EXISTS users_agent_session_owner ON v2_identity.users;
+CREATE POLICY users_agent_session_owner ON v2_identity.users FOR SELECT TO v2_schema_owner
+    USING (tenant_id = nullif(current_setting('app.current_tenant', true), '')::uuid);
+
+CREATE OR REPLACE FUNCTION v2_identity.lock_agent_session(wanted_tenant uuid, wanted_agent uuid, fingerprint bytea)
+RETURNS boolean LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+SET search_path TO pg_catalog SET lock_timeout TO '250ms' AS $$
+BEGIN
+    IF wanted_tenant IS NULL OR wanted_agent IS NULL
+       OR wanted_tenant IS DISTINCT FROM nullif(current_setting('app.current_tenant', true), '')::uuid
+       OR octet_length(fingerprint) IS DISTINCT FROM 32 OR fingerprint=decode(repeat('00', 32), 'hex') THEN
+        RETURN false;
+    END IF;
+
+    -- Logout deletes this row. Hold the lock until the routing decision commits.
+    PERFORM FROM v2_identity.sessions AS s
+        WHERE s.tenant_id=wanted_tenant AND s.user_id=wanted_agent AND s.token_hash=fingerprint
+        FOR KEY SHARE OF s;
+    IF NOT FOUND THEN
+        RETURN false;
+    END IF;
+
+    RETURN EXISTS (
+        SELECT FROM v2_identity.sessions AS s
+        JOIN v2_identity.users AS u ON u.tenant_id=s.tenant_id AND u.id=s.user_id
+        JOIN v2_identity.tenants AS t ON t.id=s.tenant_id
+        WHERE s.tenant_id=wanted_tenant AND s.user_id=wanted_agent AND s.token_hash=fingerprint
+          AND s.expires_at>clock_timestamp() AND t.active AND u.active AND u.role='agent'
+    );
+END;
+$$;
+REVOKE ALL ON FUNCTION v2_identity.lock_agent_session(uuid,uuid,bytea) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION v2_identity.lock_agent_session(uuid,uuid,bytea) TO v2_routing;

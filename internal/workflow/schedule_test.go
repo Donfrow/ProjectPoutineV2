@@ -27,7 +27,7 @@ func TestWeeklyScheduleWallTime(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			node := scheduleTestNode(test.zone, test.intervals)
-			exit, problem, supported := chooseScheduleExit(node, map[string]any{"instant": test.instant})
+			exit, problem, supported := chooseScheduleExit(node, map[string]any{"instant": test.instant}, nil)
 			if !supported || problem != "" || exit != test.want {
 				t.Fatalf("expected %q, got %q, %q, supported=%v", test.want, exit, problem, supported)
 			}
@@ -53,7 +53,7 @@ func TestWeeklyScheduleValidationAndErrorRoutes(t *testing.T) {
 		{Kind: "schedule", Config: json.RawMessage(`{"mode":"weekly","zone":"UTC","checkAtVariable":"instant"}`)},
 		{Kind: "schedule", Config: json.RawMessage(`{"mode":"weekly","zone":"UTC","checkAtVariable":"system.time","intervals":[]}`)},
 	} {
-		if _, problem, supported := parseWeeklySchedule(test); !supported || problem == "" || syntheticNodeIssue(test) == nil {
+		if _, problem, supported := parseWeeklySchedule(test); !supported || problem == "" || syntheticNodeIssue(test, false) == nil {
 			t.Fatalf("invalid weekly setting accepted: %s", test.Config)
 		}
 	}

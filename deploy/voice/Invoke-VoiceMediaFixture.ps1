@@ -3,7 +3,8 @@ param(
     [Parameter(Mandatory)][ValidateSet('Caller','Station')][string] $Role,
     [Parameter(Mandatory)][ValidatePattern('^sha256:[0-9a-f]{64}$')][string] $ExpectedDigest,
     [Parameter(ParameterSetName='StationEnd')][switch] $StationEndsCall,
-    [Parameter(ParameterSetName='AgentEnd')][switch] $AgentEndsCall
+    [Parameter(ParameterSetName='AgentEnd')][switch] $AgentEndsCall,
+    [Parameter(ParameterSetName='BrowserMedia')][switch] $BrowserMedia
 )
 
 $ErrorActionPreference = 'Stop'
@@ -96,11 +97,17 @@ if (!(Test-Path -LiteralPath $kubeconfig -PathType Leaf) -or
     throw 'Could not verify the standalone V2 cluster.'
 }
 $config = Invoke-V2Kube get configmap voice-route-config -o json | ConvertFrom-Json
-if ($config.metadata.labels.'projectpoutine.version' -cne 'v2' -or $config.data.mediaEnabled -cne 'true') {
-    throw 'Enable the 3.2 media fixture on an isolated V2 test queue first.'
+if ($config.metadata.labels.'projectpoutine.version' -cne 'v2') {
+    throw 'The voice fixture configuration does not belong to V2.'
+}
+if ($BrowserMedia -and ($Role -ne 'Caller' -or $config.data.browserEnabled -cne 'true')) {
+    throw 'Browser media requires the Caller role and a browser-enabled isolated V2 test queue.'
+}
+if ($config.data.mediaEnabled -cne 'true') {
+    throw 'Enable media on an isolated V2 test queue first.'
 }
 $pod = Get-VerifiedVoicePod
-$mode = if ($Role -eq 'Caller') {
+$mode = if ($BrowserMedia) { 'browser-caller' } elseif ($Role -eq 'Caller') {
     if ($StationEndsCall -or $AgentEndsCall) { 'bridge-caller-remote-bye' } else { 'bridge-caller' }
 } else {
     if ($StationEndsCall) { 'bridge-station-bye' } else { 'bridge-station' }

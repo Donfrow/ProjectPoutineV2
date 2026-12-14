@@ -38,22 +38,26 @@ const (
 var errInvalidDelivery = errors.New("voice delivery spool is invalid")
 
 type deliveryState struct {
-	Version       int               `json:"version"`
-	Active        *voicewire.Event  `json:"active,omitempty"`
-	Pending       []voicewire.Event `json:"pending"`
-	LastOutcome   string            `json:"lastOutcome,omitempty"`
-	LastPressure  *time.Time        `json:"lastPressure,omitempty"`
-	Dispatches    []bridgeDispatch  `json:"dispatches,omitempty"`
-	EndDispatches []endDispatch     `json:"endDispatches,omitempty"`
+	Version            int                `json:"version"`
+	Active             *voicewire.Event   `json:"active,omitempty"`
+	Pending            []voicewire.Event  `json:"pending"`
+	LastOutcome        string             `json:"lastOutcome,omitempty"`
+	LastPressure       *time.Time         `json:"lastPressure,omitempty"`
+	Dispatches         []bridgeDispatch   `json:"dispatches,omitempty"`
+	EndDispatches      []endDispatch      `json:"endDispatches,omitempty"`
+	TransferDispatches []transferDispatch `json:"transferDispatches,omitempty"`
+	HoldDispatches     []holdDispatch     `json:"holdDispatches,omitempty"`
+	WorkflowDispatches []workflowDispatch `json:"workflowDispatches,omitempty"`
 }
 
 type deliverySpool struct {
-	dir       string
-	mu        sync.Mutex
-	state     deliveryState
-	wakeup    chan struct{}
-	parked    map[string]parkedLeg
-	connected map[string]connectedPair
+	dir          string
+	mu           sync.Mutex
+	state        deliveryState
+	wakeup       chan struct{}
+	parked       map[string]parkedLeg
+	connected    map[string]connectedPair
+	captureFiles map[string]os.FileInfo
 }
 
 func loadDeliverySpool(dir string) (*deliverySpool, error) {
@@ -78,9 +82,48 @@ func loadDeliverySpool(dir string) (*deliverySpool, error) {
 	return &deliverySpool{dir: dir, state: state, wakeup: make(chan struct{}, 1)}, nil
 }
 
+// prepareJournalRollback removes the newer menu timestamp from a settled journal.
+// The prior reader can then reopen it with the original dispatch fences intact.
+func prepareJournalRollback(dir string) error {
+	lock, err := acquireObservationWriter(dir)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if _, err := os.Lstat(filepath.Join(dir, deliveryStagingName)); !errors.Is(err, os.ErrNotExist) {
+		return errors.New("voice delivery staging file must be resolved before rollback")
+	}
+	spool, err := loadDeliverySpool(dir)
+	if err != nil {
+		return err
+	}
+	state := spool.state
+	if state.Active != nil || len(state.Pending) != 0 {
+		return errors.New("voice delivery spool must be inactive and drained before rollback")
+	}
+	changed := false
+	for i := range state.WorkflowDispatches {
+		if state.WorkflowDispatches[i].ArmedAt != nil {
+			state.WorkflowDispatches[i].ArmedAt = nil
+			changed = true
+		}
+	}
+	if !changed {
+		return nil
+	}
+	if !state.valid() {
+		return errInvalidDelivery
+	}
+	if err := persistState(dir, deliveryName, deliveryStagingName, state); err != nil {
+		return errors.New("voice rollback journal write could not be confirmed")
+	}
+	return nil
+}
+
 func (s deliveryState) valid() bool {
 	if s.Version != 1 || s.Pending == nil || len(s.Pending) > maxPendingDelivery || len(s.Dispatches) > maxBridgeDispatches ||
-		len(s.EndDispatches) > maxEndDispatches ||
+		len(s.EndDispatches) > maxEndDispatches || len(s.TransferDispatches) > maxTransferDispatches ||
+		len(s.HoldDispatches) > maxHoldDispatches || len(s.WorkflowDispatches) > maxWorkflowDispatches ||
 		(s.Active != nil && (s.Active.Kind != "open" || !s.Active.Valid() || len(s.Pending) >= maxPendingDelivery)) {
 		return false
 	}
@@ -111,6 +154,28 @@ func (s deliveryState) valid() bool {
 		}
 		endRequests[command.Request] = struct{}{}
 	}
+	transferRequests := make(map[string]struct{}, len(s.TransferDispatches))
+	for _, dispatch := range s.TransferDispatches {
+		request := dispatch.Command.Request
+		if _, seen := transferRequests[request]; seen || !dispatch.valid() {
+			return false
+		}
+		transferRequests[request] = struct{}{}
+	}
+	holdRequests := make(map[string]struct{}, len(s.HoldDispatches))
+	for _, dispatch := range s.HoldDispatches {
+		if _, seen := holdRequests[dispatch.Command.Request]; seen || !dispatch.valid() {
+			return false
+		}
+		holdRequests[dispatch.Command.Request] = struct{}{}
+	}
+	workflowOperations := make(map[string]struct{}, len(s.WorkflowDispatches))
+	for _, dispatch := range s.WorkflowDispatches {
+		if _, seen := workflowOperations[dispatch.Command.Operation]; seen || !dispatch.valid() {
+			return false
+		}
+		workflowOperations[dispatch.Command.Operation] = struct{}{}
+	}
 	return s.LastOutcome == "" || durableOutcome(s.LastOutcome)
 }
 
@@ -129,11 +194,14 @@ func (s *deliverySpool) persist(next deliveryState) error {
 	if err := persistState(s.dir, deliveryName, deliveryStagingName, next); err != nil {
 		return errors.New("voice delivery spool cannot be committed")
 	}
+	s.state = next
 	if next.Active == nil {
 		clear(s.parked)
 		clear(s.connected)
+		if err := s.discardCaptureFiles(); err != nil {
+			return errors.New("retired voicemail scratch could not be removed")
+		}
 	}
-	s.state = next
 	select {
 	case s.wakeup <- struct{}{}:
 	default:
@@ -197,8 +265,23 @@ func (s *deliverySpool) observe(event observationEvent, now time.Time) error {
 	}
 	s.pruneConnected(event, now)
 	s.observeLeg(event, now)
-	if event.Kind == "unbridged" {
+	transferTerminal, err := s.observeTransfer(event, now)
+	if err != nil {
+		return err
+	}
+	if event.Kind == "unbridged" || event.Kind == "repark" || transferTerminal || s.state.Active == nil {
 		return nil
+	}
+	if event.Kind == "hangup" || event.Kind == "voicemail_start" || event.Kind == "voicemail_stop" {
+		if err := s.observeVoicemail(event, now); err != nil || event.Kind != "hangup" {
+			return err
+		}
+	}
+	if event.Kind == "held" || event.Kind == "resumed" {
+		return s.observeHold(event, now)
+	}
+	if event.Kind == "workflow_effect" {
+		return s.observeWorkflow(event, now)
 	}
 	var connected connectedPair
 	if event.Kind == "bridged" {
@@ -217,6 +300,9 @@ func (s *deliverySpool) observe(event observationEvent, now time.Time) error {
 	record := *next.Active
 	record.Kind, record.Core, record.Leg, record.At = event.Kind, event.CoreID, event.LegID, event.At
 	record.Peer, record.TokenDigest = event.PeerID, event.TokenDigest
+	if connected.command.Transfer != "" {
+		record.Kind, record.Transfer = "transfer_bridged", connected.command.Transfer
+	}
 	if event.Kind == "hangup" {
 		record.Kind, record.Reason = "end", event.EndReason
 	}
@@ -243,7 +329,7 @@ func (s *deliverySpool) next() (voicewire.Event, bool) {
 	defer s.mu.Unlock()
 	// A retired generation or an already-ended queued call cannot create a
 	// new offer while recovering the receiver. The receiver fences both cases.
-	for _, kind := range []string{"retire", "open", "bridged", "end", "station_end", "park", "station"} {
+	for _, kind := range []string{"retire", "open", "bridged", "transfer_bridged", "end", "transfer_released", "station_end", "held", "resumed", "workflow_armed", "workflow_effect", "park", "station"} {
 		for _, event := range s.state.Pending {
 			if event.Kind == kind {
 				return event, true
@@ -269,7 +355,13 @@ func (s *deliverySpool) acknowledge(receipt voicewire.Receipt) error {
 			(receipt.Outcome == "stale" || receipt.Outcome == "retired" || receipt.Outcome == "conflict") {
 			next = next.afterRetirement(time.Now())
 		}
-		return s.persist(next)
+		if err := s.persist(next); err != nil {
+			return err
+		}
+		if event.Kind == "transfer_released" && receipt.Outcome == "accepted" {
+			s.acceptedTransfer(event, time.Now())
+		}
+		return nil
 	}
 	return nil
 }

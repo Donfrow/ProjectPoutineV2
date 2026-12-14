@@ -1,0 +1,1036 @@
+diff --git a/src/freeswitch-guard.c b/src/freeswitch-guard.c
+index c02280e..18e7bc2 100644
+--- a/src/freeswitch-guard.c
++++ b/src/freeswitch-guard.c
+@@ -18,6 +18,15 @@
+ #define CB_IOV_MAX 64
+ #define CB_CLOCK_TOLERANCE 2000LL
+ 
++enum {
++	CB_STATION_JOIN_ADMISSION = 1,
++	CB_STATION_JOIN_BRIDGE,
++	CB_STATION_JOIN_ADMISSION_WINDOW,
++	CB_STATION_JOIN_ADMISSION_WINDOW_BRIDGE,
++	CB_STATION_JOIN_ADMISSION_WINDOW_RECEIPT,
++	CB_STATION_JOIN_ADMISSION_WINDOW_RECEIPT_PARK
++};
++
+ typedef struct {
+ 	char agent[CB_UUID_SIZE];
+ 	char attempt[CB_UUID_SIZE];
+@@ -27,7 +36,19 @@ typedef struct {
+ 	int64_t utc_cutoff, mono_cutoff;
+ 	int64_t armed_utc, armed_mono, sent_utc, recipient_rx, recipient_utc;
+ 	unsigned char wire_digest[CB_DIGEST_SIZE];
+-	int require_admission, recipient_admitted;
++	int require_admission, recipient_admitted, station_join, station_bridge_indicated, station_bridge_ended;
++	int station_window_send_hold;
++	int station_bridge_hold, station_bridge_physical;
++	char station_bridge_grant[CB_UUID_SIZE], station_bridge_request[CB_UUID_SIZE], station_bridge_lease[CB_UUID_SIZE];
++	char station_bridge_proof[2 * CB_DIGEST_SIZE + 1];
++	int64_t station_bridge_armed_utc, station_bridge_armed_mono, station_bridge_utc_cutoff, station_bridge_mono_cutoff;
++	int64_t station_receipt_original_cutoff, station_receipt_original_mono_cutoff, station_recipient_rx_ns;
++	int station_recipient_final, station_recipient_answer_report, station_recipient_parked;
++	int64_t station_recipient_park_sequence, station_recipient_park_raw_utc;
++	int64_t bridge_commit_utc, no_answer_timer_utc, no_answer_sequence, no_answer_event_utc;
++	char cancel_request[CB_UUID_SIZE];
++	int64_t cancel_utc, cancel_sequence, cancel_event_utc;
++	int recipient_answer_seen;
+ 	int blocked, post_clock, revoked, bound, attempted, sent;
+ 	const char *status;
+ 	int bridge_requested, bridge_scheduled, bridge_entered, bridge_committed, bridge_blocked;
+@@ -79,14 +100,31 @@ static cb_permit_t *cb_find(const char *id, int recipient)
+ 	return NULL;
+ }
+ 
++static int cb_recipient_receipt_mode(const cb_permit_t *p)
++{
++	return p->station_join == CB_STATION_JOIN_ADMISSION_WINDOW_RECEIPT ||
++		p->station_join == CB_STATION_JOIN_ADMISSION_WINDOW_RECEIPT_PARK;
++}
++
++static int cb_station_window_bridge_mode(const cb_permit_t *p)
++{
++	return p->station_join == CB_STATION_JOIN_ADMISSION_WINDOW_BRIDGE || p->station_bridge_physical;
++}
++
+ /* Called while the Agent channel's state_mutex is held, before terminal commit. */
+-static void cb_revoke_channel(switch_channel_t *channel)
++static void cb_revoke_channel_with_timer(switch_channel_t *channel, int native_timer)
+ {
+ 	const char *uuid;
+ 	size_t i;
++	int timeout_eligible;
+ 	if (!channel->session) return;
+ 	uuid = switch_core_session_get_uuid(channel->session);
++	timeout_eligible = native_timer && uuid && channel->state < CS_HANGUP && !channel->hangup_cause &&
++		switch_channel_test_flag(channel, CF_RING_READY) && !switch_channel_test_flag(channel, CF_ANSWERED) &&
++		!switch_channel_test_flag(channel, CF_EARLY_MEDIA);
+ 	pthread_mutex_lock(&cb_lock);
++	if (timeout_eligible) cb_station_native_timeout(uuid);
++	cb_station_native_terminal(uuid);
+ 	for (i = 0; uuid && i < cb_count; i++) {
+ 		cb_permit_t *p = &cb_permits[i];
+ 		if (!strcmp(uuid, p->agent) || !strcmp(uuid, p->recipient)) p->revoked = 1;
+@@ -94,6 +132,11 @@ static void cb_revoke_channel(switch_channel_t *channel)
+ 	pthread_mutex_unlock(&cb_lock);
+ }
+ 
++static void cb_revoke_channel(switch_channel_t *channel)
++{
++	cb_revoke_channel_with_timer(channel, 0);
++}
++
+ /* Called from the native outbound B session, before NUA queues its first INVITE. */
+ SWITCH_DECLARE(int) switch_poutine_callback_bind_recipient(const char *recipient, const char *attempt, const char *call_id)
+ {
+@@ -243,12 +286,45 @@ SWITCH_DECLARE(int) switch_poutine_callback_send(const char *call_id, const char
+ 			}
+ 		}
+ 	}
+-	if (p->require_admission && !p->sent) {
++	if (p->station_window_send_hold && !p->sent) {
++		int64_t mono = cb_time(CLOCK_MONOTONIC);
++		int64_t remaining;
++		int pause_status;
++		struct timespec pause;
++		if (mono < p->armed_mono || mono >= p->mono_cutoff || p->mono_cutoff - mono >= 4 * CB_SECOND) {
++			p->status = "denied-expired";
++			goto deny;
++		}
++		remaining = p->mono_cutoff - mono;
++		pause.tv_sec = remaining / CB_SECOND;
++		pause.tv_nsec = remaining % CB_SECOND * 1000;
++		p->status = "waiting-window";
++		/* This signed fixture mode cannot mask a concurrent station Hangup. */
++		pthread_mutex_unlock(&cb_lock);
++		do {
++			pause_status = nanosleep(&pause, &pause);
++		} while (pause_status && errno == EINTR);
++		pthread_mutex_lock(&cb_lock);
++		if (p->revoked || pause_status) {
++			p->status = p->revoked ? "denied-terminal" : "denied-barrier";
++			goto deny;
++		}
++	}
++	if (p->station_join == CB_STATION_JOIN_ADMISSION_WINDOW || p->station_join == CB_STATION_JOIN_ADMISSION_WINDOW_BRIDGE ||
++		cb_recipient_receipt_mode(p) || (p->require_admission && !p->sent)) {
+ 		send_utc = cb_time(CLOCK_REALTIME);
+ 		if (send_utc < p->armed_utc || send_utc >= p->utc_cutoff) {
+ 			p->status = "denied-expired";
+ 			goto deny;
+ 		}
++		if (p->station_join == CB_STATION_JOIN_ADMISSION_WINDOW || p->station_join == CB_STATION_JOIN_ADMISSION_WINDOW_BRIDGE ||
++			cb_recipient_receipt_mode(p)) {
++			int64_t mono = cb_time(CLOCK_MONOTONIC);
++			if (mono < p->armed_mono || mono >= p->mono_cutoff) {
++				p->status = "denied-expired";
++				goto deny;
++			}
++		}
+ 	}
+ 	/* One syscall. Sofia's ordinary su_vsend retries EAGAIN internally. */
+ 	result = (int) sendmsg(fd, msg, MSG_DONTWAIT | MSG_NOSIGNAL);
+@@ -290,6 +366,10 @@ static const char *cb_arm(const char *agent, const char *attempt, const char *re
+ 	session = switch_core_session_locate(agent);
+ 	if (!session) return status;
+ 	channel = switch_core_session_get_channel(session);
++	if (cb_station_is_protected(channel)) {
++		status = "-ERR protected-station";
++		goto unlock_session;
++	}
+ 	marker = switch_channel_get_variable(channel, "poutine_voice_observer");
+ 	binding = switch_channel_get_variable(channel, "poutine_callback_attempt");
+ 	if (!marker || strcmp(marker, "v2-station") || !binding || strcmp(binding, attempt)) goto unlock_session;
+@@ -362,7 +442,28 @@ static int cb_decode_digest(const char *hex, unsigned char digest[CB_DIGEST_SIZE
+ 
+ static int cb_recipient_ready(const cb_permit_t *p)
+ {
+-	return !p->require_admission || p->recipient_admitted;
++	return p->station_join != CB_STATION_JOIN_ADMISSION && p->station_join != CB_STATION_JOIN_ADMISSION_WINDOW &&
++		p->station_join != CB_STATION_JOIN_ADMISSION_WINDOW_BRIDGE && !cb_recipient_receipt_mode(p) &&
++		(!p->require_admission || p->recipient_admitted);
++}
++
++/* Shared lock-owned only point of admission. The microsecond comparison is
++ * compatible with the native send/commit clock; receipt modes additionally
++ * retain the unmodified Linux SO_TIMESTAMPNS receive value. */
++static const char *cb_recipient_commit_locked(cb_permit_t *p, int64_t rx, int64_t rx_ns)
++{
++	int64_t utc = cb_time(CLOCK_REALTIME), mono = cb_time(CLOCK_MONOTONIC);
++	int64_t drift;
++	if (utc < p->armed_utc || mono < p->armed_mono || utc >= p->utc_cutoff || mono >= p->mono_cutoff ||
++		p->sent_utc < p->armed_utc || rx < p->sent_utc || rx >= p->utc_cutoff || rx > utc)
++		return "-ERR recipient-denied-expired";
++	drift = (utc - p->armed_utc) - (mono - p->armed_mono);
++	if (drift < -CB_CLOCK_TOLERANCE || drift > CB_CLOCK_TOLERANCE) return "-ERR recipient-denied-expired";
++	p->recipient_rx = rx;
++	p->recipient_utc = utc;
++	p->station_recipient_rx_ns = rx_ns;
++	p->recipient_admitted = 1;
++	return "+OK recipient-admitted";
+ }
+ 
+ static const char *cb_recipient_admit(char **args)
+@@ -370,7 +471,6 @@ static const char *cb_recipient_admit(char **args)
+ 	const char *attempt = args[0], *core = args[1], *call_id = args[2], *branch = args[3];
+ 	const char *boot = switch_core_get_uuid();
+ 	int64_t cseq = cb_positive_decimal(args[4]), rx = cb_positive_decimal(args[5]);
+-	int64_t utc, mono, drift;
+ 	unsigned char digest[CB_DIGEST_SIZE];
+ 	cb_permit_t *p;
+ 	const char *result = "-ERR recipient-denied-identity";
+@@ -381,6 +481,10 @@ static const char *cb_recipient_admit(char **args)
+ 	pthread_mutex_lock(&cb_lock);
+ 	p = cb_find(attempt, 0);
+ 	if (!p || !p->require_admission || strcmp(p->recipient, call_id)) goto done;
++	if (cb_recipient_receipt_mode(p)) {
++		result = "-ERR recipient-receipt-required";
++		goto done;
++	}
+ 	if (!p->sent || p->post_clock) {
+ 		result = p->revoked ? "-ERR recipient-denied-terminal" : "-ERR recipient-denied-unsent";
+ 		goto done;
+@@ -396,25 +500,7 @@ static const char *cb_recipient_admit(char **args)
+ 		goto done;
+ 	}
+ 
+-	utc = cb_time(CLOCK_REALTIME);
+-	mono = cb_time(CLOCK_MONOTONIC);
+-	if (utc < p->armed_utc || mono < p->armed_mono || utc >= p->utc_cutoff || mono >= p->mono_cutoff ||
+-		p->sent_utc < p->armed_utc || rx < p->sent_utc || rx >= p->utc_cutoff || rx > utc) {
+-		result = "-ERR recipient-denied-expired";
+-		goto done;
+-	}
+-	drift = (utc - p->armed_utc) - (mono - p->armed_mono);
+-	if (drift < -CB_CLOCK_TOLERANCE || drift > CB_CLOCK_TOLERANCE) {
+-		result = "-ERR recipient-denied-expired";
+-		goto done;
+-	}
+-
+-	/* Atomically publish the transaction only once. No channel, allocator,
+-	 * signaling, or response work runs while the terminal lock is held. */
+-	p->recipient_rx = rx;
+-	p->recipient_utc = utc;
+-	p->recipient_admitted = 1;
+-	result = "+OK recipient-admitted";
++	result = cb_recipient_commit_locked(p, rx, 0);
+ done:
+ 	pthread_mutex_unlock(&cb_lock);
+ 	return result;
+diff --git a/src/freeswitch-bridge-guard.c b/src/freeswitch-bridge-guard.c
+index 7bf5072..ce2c530 100644
+--- a/src/freeswitch-bridge-guard.c
++++ b/src/freeswitch-bridge-guard.c
+@@ -2,6 +2,36 @@
+ 
+ SWITCH_DECLARE(switch_status_t) switch_poutine_uuid_bridge(const char *agent, const char *recipient, const char *attempt);
+ 
++static int cb_bridge_window_sample(const cb_permit_t *p, int64_t *utc)
++{
++	int64_t mono, drift;
++	*utc = cb_time(CLOCK_REALTIME);
++	mono = cb_time(CLOCK_MONOTONIC);
++	if (!cb_station_window_bridge_mode(p))
++		return *utc >= 0 && mono >= 0 && *utc < p->utc_cutoff && mono < p->mono_cutoff;
++	if (!p->station_bridge_grant[0] || *utc < p->station_bridge_armed_utc || mono < p->station_bridge_armed_mono ||
++		*utc >= p->station_bridge_utc_cutoff || mono >= p->station_bridge_mono_cutoff) return 0;
++	drift = (*utc - p->station_bridge_armed_utc) - (mono - p->station_bridge_armed_mono);
++	return drift >= -CB_CLOCK_TOLERANCE && drift <= CB_CLOCK_TOLERANCE;
++}
++
++static int cb_bridge_window_live(const cb_permit_t *p)
++{
++	int64_t utc;
++	return cb_bridge_window_sample(p, &utc);
++}
++
++static int cb_bridge_recipient_ready(const cb_permit_t *p)
++{
++	if (p->station_bridge_physical)
++		return p->station_bridge_grant[0] && p->station_bridge_lease[0] && p->station_bridge_proof[0] &&
++			p->recipient_admitted && p->recipient_answer_seen && p->station_recipient_answer_report > 0 &&
++			p->station_recipient_parked && p->station_recipient_park_sequence > 0 && p->station_recipient_park_raw_utc > 0;
++	if (cb_station_window_bridge_mode(p))
++		return p->station_bridge_grant[0] && p->recipient_admitted && p->recipient_answer_seen;
++	return cb_recipient_ready(p);
++}
++
+ static cb_permit_t *cb_bridge_pair(const char *agent, const char *recipient, int *protected)
+ {
+ 	size_t i;
+@@ -38,7 +68,7 @@ SWITCH_DECLARE(int) switch_poutine_bridge_schedule(const char *agent, const char
+ 	if (protected || attempt) {
+ 		result = -1;
+ 		if (p && attempt && !strcmp(p->attempt, attempt) && p->bridge_requested && !p->bridge_scheduled &&
+-			p->bound && p->sent && cb_recipient_ready(p) && !p->revoked && !cb_expired(p)) {
++			p->bound && p->sent && cb_bridge_recipient_ready(p) && !p->revoked && cb_bridge_window_live(p)) {
+ 			p->bridge_scheduled = 1;
+ 			result = 1;
+ 		}
+@@ -57,9 +87,13 @@ SWITCH_DECLARE(int) switch_poutine_bridge_enter(const char *agent, const char *r
+ 	p = cb_bridge_pair(agent, recipient, &protected);
+ 	if (protected) {
+ 		result = -1;
+-		if (p && p->bridge_scheduled && !p->bridge_entered && cb_recipient_ready(p)) {
+-			p->bridge_entered = 1;
+-			result = 1;
++		if (p && p->bridge_scheduled && !p->bridge_entered && cb_bridge_recipient_ready(p)) {
++			if (cb_station_window_bridge_mode(p) && (p->revoked || !cb_bridge_window_live(p))) {
++				p->bridge_denial = p->revoked ? "bridge-denied-terminal" : "bridge-denied-expired";
++			} else {
++				p->bridge_entered = 1;
++				result = 1;
++			}
+ 		}
+ 	}
+ 	pthread_mutex_unlock(&cb_lock);
+@@ -81,10 +115,26 @@ SWITCH_DECLARE(int) switch_poutine_bridge_wait_peer(switch_core_session_t *sessi
+ 
+ 	pthread_mutex_lock(&cb_lock);
+ 	p = cb_bridge_pair(agent, recipient, &protected);
+-	if (protected && (!p || !p->bridge_scheduled || p->bridge_entered || p->bridge_committed || !cb_recipient_ready(p))) {
++	if (protected && (!p || !p->bridge_scheduled || p->bridge_entered || p->bridge_committed || !cb_bridge_recipient_ready(p))) {
+ 		result = -1;
+ 		goto done;
+ 	}
++	if (p && cb_station_window_bridge_mode(p)) {
++		if (p->station_bridge_hold && native_thread) {
++			p->bridge_status = "bridge-window-waiting";
++			while (!p->revoked && cb_bridge_window_live(p)) {
++				pthread_mutex_unlock(&cb_lock);
++				switch_ivr_parse_signal_data(session, SWITCH_FALSE, SWITCH_TRUE);
++				nanosleep(&check, NULL);
++				pthread_mutex_lock(&cb_lock);
++			}
++		}
++		if (p->revoked || !native_thread || !cb_bridge_window_live(p)) {
++			p->bridge_denial = p->revoked || !native_thread ? "bridge-denied-terminal" : "bridge-denied-expired";
++			result = -1;
++		}
++		goto done;
++	}
+ 	if (!p || p->bridge_blocked != 2) goto done;
+ 	result = -1;
+ 	if (!native_thread || p->revoked) {
+@@ -131,7 +181,11 @@ SWITCH_DECLARE(int) switch_poutine_bridge_wait(const char *agent, const char *re
+ 	const struct timespec check = {0, 5000000};
+ 	pthread_mutex_lock(&cb_lock);
+ 	p = cb_bridge_pair(agent, recipient, &protected);
+-	if (!p || !p->bridge_entered || p->bridge_committed || !cb_recipient_ready(p)) goto done;
++	if (!p || !p->bridge_entered || p->bridge_committed || !cb_bridge_recipient_ready(p)) goto done;
++	if (p->station_bridge_physical && (p->revoked || !cb_bridge_window_live(p))) {
++		p->bridge_denial = p->revoked ? "bridge-denied-terminal" : "bridge-denied-expired";
++		goto done;
++	}
+ 	if (p->bridge_blocked) {
+ 		p->bridge_status = "bridge-waiting";
+ 		until = cb_time(CLOCK_MONOTONIC) + 12 * CB_SECOND;
+@@ -154,7 +208,7 @@ done:
+ }
+ 
+ SWITCH_DECLARE(int) switch_poutine_bridge_commit(const char *agent, const char *recipient, int live_answered,
+-	char attempt[CB_UUID_SIZE], int64_t *commit_utc)
++	char attempt[CB_UUID_SIZE], int64_t *commit_utc, char grant[CB_UUID_SIZE])
+ {
+ 	cb_permit_t *p;
+ 	int protected, result = 0;
+@@ -164,14 +218,17 @@ SWITCH_DECLARE(int) switch_poutine_bridge_commit(const char *agent, const char *
+ 	if (p->revoked || !live_answered) {
+ 		p->bridge_denial = "bridge-denied-terminal";
+ 	} else {
+-		int64_t utc = cb_time(CLOCK_REALTIME);
+-		int64_t mono = cb_time(CLOCK_MONOTONIC);
+-		if (utc < 0 || mono < 0 || utc >= p->utc_cutoff || mono >= p->mono_cutoff) {
++		int64_t utc;
++		if (!cb_bridge_window_sample(p, &utc)) {
+ 			p->bridge_denial = "bridge-denied-expired";
+-		} else if (p->bound && p->sent && cb_recipient_ready(p) && !p->post_clock) {
++		} else if (p->bound && p->sent && cb_bridge_recipient_ready(p) && !p->post_clock &&
++			((p->station_join != CB_STATION_JOIN_BRIDGE && !cb_station_window_bridge_mode(p)) ||
++			p->station_bridge_indicated)) {
+ 			p->bridge_committed = 1;
++			p->bridge_commit_utc = utc;
+ 			p->bridge_status = "bridge-committed";
+ 			memcpy(attempt, p->attempt, CB_UUID_SIZE);
++			memcpy(grant, p->station_bridge_grant, CB_UUID_SIZE);
+ 			*commit_utc = utc;
+ 			result = 1;
+ 		}
+@@ -205,6 +262,10 @@ static const char *cb_bridge_request(const char *attempt, const char *mode)
+ 	pthread_mutex_lock(&cb_lock);
+ 	p = cb_find(attempt, 0);
+ 	if (!p) goto done;
++	if (cb_station_window_bridge_mode(p)) {
++		result = "-ERR bridge-denied";
++		goto done;
++	}
+ 	if (p->bridge_requested) {
+ 		result = "-ERR bridge-already-requested";
+ 		goto done;
+diff --git a/src/mod/applications/mod_commands/mod_commands.c b/src/mod/applications/mod_commands/mod_commands.c
+index f0f678e..63ba11e 100644
+--- a/src/mod/applications/mod_commands/mod_commands.c
++++ b/src/mod/applications/mod_commands/mod_commands.c
+@@ -5106,6 +5106,16 @@ SWITCH_STANDARD_API(pause_function)
+ #define ORIGINATE_SYNTAX "<call url> <exten>|&<application_name>(<app_args>) [<dialplan>] [<context>] [<cid_name>] [<cid_num>] [<timeout_sec>]"
+ SWITCH_DECLARE(const char *) switch_poutine_callback_control(const char *command, char **argv, int argc);
+ 
++SWITCH_DECLARE(void) switch_poutine_station_control(const char *command, char *response, size_t response_size);
++
++SWITCH_STANDARD_API(poutine_station_guard_function)
++{
++	char response[512];
++	switch_poutine_station_control(cmd, response, sizeof(response));
++	stream->write_function(stream, "%s\n", response);
++	return SWITCH_STATUS_SUCCESS;
++}
++
+ SWITCH_STANDARD_API(poutine_callback_guard_function)
+ {
+ 	char *copy, *argv[8];
+@@ -7710,6 +7720,9 @@ SWITCH_MODULE_LOAD_FUNCTION(mod_commands_load)
+ 	SWITCH_ADD_API(commands_api_interface, "msleep", "Sleep N milliseconds", msleep_function, "<milliseconds>");
+ 	SWITCH_ADD_API(commands_api_interface, "nat_map", "Manage NAT", nat_map_function, "[status|republish|reinit] | [add|del] <port> [tcp|udp] [static]");
+ 	SWITCH_ADD_API(commands_api_interface, "originate", "Originate a call", originate_function, ORIGINATE_SYNTAX);
++	SWITCH_ADD_API(commands_api_interface, "poutine_station_guard", "Disposable signed station fixture", poutine_station_guard_function,
++		"<verb> <boot> <runtime> <generation> <attempt> <digest> <cutoff-usec> <mode-or-recipient> <hmac> | "
++		"end <boot> <runtime> <generation> <attempt> <digest> <station> <recipient> <request> <requested-usec> <stop-usec> <hmac>");
+ 	SWITCH_ADD_API(commands_api_interface, "poutine_callback_guard", "Disposable callback guard fixture", poutine_callback_guard_function,
+ 		"arm <A> <attempt> <B> <UTC-usec> <block|ready|ready-admit|post-clock> | <status|release|cancel|check-bridge|recipient-status> <attempt> | recipient-admit <attempt> <core> <call-id> <branch> <cseq> <receive-usec> <sha256>");
+ 	SWITCH_ADD_API(commands_api_interface, "pause", "Pause media on a channel", pause_function, PAUSE_SYNTAX);
+diff --git a/src/switch_channel.c b/src/switch_channel.c
+index d3508b5..5484697 100644
+--- a/src/switch_channel.c
++++ b/src/switch_channel.c
+@@ -192,7 +192,11 @@ struct switch_channel {
+ 	switch_event_t *log_tags;
+ };
+ 
++static void cb_station_native_terminal(const char *uuid);
++static void cb_station_native_timeout(const char *uuid);
++static int cb_station_is_protected(switch_channel_t *channel);
+ #include "freeswitch-guard.c"
++#include "freeswitch-station-core.c"
+ 
+ static void process_device_hup(switch_channel_t *channel);
+ static void switch_channel_check_device_state(switch_channel_t *channel, switch_channel_callstate_t callstate);
+@@ -3385,8 +3389,9 @@ SWITCH_DECLARE(void) switch_channel_set_hangup_time(switch_channel_t *channel)
+ }
+ 
+ 
+-SWITCH_DECLARE(switch_channel_state_t) switch_channel_perform_hangup(switch_channel_t *channel,
+-																	 const char *file, const char *func, int line, switch_call_cause_t hangup_cause)
++static switch_channel_state_t poutine_channel_perform_hangup(switch_channel_t *channel,
++		const char *file, const char *func, int line, switch_call_cause_t hangup_cause,
++		int native_timer, const cb_station_cancel *cancel, const cb_station_end *physical_end, int64_t *native_commit)
+ {
+ 	int ok = 0;
+ 
+@@ -3395,11 +3400,18 @@ SWITCH_DECLARE(switch_channel_state_t) switch_channel_perform_hangup(switch_chan
+ 	/* one per customer */
+ 	switch_mutex_lock(channel->state_mutex);
+ 	if (!(channel->opaque_flags & OCF_HANGUP)) {
+-		cb_revoke_channel(channel);
+-		channel->opaque_flags |= OCF_HANGUP;
+-		ok = 1;
++		if (physical_end) {
++			ok = cb_station_physical_end_first(channel, physical_end, native_commit);
++		} else if (cancel) {
++			ok = cb_station_cancel_first(channel, cancel, native_commit);
++		} else {
++			cb_revoke_channel_with_timer(channel, native_timer);
++			channel->opaque_flags |= OCF_HANGUP;
++			ok = 1;
++		}
+ 	}
+ 	switch_mutex_unlock(channel->state_mutex);
++	if ((cancel || physical_end) && !ok) return channel->state;
+ 
+ 	if (switch_channel_test_flag(channel, CF_LEG_HOLDING)) {
+ 		switch_channel_mark_hold(channel, SWITCH_FALSE);
+@@ -3464,6 +3476,17 @@ SWITCH_DECLARE(switch_channel_state_t) switch_channel_perform_hangup(switch_chan
+ 	return channel->state;
+ }
+ 
++SWITCH_DECLARE(switch_channel_state_t) switch_channel_perform_hangup(switch_channel_t *channel,
++																	 const char *file, const char *func, int line, switch_call_cause_t hangup_cause)
++{
++	return poutine_channel_perform_hangup(channel, file, func, line, hangup_cause, 0, NULL, NULL, NULL);
++}
++
++SWITCH_DECLARE(void) switch_poutine_station_timeout_hangup(switch_channel_t *channel, const char *file, const char *func, int line)
++{
++	(void)poutine_channel_perform_hangup(channel, file, func, line, SWITCH_CAUSE_NO_ANSWER, 1, NULL, NULL, NULL);
++}
++
+ static switch_status_t send_ind(switch_channel_t *channel, switch_core_session_message_types_t msg_id, const char *file, const char *func, int line)
+ {
+ 	switch_core_session_message_t msg = { 0 };
+@@ -3610,6 +3633,8 @@ SWITCH_DECLARE(switch_status_t) switch_channel_perform_pre_answer(switch_channel
+ 
+ 	switch_assert(channel != NULL);
+ 
++	if (cb_station_private(channel)) return SWITCH_STATUS_FALSE;
++
+ 	if (channel->hangup_cause || channel->state >= CS_HANGUP) {
+ 		return SWITCH_STATUS_FALSE;
+ 	}
+@@ -3819,15 +3844,20 @@ SWITCH_DECLARE(switch_status_t) switch_channel_execute_on(switch_channel_t *chan
+ 	return x ? SWITCH_STATUS_SUCCESS : SWITCH_STATUS_FALSE;
+ }
+ 
+-SWITCH_DECLARE(switch_status_t) switch_channel_perform_mark_answered(switch_channel_t *channel, const char *file, const char *func, int line)
++static switch_status_t poutine_channel_perform_mark_answered(switch_channel_t *channel, const char *file, const char *func, int line,
++	bool native_recipient)
+ {
+ 	switch_event_t *event;
+ 	const char *uuid;
+ 	switch_core_session_t *other_session;
+ 	const char *var;
++	int answer_published = 0;
+ 
+ 	switch_assert(channel != NULL);
+ 
++	if (!native_recipient && switch_poutine_station_recipient_receipt_mode(channel->session)) return SWITCH_STATUS_FALSE;
++	if (!switch_poutine_station_answer_ready(channel->session)) return SWITCH_STATUS_FALSE;
++
+ 	if (channel->hangup_cause || channel->state >= CS_HANGUP) {
+ 		return SWITCH_STATUS_FALSE;
+ 	}
+@@ -3844,7 +3874,7 @@ SWITCH_DECLARE(switch_status_t) switch_channel_perform_mark_answered(switch_chan
+ 		switch_mutex_unlock(channel->profile_mutex);
+ 	}
+ 
+-	switch_channel_set_flag(channel, CF_ANSWERED);
++	if (!cb_station_mark_answered(channel, native_recipient)) return SWITCH_STATUS_FALSE;
+ 
+ 	if (switch_true(switch_channel_get_variable(channel, "video_mirror_input"))) {
+ 		switch_channel_set_flag(channel, CF_VIDEO_MIRROR_INPUT);
+@@ -3854,8 +3884,9 @@ SWITCH_DECLARE(switch_status_t) switch_channel_perform_mark_answered(switch_chan
+ 
+ 	if (switch_event_create(&event, SWITCH_EVENT_CHANNEL_ANSWER) == SWITCH_STATUS_SUCCESS) {
+ 		switch_channel_event_set_data(channel, event);
+-		switch_event_fire(&event);
++		answer_published = switch_event_fire(&event) == SWITCH_STATUS_SUCCESS && switch_event_running() == SWITCH_STATUS_SUCCESS;
+ 	}
++	if (native_recipient) cb_station_report_recipient_answer(channel, answer_published);
+ 
+ 	/* if we're the child of another channel and the other channel is in a blocking read they will never realize we have answered so send
+ 	   a SWITCH_SIG_BREAK to interrupt any blocking reads on that channel
+@@ -3931,6 +3962,17 @@ SWITCH_DECLARE(switch_status_t) switch_channel_perform_mark_answered(switch_chan
+ 	return SWITCH_STATUS_SUCCESS;
+ }
+ 
++SWITCH_DECLARE(switch_status_t) switch_channel_perform_mark_answered(switch_channel_t *channel, const char *file, const char *func, int line)
++{
++	return poutine_channel_perform_mark_answered(channel, file, func, line, false);
++}
++
++SWITCH_DECLARE(switch_status_t) switch_poutine_station_perform_recipient_answer(switch_channel_t *channel,
++	const char *file, const char *func, int line)
++{
++	return poutine_channel_perform_mark_answered(channel, file, func, line, true);
++}
++
+ SWITCH_DECLARE(switch_status_t) switch_channel_perform_answer(switch_channel_t *channel, const char *file, const char *func, int line)
+ {
+ 	switch_core_session_message_t msg = { 0 };
+@@ -3950,6 +3992,11 @@ SWITCH_DECLARE(switch_status_t) switch_channel_perform_answer(switch_channel_t *
+ 		return SWITCH_STATUS_SUCCESS;
+ 	}
+ 
++	if (!cb_station_prepare_answer(channel)) {
++		switch_channel_hangup(channel, SWITCH_CAUSE_CALL_REJECTED);
++		return SWITCH_STATUS_FALSE;
++	}
++
+ 	msg.message_id = SWITCH_MESSAGE_INDICATE_ANSWER;
+ 	msg.from = channel->name;
+ 	status = switch_core_session_perform_receive_message(channel->session, &msg, file, func, line);
+diff --git a/src/switch_core_session.c b/src/switch_core_session.c
+index c0d3853..1a563d6 100644
+--- a/src/switch_core_session.c
++++ b/src/switch_core_session.c
+@@ -37,6 +37,8 @@
+ #include "switch_core.h"
+ #include "private/switch_core_pvt.h"
+ 
++SWITCH_DECLARE(int) switch_poutine_station_protected(switch_core_session_t *session);
++
+ #define DEBUG_THREAD_POOL
+ 
+ struct switch_session_manager session_manager;
+@@ -849,6 +851,14 @@ SWITCH_DECLARE(switch_status_t) switch_core_session_perform_receive_message(swit
+ 
+ 	switch_assert(session != NULL);
+ 
++	/* Protected bridge indications are consumed by the exact executor before
++	 * entering the generic media, endpoint, hook, and recovery machinery. */
++	if ((message->message_id == SWITCH_MESSAGE_INDICATE_BRIDGE || message->message_id == SWITCH_MESSAGE_INDICATE_UNBRIDGE) &&
++		switch_poutine_station_protected(session)) {
++		switch_core_session_free_message(&message);
++		return SWITCH_STATUS_FALSE;
++	}
++
+ 	if (message->message_id == SWITCH_MESSAGE_INDICATE_SIGNAL_DATA) {
+ 		if (session->endpoint_interface->io_routines->receive_message) {
+ 			status = session->endpoint_interface->io_routines->receive_message(session, message);
+diff --git a/src/switch_ivr.c b/src/switch_ivr.c
+index 098f7a8..1510170 100644
+--- a/src/switch_ivr.c
++++ b/src/switch_ivr.c
+@@ -37,6 +37,12 @@
+ 
+ #include <switch.h>
+ #include <switch_ivr.h>
++#include <time.h>
++
++SWITCH_DECLARE(int) switch_poutine_station_answer_ready(switch_core_session_t *session);
++SWITCH_DECLARE(int) switch_poutine_station_protected(switch_core_session_t *session);
++SWITCH_DECLARE(int) switch_poutine_station_park_recipient(switch_core_session_t *session, int plain);
++SWITCH_DECLARE(void) switch_poutine_station_report_recipient_park(switch_core_session_t *session, switch_event_t **event);
+ 
+ SWITCH_DECLARE(switch_status_t) switch_ivr_sound_test(switch_core_session_t *session)
+ {
+@@ -964,9 +970,17 @@ SWITCH_DECLARE(switch_status_t) switch_ivr_park(switch_core_session_t *session,
+ 	switch_frame_t write_frame = { 0 };
+ 	unsigned char *abuf = NULL;
+ 	switch_codec_implementation_t imp = { 0 };
++	int protected_station = switch_poutine_station_protected(session);
++	int recipient_park;
++	struct timespec station_expires;
+ 
+ 
+ 
++	if (protected_station && (!switch_poutine_station_answer_ready(session) || !switch_core_session_in_thread(session) ||
++		args || switch_channel_test_flag(channel, CF_SIGNAL_DATA) || switch_channel_test_flag(channel, CF_UNICAST))) {
++		return SWITCH_STATUS_FALSE;
++	}
++
+ 	if (switch_channel_test_flag(channel, CF_RECOVERED) && switch_channel_test_flag(channel, CF_CONTROLLED)) {
+ 		switch_channel_clear_flag(channel, CF_CONTROLLED);
+ 	}
+@@ -996,16 +1010,56 @@ SWITCH_DECLARE(switch_status_t) switch_ivr_park(switch_core_session_t *session,
+ 		switch_channel_set_variable(channel, SWITCH_PARK_AFTER_BRIDGE_VARIABLE, NULL);
+ 	}
+ 
+-	switch_channel_set_flag(channel, CF_CONTROLLED);
+-	switch_channel_set_flag(channel, CF_PARK);
++	if (protected_station) {
++		/* One duration from entry. The station offer cutoff governed Answer only. */
++		if (timeout <= 0 || timeout > 30 || clock_gettime(CLOCK_MONOTONIC, &station_expires)) {
++			arg_recursion_check_stop(args);
++			switch_channel_hangup(channel, SWITCH_CAUSE_CALL_REJECTED);
++			return SWITCH_STATUS_FALSE;
++		}
++		station_expires.tv_sec += timeout;
++	}
++
++	recipient_park = switch_poutine_station_park_recipient(session, !args);
++	if (recipient_park < 0) {
++		arg_recursion_check_stop(args);
++		return SWITCH_STATUS_FALSE;
++	}
++	if (!recipient_park) {
++		switch_channel_set_flag(channel, CF_CONTROLLED);
++		switch_channel_set_flag(channel, CF_PARK);
++	}
+ 
+ 	if (switch_event_create(&event, SWITCH_EVENT_CHANNEL_PARK) == SWITCH_STATUS_SUCCESS) {
+ 		switch_channel_event_set_data(channel, event);
+-		switch_event_fire(&event);
++		if (recipient_park) {
++			switch_poutine_station_report_recipient_park(session, &event);
++		} else {
++			switch_event_fire(&event);
++		}
+ 	}
+ 
+ 	while (switch_channel_ready(channel) && switch_channel_test_flag(channel, CF_CONTROLLED) && switch_channel_test_flag(channel, CF_PARK)) {
+ 
++		if (protected_station) {
++			struct timespec now;
++			/* This private station parks for signaling only. An RTP read can
++			 * defer a queued peer BYE until the first packet arrives. */
++			switch_ivr_parse_signal_data(session, SWITCH_FALSE, SWITCH_TRUE);
++			if (!switch_channel_ready(channel)) break;
++			if (!switch_poutine_station_answer_ready(session) || switch_channel_test_flag(channel, CF_UNICAST)) {
++				switch_channel_hangup(channel, SWITCH_CAUSE_NORMAL_CLEARING);
++				break;
++			}
++			if (clock_gettime(CLOCK_MONOTONIC, &now) || now.tv_sec > station_expires.tv_sec ||
++				(now.tv_sec == station_expires.tv_sec && now.tv_nsec >= station_expires.tv_nsec)) {
++				switch_channel_hangup(channel, timeout_cause);
++				break;
++			}
++			switch_yield(10000);
++			continue;
++		}
++
+ 		if (!rate && switch_channel_media_ready(channel)) {
+ 			switch_core_session_get_read_impl(session, &read_impl);
+ 			rate = read_impl.actual_samples_per_second;
+@@ -3571,6 +3625,7 @@ SWITCH_DECLARE(switch_status_t) switch_ivr_generate_json_cdr(switch_core_session
+ SWITCH_DECLARE(void) switch_ivr_park_session(switch_core_session_t *session)
+ {
+ 	switch_channel_t *channel = switch_core_session_get_channel(session);
++	if (!switch_poutine_station_answer_ready(session)) return;
+ 	switch_channel_set_flag(channel, CF_TRANSFER);
+ 	switch_channel_set_state(channel, CS_PARK);
+ 
+diff --git a/src/switch_ivr_bridge.c b/src/switch_ivr_bridge.c
+index 2002530..6abfdc4 100644
+--- a/src/switch_ivr_bridge.c
++++ b/src/switch_ivr_bridge.c
+@@ -32,6 +32,9 @@
+ #include <switch.h>
+ #include <stdint.h>
+ 
++SWITCH_DECLARE(int) switch_poutine_station_protected(switch_core_session_t *session);
++SWITCH_DECLARE(int) switch_poutine_station_bridge_indication(switch_core_session_t *session, const char *recipient, int cleanup);
++SWITCH_DECLARE(int) switch_poutine_station_bridge_media_current(const char *first, const char *second);
+ SWITCH_DECLARE(int) switch_poutine_bridge_protected(const char *agent, const char *recipient);
+ SWITCH_DECLARE(int) switch_poutine_bridge_schedule(const char *agent, const char *recipient, const char *attempt);
+ SWITCH_DECLARE(int) switch_poutine_bridge_enter(const char *agent, const char *recipient);
+@@ -39,7 +41,7 @@ SWITCH_DECLARE(int) switch_poutine_bridge_wait(const char *agent, const char *re
+ SWITCH_DECLARE(int) switch_poutine_bridge_wait_peer(switch_core_session_t *session, const char *recipient);
+ SWITCH_DECLARE(void) switch_poutine_bridge_finish_denial(const char *agent, const char *recipient);
+ SWITCH_DECLARE(int) switch_poutine_bridge_commit(const char *agent, const char *recipient, int live_answered,
+-	char attempt[37], int64_t *commit_utc);
++	char attempt[37], int64_t *commit_utc, char grant[37]);
+ 
+ static switch_status_t poutine_multi_threaded_bridge(switch_core_session_t *session, switch_core_session_t *peer_session,
+ 	switch_input_callback_function_t input_callback, void *session_data, void *peer_session_data, int poutine_path);
+@@ -380,7 +382,7 @@ static void *audio_bridge_thread(switch_thread_t *thread, void *obj)
+ 	switch_core_session_t *session_a, *session_b;
+ 	uint32_t read_frame_count = 0;
+ 	const char *app_name = NULL, *app_arg = NULL;
+-	int inner_bridge = 0, exec_check = 0;
++	int inner_bridge = 0, exec_check = 0, protected_station;
+ 	switch_codec_t silence_codec = { 0 };
+ 	switch_frame_t silence_frame = { 0 };
+ 	int16_t silence_data[SWITCH_RECOMMENDED_BUFFER_SIZE / 2] = { 0 };
+@@ -417,6 +419,7 @@ static void *audio_bridge_thread(switch_thread_t *thread, void *obj)
+ 
+ 	chan_a = switch_core_session_get_channel(session_a);
+ 	chan_b = switch_core_session_get_channel(session_b);
++	protected_station = switch_poutine_station_protected(session_a) || switch_poutine_station_protected(session_b);
+ 
+ 	if ((exec_app = switch_channel_get_variable(chan_a, "bridge_pre_execute_app"))) {
+ 		exec_data = switch_channel_get_variable(chan_a, "bridge_pre_execute_data");
+@@ -570,7 +573,8 @@ static void *audio_bridge_thread(switch_thread_t *thread, void *obj)
+ 			switch_core_session_receive_message(session_a, &hmsg);
+ 		}
+ 
+-		if (read_frame_count > DEFAULT_LEAD_FRAMES && switch_channel_media_ack(chan_a) && switch_core_session_private_event_count(session_a)) {
++		if (!protected_station && read_frame_count > DEFAULT_LEAD_FRAMES && switch_channel_media_ack(chan_a) &&
++			switch_core_session_private_event_count(session_a)) {
+ 			switch_channel_set_flag(chan_b, CF_SUSPEND);
+ 			msg.numeric_arg = 42;
+ 			msg.string_arg = data->b_uuid;
+@@ -814,6 +819,9 @@ static void *audio_bridge_thread(switch_thread_t *thread, void *obj)
+ 				continue;
+ 			}
+ 
++			if (protected_station && !switch_poutine_station_bridge_media_current(switch_core_session_get_uuid(session_a),
++				switch_core_session_get_uuid(session_b))) goto end_of_bridge_loop;
++
+ 			if (status != SWITCH_STATUS_BREAK && !switch_channel_test_flag(chan_a, CF_HOLD) && !switch_channel_test_flag(chan_b, CF_LEG_HOLDING)) {
+ 				if (switch_core_session_write_frame(session_b, read_frame, SWITCH_IO_FLAG_NONE, stream_id) != SWITCH_STATUS_SUCCESS) {
+ 					switch_log_printf(SWITCH_CHANNEL_SESSION_LOG(session_a), SWITCH_LOG_DEBUG,
+@@ -1085,6 +1093,22 @@ static const switch_state_handler_table_t audio_bridge_peer_state_handlers = {
+ };
+ 
+ 
++static int poutine_bridge_leg_guarded(switch_core_session_t *session)
++{
++	return session && (switch_poutine_station_protected(session) ||
++		switch_poutine_bridge_protected(switch_core_session_get_uuid(session), ""));
++}
++
++static int poutine_bridge_uuid_guarded(const char *uuid)
++{
++	switch_core_session_t *session;
++	int guarded;
++	if (zstr(uuid) || !(session = switch_core_session_locate(uuid))) return 0;
++	guarded = poutine_bridge_leg_guarded(session);
++	switch_core_session_rwunlock(session);
++	return guarded;
++}
++
+ SWITCH_DECLARE(switch_status_t) switch_ivr_bridge_bleg(switch_core_session_t *session, switch_core_session_t *peer_session, uint32_t max_wait_ms)
+ {
+ 	switch_channel_t *channel;
+@@ -1092,8 +1112,9 @@ SWITCH_DECLARE(switch_status_t) switch_ivr_bridge_bleg(switch_core_session_t *se
+ 	switch_status_t status = SWITCH_STATUS_SUCCESS;
+ 
+ 	switch_assert(session);
++	if (poutine_bridge_leg_guarded(session) || poutine_bridge_leg_guarded(peer_session)) return SWITCH_STATUS_FALSE;
+ 	channel = switch_core_session_get_channel(session);
+-	
++
+ 	switch_channel_set_flag(channel, CF_ARRANGED_BRIDGE);
+ 
+ 	if (peer_session) {
+@@ -1280,7 +1301,12 @@ static switch_status_t uuid_bridge_on_soft_execute(switch_core_session_t *sessio
+ 		{
+ 			int poutine_path = switch_poutine_bridge_enter(switch_core_session_get_uuid(session),
+ 				switch_core_session_get_uuid(other_session));
+-			if (poutine_path < 0) goto done;
++			if (poutine_path < 0) {
++				poutine_clear_bridge_preparation(channel);
++				poutine_clear_bridge_preparation(other_channel);
++				switch_poutine_bridge_finish_denial(switch_core_session_get_uuid(session), switch_core_session_get_uuid(other_session));
++				goto done;
++			}
+ 			poutine_multi_threaded_bridge(session, other_session, NULL, NULL, NULL, poutine_path);
+ 		}
+ 
+@@ -1568,7 +1594,7 @@ static switch_status_t poutine_signal_bridge(switch_core_session_t *session, swi
+ 
+ SWITCH_DECLARE(switch_status_t) switch_ivr_signal_bridge(switch_core_session_t *session, switch_core_session_t *peer_session)
+ {
+-	if (switch_poutine_bridge_protected(switch_core_session_get_uuid(session), switch_core_session_get_uuid(peer_session))) {
++	if (poutine_bridge_leg_guarded(session) || poutine_bridge_leg_guarded(peer_session)) {
+ 		return SWITCH_STATUS_FALSE;
+ 	}
+ 	return poutine_signal_bridge(session, peer_session);
+@@ -1701,13 +1727,14 @@ static switch_status_t poutine_multi_threaded_bridge(switch_core_session_t *sess
+ 	switch_channel_state_t state;
+ 	switch_event_t *event;
+ 	int br = 0, poutine_committed = 0;
++	int station = switch_poutine_station_protected(session);
+ 	int inner_bridge = switch_channel_test_flag(caller_channel, CF_INNER_BRIDGE);
+ 	const char *var;
+ 	switch_call_cause_t cause;
+ 	switch_core_session_message_t msg = { 0 };
+ 
+-	if (!poutine_path && switch_poutine_bridge_protected(switch_core_session_get_uuid(session),
+-		switch_core_session_get_uuid(peer_session))) return SWITCH_STATUS_FALSE;
++	if (!poutine_path && (poutine_bridge_leg_guarded(session) || poutine_bridge_leg_guarded(peer_session))) return SWITCH_STATUS_FALSE;
++	if (switch_poutine_station_protected(peer_session)) return SWITCH_STATUS_FALSE;
+ 
+ 	if (poutine_path && (!poutine_bridge_media_supported(caller_channel) || !poutine_bridge_media_supported(peer_channel))) {
+ 		status = SWITCH_STATUS_FALSE;
+@@ -1839,7 +1866,8 @@ static switch_status_t poutine_multi_threaded_bridge(switch_core_session_t *sess
+ 			}
+ 
+ 			msg.string_arg = switch_core_session_strdup(session, switch_core_session_get_uuid(peer_session));
+-			if (switch_core_session_receive_message(session, &msg) != SWITCH_STATUS_SUCCESS) {
++			if (station ? !switch_poutine_station_bridge_indication(session, msg.string_arg, 0) :
++				switch_core_session_receive_message(session, &msg) != SWITCH_STATUS_SUCCESS) {
+ 				status = SWITCH_STATUS_FALSE;
+ 				abort_call(caller_channel, peer_channel);
+ 				switch_core_session_rwunlock(peer_session);
+@@ -1871,7 +1899,7 @@ static switch_status_t poutine_multi_threaded_bridge(switch_core_session_t *sess
+ 			}
+ 
+ 			if (poutine_path) {
+-				char attempt[37];
++				char attempt[37], grant[37];
+ 				int64_t commit_utc;
+ 				const char *agent_uuid = switch_core_session_get_uuid(session);
+ 				const char *recipient_uuid = switch_core_session_get_uuid(peer_session);
+@@ -1879,7 +1907,7 @@ static switch_status_t poutine_multi_threaded_bridge(switch_core_session_t *sess
+ 				int live_answered = released && switch_channel_ready(caller_channel) && switch_channel_ready(peer_channel) &&
+ 					poutine_bridge_media_supported(caller_channel) && poutine_bridge_media_supported(peer_channel) &&
+ 					switch_channel_test_flag(caller_channel, CF_ANSWERED) && switch_channel_test_flag(peer_channel, CF_ANSWERED);
+-				if (!released || !switch_poutine_bridge_commit(agent_uuid, recipient_uuid, live_answered, attempt, &commit_utc)) {
++				if (!released || !switch_poutine_bridge_commit(agent_uuid, recipient_uuid, live_answered, attempt, &commit_utc, grant)) {
+ 					status = SWITCH_STATUS_FALSE;
+ 					abort_call(caller_channel, peer_channel);
+ 					switch_core_session_rwunlock(peer_session);
+@@ -1892,6 +1920,7 @@ static switch_status_t poutine_multi_threaded_bridge(switch_core_session_t *sess
+ 					switch_event_add_header_string(event, SWITCH_STACK_BOTTOM, "Bridge-A-Unique-ID", switch_core_session_get_uuid(session));
+ 					switch_event_add_header_string(event, SWITCH_STACK_BOTTOM, "Bridge-B-Unique-ID", switch_core_session_get_uuid(peer_session));
+ 					switch_event_add_header_string(event, SWITCH_STACK_BOTTOM, "Poutine-Callback-Bridge-Commit", attempt);
++					if (*grant) switch_event_add_header_string(event, SWITCH_STACK_BOTTOM, "Poutine-Callback-Bridge-Grant", grant);
+ 					switch_event_add_header(event, SWITCH_STACK_BOTTOM, "Poutine-Callback-Bridge-Commit-UTC-Usec", "%lld", (long long) commit_utc);
+ 					switch_channel_event_set_data(caller_channel, event);
+ 					switch_event_add_presence_data_cols(peer_channel, event, "Bridge-B-PD-");
+@@ -2012,7 +2041,11 @@ static switch_status_t poutine_multi_threaded_bridge(switch_core_session_t *sess
+ 	switch_core_session_receive_message(peer_session, &msg);
+ 
+ 	msg.string_arg = switch_core_session_strdup(session, switch_core_session_get_uuid(peer_session));
+-	switch_core_session_receive_message(session, &msg);
++	if (station) {
++		if (poutine_committed) (void)switch_poutine_station_bridge_indication(session, msg.string_arg, 1);
++	} else {
++		switch_core_session_receive_message(session, &msg);
++	}
+ 
+ 	state = switch_channel_get_state(caller_channel);
+ 
+@@ -2151,8 +2184,11 @@ static switch_status_t poutine_uuid_bridge(const char *originator_uuid, const ch
+ 			originator_channel = switch_core_session_get_channel(originator_session);
+ 			originatee_channel = switch_core_session_get_channel(originatee_session);
+ 
+-			if (attempt && (!poutine_bridge_media_supported(originator_channel) || !poutine_bridge_media_supported(originatee_channel) ||
+-				!switch_channel_test_flag(originator_channel, CF_ANSWERED) || !switch_channel_test_flag(originatee_channel, CF_ANSWERED))) {
++			if ((!attempt && (poutine_bridge_leg_guarded(originator_session) || poutine_bridge_leg_guarded(originatee_session))) ||
++				switch_poutine_station_protected(originatee_session) ||
++				(attempt && (!poutine_bridge_media_supported(originator_channel) || !poutine_bridge_media_supported(originatee_channel) ||
++				 !switch_channel_test_flag(originator_channel, CF_ANSWERED) || !switch_channel_test_flag(originatee_channel, CF_ANSWERED) ||
++				 !switch_channel_media_up(originator_channel)))) {
+ 				switch_core_session_rwunlock(originatee_session);
+ 				switch_core_session_rwunlock(originator_session);
+ 				return SWITCH_STATUS_FALSE;
+@@ -2186,7 +2222,7 @@ static switch_status_t poutine_uuid_bridge(const char *originator_uuid, const ch
+ 			}
+ 
+ 			if (!switch_channel_media_up(originator_channel)) {
+-				if (switch_channel_media_up(originatee_channel)) {
++				if (!attempt && switch_channel_media_up(originatee_channel)) {
+ 					swap_session = originator_session;
+ 					originator_session = originatee_session;
+ 					originatee_session = swap_session;
+@@ -2404,6 +2440,9 @@ SWITCH_DECLARE(switch_status_t) switch_ivr_intercept_session(switch_core_session
+ 	const char *buuid, *var;
+ 	char brto[SWITCH_UUID_FORMATTED_LENGTH + 1] = "";
+ 	switch_status_t status = SWITCH_STATUS_FALSE;
++	int pre_bond;
++
++	if (poutine_bridge_leg_guarded(session) || poutine_bridge_uuid_guarded(uuid)) return status;
+ 
+ 	if (bleg) {
+ 		if (switch_ivr_find_bridged_uuid(uuid, brto, sizeof(brto)) == SWITCH_STATUS_SUCCESS) {
+@@ -2421,6 +2460,10 @@ SWITCH_DECLARE(switch_status_t) switch_ivr_intercept_session(switch_core_session
+ 
+ 	channel = switch_core_session_get_channel(session);
+ 	rchannel = switch_core_session_get_channel(rsession);
++	if (poutine_bridge_leg_guarded(rsession)) {
++		switch_core_session_rwunlock(rsession);
++		return status;
++	}
+ 	buuid = switch_channel_get_partner_uuid(rchannel);
+ 
+ 	if (zstr(buuid) || !strcasecmp(buuid, switch_core_session_get_uuid(session))) {
+@@ -2441,15 +2484,24 @@ SWITCH_DECLARE(switch_status_t) switch_ivr_intercept_session(switch_core_session
+ 		}
+ 	}
+ 
+-	switch_channel_answer(channel);
+-
+-	if (!zstr(buuid)) {
+-		if ((bsession = switch_core_session_locate(buuid))) {
+-			bchannel = switch_core_session_get_channel(bsession);
+-			switch_channel_set_flag(bchannel, CF_INTERCEPT);
++	var = switch_channel_get_variable(channel, "intercept_pre_bond");
++	pre_bond = var && switch_true(var);
++	if (pre_bond && poutine_bridge_uuid_guarded(switch_channel_get_partner_uuid(channel))) {
++		switch_core_session_rwunlock(rsession);
++		return status;
++	}
++	if (!zstr(buuid) && (bsession = switch_core_session_locate(buuid))) {
++		if (poutine_bridge_leg_guarded(bsession)) {
++			switch_core_session_rwunlock(bsession);
++			switch_core_session_rwunlock(rsession);
++			return status;
+ 		}
++		bchannel = switch_core_session_get_channel(bsession);
+ 	}
+ 
++	switch_channel_answer(channel);
++	if (bchannel) switch_channel_set_flag(bchannel, CF_INTERCEPT);
++
+ 	if (!switch_channel_test_flag(rchannel, CF_ANSWERED)) {
+ 		switch_channel_answer(rchannel);
+ 	}
+@@ -2463,7 +2515,7 @@ SWITCH_DECLARE(switch_status_t) switch_ivr_intercept_session(switch_core_session
+ 		switch_channel_set_variable(bchannel, "park_after_bridge", "true");
+ 	}
+ 
+-	if ((var = switch_channel_get_variable(channel, "intercept_pre_bond")) && switch_true(var)) {
++	if (pre_bond) {
+ 		switch_channel_set_variable(channel, SWITCH_SIGNAL_BOND_VARIABLE, uuid);
+ 		switch_channel_set_variable_partner(channel, SWITCH_SIGNAL_BOND_VARIABLE, switch_core_session_get_uuid(session));
+ 	}
+diff --git a/src/switch_core_state_machine.c b/src/switch_core_state_machine.c
+index b2bc14a..b6b7f21 100644
+--- a/src/switch_core_state_machine.c
++++ b/src/switch_core_state_machine.c
+@@ -35,6 +35,9 @@
+ #include <switch.h>
+ #include "private/switch_core_pvt.h"
+ 
++SWITCH_DECLARE(void) switch_poutine_station_recipient_report(switch_core_session_t *session, switch_event_t **event,
++	switch_call_cause_t cause);
++
+ static void switch_core_standard_on_init(switch_core_session_t *session)
+ {
+ 	switch_log_printf(SWITCH_CHANNEL_SESSION_LOG(session), SWITCH_LOG_DEBUG, "%s Standard INIT\n", switch_channel_get_name(session->channel));
+@@ -955,7 +958,11 @@ SWITCH_DECLARE(void) switch_core_session_reporting_state(switch_core_session_t *
+ 				switch_safe_free(xml_cdr_text);
+ 			}
+ 		}
+-		switch_event_fire(&event);
++		if (cause == SWITCH_CAUSE_NO_ANSWER || cause == SWITCH_CAUSE_ORIGINATOR_CANCEL) {
++			switch_poutine_station_recipient_report(session, &event, cause);
++		} else {
++			switch_event_fire(&event);
++		}
+ 	}
+ 
+ 
+diff --git a/src/switch_ivr_originate.c b/src/switch_ivr_originate.c
+index 99c7099..10fb15d 100644
+--- a/src/switch_ivr_originate.c
++++ b/src/switch_ivr_originate.c
+@@ -32,6 +32,9 @@
+  */
+ 
+ #include <switch.h>
++
++SWITCH_DECLARE(void) switch_poutine_station_timeout_hangup(switch_channel_t *channel, const char *file, const char *func, int line);
++
+ #define QUOTED_ESC_COMMA 1
+ #define UNQUOTED_ESC_COMMA 2
+ 
+@@ -2098,7 +2101,7 @@ SWITCH_DECLARE(switch_status_t) switch_ivr_originate(switch_core_session_t *sess
+ 	char *odata, *var;
+ 	switch_call_cause_t reason = SWITCH_CAUSE_NONE;
+ 	switch_call_cause_t force_reason = SWITCH_CAUSE_NONE;
+-	uint8_t to = 0;
++	uint8_t to = 0, poutine_global_timeout_won = 0;
+ 	char *var_val;
+ 	const char *ringback_data = NULL;
+ 	switch_event_t *var_event = NULL;
+@@ -2768,6 +2771,7 @@ SWITCH_DECLARE(switch_status_t) switch_ivr_originate(switch_core_session_t *sess
+ 			oglobals.ringback_ok = 1;
+ 			var = NULL;
+ 			to = 0;
++			poutine_global_timeout_won = 0;
+ 			oglobals.sent_ring = 0;
+ 			oglobals.progress = 0;
+ 			myflags = dftflags;
+@@ -3288,6 +3292,7 @@ SWITCH_DECLARE(switch_status_t) switch_ivr_originate(switch_core_session_t *sess
+ 					if (elapsed > (time_t) timelimit_sec) {
+ 						to++;
+ 						oglobals.idx = IDX_TIMEOUT;
++						poutine_global_timeout_won = and_argc == 1 && !(fail_on_single_reject && oglobals.hups);
+ 						goto notready;
+ 					}
+ 
+@@ -3404,6 +3409,8 @@ SWITCH_DECLARE(switch_status_t) switch_ivr_originate(switch_core_session_t *sess
+ 					}
+ 					if (!ok) {
+ 						oglobals.idx = IDX_TIMEOUT;
++						/* An elapsed sample alone does not identify why the loop exited. */
++						poutine_global_timeout_won = to && and_argc == 1 && !(fail_on_single_reject && oglobals.hups);
+ 						goto notready;
+ 					}
+ 				}
+@@ -3817,7 +3824,11 @@ SWITCH_DECLARE(switch_status_t) switch_ivr_originate(switch_core_session_t *sess
+ 							if (force_reason == SWITCH_CAUSE_LOSE_RACE || reason == SWITCH_CAUSE_LOSE_RACE) {
+ 								switch_channel_set_variable(oglobals.originate_status[i].peer_channel, "group_dial_status", "loser");
+ 							}
+-							switch_channel_hangup(oglobals.originate_status[i].peer_channel, force_reason ? force_reason : reason);
++							if (poutine_global_timeout_won && oglobals.idx == IDX_TIMEOUT && !force_reason && reason == SWITCH_CAUSE_NO_ANSWER) {
++								switch_poutine_station_timeout_hangup(oglobals.originate_status[i].peer_channel, __FILE__, __func__, __LINE__);
++							} else {
++								switch_channel_hangup(oglobals.originate_status[i].peer_channel, force_reason ? force_reason : reason);
++							}
+ 						}
+ 					}
+ 				}

@@ -12,6 +12,10 @@ import (
 const (
 	maxMembershipCandidates = 4096
 	matcherTimeout          = 250 * time.Millisecond
+	maxMatchCandidates      = maxLiveWork + maxDormantCallbacks
+	matchableWork           = `((i.state='pending' AND ` + voiceRouteLive + `) OR (i.state='callback_waiting' AND ` + callbackOfferLive + `))`
+	matchRank               = `i.enqueued_at,coalesce(i.callback_source_id,i.id),i.id`
+	occupiedStates          = `('offered','connecting','active','wrap_up','callback_offered','callback_reserved','callback_active','callback_wrap_up')`
 )
 
 type PendingCandidate struct {
@@ -49,15 +53,15 @@ type preparedOffer struct {
 
 func pendingCandidates(ctx context.Context, tx *sql.Tx, tenant string) ([]PendingCandidate, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT i.id,i.queue_id,i.revision::text FROM v2_routing.interactions AS i
-		WHERE i.tenant_id = $1 AND i.state = 'pending' AND `+voiceRouteLive+`
-		ORDER BY i.enqueued_at,i.id LIMIT $2`, tenant, maxLiveWork+1)
+		WHERE i.tenant_id = $1 AND `+matchableWork+`
+		ORDER BY `+matchRank+` LIMIT $2`, tenant, maxMatchCandidates+1)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	tasks := make([]PendingCandidate, 0)
 	for rows.Next() {
-		if len(tasks) >= maxLiveWork {
+		if len(tasks) >= maxMatchCandidates {
 			return nil, ErrMatcherUnavailable
 		}
 		var task PendingCandidate
@@ -69,17 +73,20 @@ func pendingCandidates(ctx context.Context, tx *sql.Tx, tenant string) ([]Pendin
 	return tasks, rows.Err()
 }
 
-func readyCandidates(ctx context.Context, tx *sql.Tx, tenant string) ([]ReadyCandidate, error) {
+func readyCandidates(ctx context.Context, tx *sql.Tx, tenant string, tasks []PendingCandidate) ([]ReadyCandidate, error) {
+	queues := make([]string, 0, len(tasks))
+	for _, task := range tasks {
+		queues = append(queues, task.QueueID)
+	}
 	rows, err := tx.QueryContext(ctx, `SELECT a.agent_id,m.queue_id FROM v2_routing.agent_state AS a
 		JOIN v2_identity.users AS u ON u.tenant_id = a.tenant_id AND u.id = a.agent_id
 		JOIN v2_routing.queue_members AS m ON m.tenant_id = a.tenant_id AND m.agent_id = a.agent_id
-		JOIN (SELECT DISTINCT queue_id FROM v2_routing.interactions WHERE tenant_id = $1 AND state = 'pending') AS pending
-			ON pending.queue_id = m.queue_id
 		WHERE a.tenant_id = $1 AND a.available AND u.active AND u.role = 'agent'
+		AND m.queue_id IN (SELECT queue_id::uuid FROM unnest($2::text[]) AS queues(queue_id))
 		AND NOT EXISTS (SELECT FROM v2_routing.interactions AS current_work
 			WHERE current_work.tenant_id = a.tenant_id AND current_work.assigned_agent_id = a.agent_id
-			AND current_work.state IN ('offered', 'connecting', 'active', 'wrap_up'))
-		ORDER BY a.idle_since,a.agent_id,m.queue_id LIMIT $2`, tenant, maxMembershipCandidates+1)
+			AND current_work.state IN `+occupiedStates+`)
+		ORDER BY a.idle_since,a.agent_id,m.queue_id LIMIT $3`, tenant, queues, maxMembershipCandidates+1)
 	if err != nil {
 		return nil, err
 	}
@@ -109,7 +116,7 @@ func (s *Store) prepareCandidates(ctx context.Context, tx *sql.Tx, tenant string
 	if err != nil || len(tasks) == 0 {
 		return nil, err
 	}
-	agents, err := readyCandidates(ctx, tx, tenant)
+	agents, err := readyCandidates(ctx, tx, tenant, tasks)
 	if err != nil || len(agents) == 0 {
 		return nil, err
 	}
@@ -160,10 +167,11 @@ func validateCandidates(snapshot CandidateSnapshot, candidates []Candidate) ([]p
 	return offers, nil
 }
 
-func commitCandidate(ctx context.Context, tx *sql.Tx, tenant string, offer preparedOffer) error {
-	item, err := scanInteraction(tx.QueryRowContext(ctx, `UPDATE v2_routing.interactions AS i SET state = 'offered',
+func commitCandidate(ctx context.Context, tx *sql.Tx, tenant string, offer preparedOffer) (bool, error) {
+	item, err := scanInteraction(tx.QueryRowContext(ctx, `UPDATE v2_routing.interactions AS i
+		SET state = CASE WHEN i.state='callback_waiting' THEN 'callback_offered' ELSE 'offered' END,
 		assigned_agent_id = $3, offer_expires_at = least(voice_deadline, clock_timestamp() + interval '30 seconds'), revision = revision + 1
-		WHERE i.tenant_id = $1 AND i.id = $2 AND i.state = 'pending' AND i.revision = $4 AND i.queue_id = $5 AND `+voiceRouteLive+`
+		WHERE i.tenant_id = $1 AND i.id = $2 AND i.revision = $4 AND i.queue_id = $5 AND `+matchableWork+`
 		AND EXISTS (SELECT FROM v2_routing.queue_members AS m
 			JOIN v2_routing.agent_state AS a ON a.tenant_id = m.tenant_id AND a.agent_id = m.agent_id
 			JOIN v2_identity.users AS u ON u.tenant_id = a.tenant_id AND u.id = a.agent_id
@@ -171,24 +179,28 @@ func commitCandidate(ctx context.Context, tx *sql.Tx, tenant string, offer prepa
 			AND a.available AND u.active AND u.role = 'agent')
 		AND NOT EXISTS (SELECT FROM v2_routing.interactions AS current_work
 			WHERE current_work.tenant_id = i.tenant_id AND current_work.assigned_agent_id = $3
-			AND current_work.state IN ('offered','connecting','active','wrap_up'))
+			AND current_work.state IN `+occupiedStates+`)
 		RETURNING `+interactionFields, tenant, offer.interaction, offer.agent, offer.revision, offer.queue))
 	if errors.Is(err, sql.ErrNoRows) {
 		// The wall clock can pass a voice deadline while Redis prepares the
 		// batch. Skip that expired proposal and keep unrelated offers eligible.
-		var voiceExpired bool
-		if err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT voice_deadline <= clock_timestamp()
-			FROM v2_routing.interactions WHERE tenant_id = $1 AND id = $2), false)`,
-			tenant, offer.interaction).Scan(&voiceExpired); err != nil {
-			return err
+		var withdrawn bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT FROM v2_routing.interactions i
+			WHERE i.tenant_id=$1 AND i.id=$2 AND i.revision=$3 AND i.queue_id=$4
+			AND (i.voice_deadline<=clock_timestamp() OR (i.state='callback_waiting' AND NOT `+callbackOfferLive+`)))`,
+			tenant, offer.interaction, offer.revision, offer.queue).Scan(&withdrawn); err != nil {
+			return false, err
 		}
-		if voiceExpired {
-			return nil
+		if withdrawn {
+			return false, nil
 		}
-		return ErrMatcherUnavailable
+		return false, ErrMatcherUnavailable
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
-	return appendEvent(ctx, tx, tenant, item, "offer.created", offer.agent)
+	if item.State == "callback_offered" {
+		return true, nil
+	}
+	return true, appendEvent(ctx, tx, tenant, item, "offer.created", offer.agent)
 }

@@ -11,15 +11,17 @@ import (
 )
 
 const (
-	Version          = 1
-	Path             = "/internal/voice/v1/events"
-	ClaimPath        = "/internal/voice/v1/claim"
-	EndClaimPath     = "/internal/voice/v1/claim-end"
-	ServerName       = "voice-ingress.projectpoutine-v2.svc.cluster.local"
-	SwitchName       = "voice-switch.projectpoutine-v2.internal"
-	ParkLimit        = 20 * time.Second
-	StationParkLimit = 8 * time.Second
-	MediaLimit       = 45 * time.Second
+	Version           = 1
+	Path              = "/internal/voice/v1/events"
+	ClaimPath         = "/internal/voice/v1/claim"
+	EndClaimPath      = "/internal/voice/v1/claim-end"
+	TransferClaimPath = "/internal/voice/v1/claim-transfer"
+	ServerName        = "voice-ingress.projectpoutine-v2.svc.cluster.local"
+	SwitchName        = "voice-switch.projectpoutine-v2.internal"
+	ParkLimit         = 20 * time.Second
+	StationParkLimit  = 8 * time.Second
+	TransferParkLimit = 8 * time.Second
+	MediaLimit        = 45 * time.Second
 )
 
 type Event struct {
@@ -33,6 +35,9 @@ type Event struct {
 	Reason      string    `json:"reason,omitempty"`
 	Peer        string    `json:"peer,omitempty"`
 	TokenDigest string    `json:"tokenDigest,omitempty"`
+	Transfer    string    `json:"transfer,omitempty"`
+	Hold        string    `json:"hold,omitempty"`
+	Workflow    string    `json:"workflow,omitempty"`
 }
 
 type Claim struct {
@@ -47,17 +52,28 @@ func (c Claim) Valid() bool {
 }
 
 type BridgeCommand struct {
-	Attempt     string    `json:"attempt"`
-	Observation string    `json:"observation"`
-	Core        string    `json:"core"`
-	Caller      string    `json:"caller"`
-	Station     string    `json:"station"`
-	Deadline    time.Time `json:"deadline"`
+	Attempt        string     `json:"attempt"`
+	Observation    string     `json:"observation"`
+	Core           string     `json:"core"`
+	Caller         string     `json:"caller"`
+	Station        string     `json:"station"`
+	Deadline       time.Time  `json:"deadline"`
+	Transfer       string     `json:"transfer,omitempty"`
+	NativeDeadline *time.Time `json:"nativeDeadline,omitempty"`
 }
 
 type EndCommand struct {
 	BridgeCommand `json:"bridge"`
 	Request       string `json:"request"`
+}
+
+type TransferCommand struct {
+	BridgeCommand `json:"bridge"`
+	Request       string `json:"request"`
+}
+
+func (c TransferCommand) Valid() bool {
+	return c.BridgeCommand.Valid() && c.Transfer == "" && IsUUID(c.Request)
 }
 
 func (c EndCommand) Valid() bool {
@@ -66,7 +82,9 @@ func (c EndCommand) Valid() bool {
 
 func (c BridgeCommand) Valid() bool {
 	return IsUUID(c.Attempt) && IsUUID(c.Observation) && IsUUID(c.Core) &&
-		IsUUID(c.Caller) && IsUUID(c.Station) && c.Caller != c.Station && !c.Deadline.IsZero()
+		IsUUID(c.Caller) && IsUUID(c.Station) && c.Caller != c.Station && !c.Deadline.IsZero() &&
+		(c.Transfer == "" || (IsUUID(c.Transfer) && c.NativeDeadline != nil)) &&
+		(c.NativeDeadline == nil || (!c.NativeDeadline.IsZero() && !c.NativeDeadline.Before(c.Deadline)))
 }
 
 type Receipt struct {
@@ -94,6 +112,30 @@ func (e Event) Valid() bool {
 	if e.Version != Version || !IsUUID(e.Binding) || !IsUUID(e.Observation) || e.At.IsZero() {
 		return false
 	}
+	if e.Kind == "workflow_effect" || e.Kind == "workflow_armed" {
+		reasonValid := e.Kind == "workflow_armed" && e.Reason == "" ||
+			e.Kind == "workflow_effect" && (e.Reason == "played" || e.Reason == "elapsed" || e.Reason == "chosen" ||
+				e.Reason == "alternative" || e.Reason == "invalid" || e.Reason == "no_input")
+		return IsUUID(e.Workflow) && IsUUID(e.Core) && IsUUID(e.Leg) && e.Peer == "" &&
+			e.TokenDigest == "" && e.Transfer == "" && e.Hold == "" && reasonValid
+	}
+	if e.Workflow != "" {
+		return false
+	}
+	if e.Kind == "held" || e.Kind == "resumed" {
+		return IsUUID(e.Hold) && IsUUID(e.Core) && IsUUID(e.Leg) && IsUUID(e.Peer) &&
+			e.Leg != e.Peer && e.Reason == "" && e.TokenDigest == "" && e.Transfer == ""
+	}
+	if e.Hold != "" {
+		return false
+	}
+	if e.Kind == "transfer_released" || e.Kind == "transfer_bridged" {
+		return IsUUID(e.Transfer) && IsUUID(e.Core) && IsUUID(e.Leg) && IsUUID(e.Peer) &&
+			e.Leg != e.Peer && e.Reason == "" && e.TokenDigest == ""
+	}
+	if e.Transfer != "" {
+		return false
+	}
 	switch e.Kind {
 	case "open", "retire":
 		return e.Core == "" && e.Leg == "" && e.Reason == "" && e.Peer == "" && e.TokenDigest == ""
@@ -113,6 +155,15 @@ func (e Event) Valid() bool {
 
 func (e Event) ID() string {
 	identity := strings.Join([]string{"v1", e.Kind, e.Binding, e.Observation, e.Core, e.Leg}, ":")
+	if e.Kind == "transfer_released" || e.Kind == "transfer_bridged" {
+		identity += ":" + e.Transfer + ":" + e.Peer
+	}
+	if e.Kind == "held" || e.Kind == "resumed" {
+		identity += ":" + e.Hold + ":" + e.Peer
+	}
+	if e.Kind == "workflow_effect" || e.Kind == "workflow_armed" {
+		identity += ":" + e.Workflow
+	}
 	sum := sha256.Sum256([]byte(identity))
 	return hex.EncodeToString(sum[:])
 }

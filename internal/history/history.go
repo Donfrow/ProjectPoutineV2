@@ -42,12 +42,17 @@ func (event Event) valid() bool {
 		return false
 	}
 	switch event.Kind {
-	case "interaction.enqueued":
+	case "interaction.enqueued", "interaction.voice_transfer_arrived", "interaction.callback_queued":
 		return event.Revision == 1
+	case "interaction.callback_resumed", "interaction.callback_deferred_cancelled",
+		"interaction.callback_platform_fault_deferred", "interaction.callback_platform_exhausted":
+		return event.Revision > 2
 	case "offer.created", "offer.expired", "offer.declined", "offer.accepted", "interaction.wrap_up", "interaction.completed", "interaction.abandoned",
 		"interaction.voice_timed_out", "interaction.interrupted", "interaction.voice_end_unknown",
 		"interaction.voice_connect_requested", "interaction.voice_bridged", "interaction.voice_connect_failed", "interaction.voice_wrap_unconfirmed",
-		"interaction.voice_end_requested":
+		"interaction.voice_end_requested", "interaction.voice_transferred", "interaction.callback_converted",
+		"interaction.callback_bridged", "interaction.callback_wrap_up", "interaction.callback_completed",
+		"interaction.callback_deferred", "interaction.callback_exhausted":
 		return event.Revision > 1
 	default:
 		return false

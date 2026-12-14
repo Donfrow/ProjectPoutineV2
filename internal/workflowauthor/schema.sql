@@ -59,6 +59,8 @@ REVOKE ALL ON ALL TABLES IN SCHEMA v2_workflow FROM PUBLIC;
 GRANT USAGE ON SCHEMA v2_workflow TO v2_workflow;
 GRANT SELECT, INSERT ON v2_workflow.workflows, v2_workflow.revisions, v2_workflow.publications TO v2_workflow;
 GRANT UPDATE (head, active) ON v2_workflow.workflows TO v2_workflow;
+GRANT USAGE ON SCHEMA v2_routing TO v2_workflow;
+GRANT SELECT (tenant_id, id) ON v2_routing.queues TO v2_workflow;
 
 CREATE TABLE IF NOT EXISTS v2_workflow.runs (
     tenant_id uuid NOT NULL,
@@ -76,6 +78,13 @@ CREATE TABLE IF NOT EXISTS v2_workflow.runs (
     FOREIGN KEY (tenant_id, actor_id) REFERENCES v2_identity.users(tenant_id, id)
 );
 CREATE INDEX IF NOT EXISTS workflow_recent_runs ON v2_workflow.runs (tenant_id, workflow_id, created_at DESC, request_id DESC);
+ALTER TABLE v2_workflow.runs ADD COLUMN IF NOT EXISTS enqueue_queue_id uuid;
+ALTER TABLE v2_workflow.runs DROP CONSTRAINT IF EXISTS runs_status_check;
+ALTER TABLE v2_workflow.runs ADD CONSTRAINT runs_status_check
+    CHECK (status IN ('completed', 'evaluation_error', 'enqueue_planned'));
+ALTER TABLE v2_workflow.runs DROP CONSTRAINT IF EXISTS runs_enqueue_outcome_check;
+ALTER TABLE v2_workflow.runs ADD CONSTRAINT runs_enqueue_outcome_check
+    CHECK ((status = 'enqueue_planned') = (enqueue_queue_id IS NOT NULL));
 
 ALTER TABLE v2_workflow.runs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE v2_workflow.runs FORCE ROW LEVEL SECURITY;
@@ -85,5 +94,5 @@ CREATE POLICY tenant_scope ON v2_workflow.runs TO v2_workflow
     WITH CHECK (tenant_id = nullif(current_setting('app.current_tenant', true), '')::uuid);
 REVOKE ALL ON v2_workflow.runs FROM PUBLIC;
 GRANT SELECT ON v2_workflow.runs TO v2_workflow;
-GRANT INSERT (tenant_id, workflow_id, request_id, actor_id, revision, digest, fingerprint, status, trace)
+GRANT INSERT (tenant_id, workflow_id, request_id, actor_id, revision, digest, fingerprint, status, trace, enqueue_queue_id)
     ON v2_workflow.runs TO v2_workflow;

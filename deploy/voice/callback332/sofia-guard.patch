@@ -1,0 +1,260 @@
+diff --git a/libsofia-sip-ua/tport/tport_internal.h b/libsofia-sip-ua/tport/tport_internal.h
+--- a/libsofia-sip-ua/tport/tport_internal.h
++++ b/libsofia-sip-ua/tport/tport_internal.h
+@@ -511,6 +511,11 @@ int tport_udp_init_primary(tport_primary_t *,
+ 			   char const **return_culprit);
+ void tport_udp_deinit_primary(tport_primary_t *);
+ int tport_recv_dgram(tport_t *self);
++#ifdef __linux__
++/* The V2 qualification transport is reserved for its fixed SIP fixture. */
++int tport_poutine_callback_bound(tport_t const *self);
++int tport_poutine_callback_route(tport_t const *self, msg_t *msg);
++#endif
+ ssize_t tport_send_dgram(tport_t const *self, msg_t *msg,
+ 			 msg_iovec_t iov[], size_t iovused);
+ int tport_udp_error(tport_t const *self, su_sockaddr_t name[1]);
+diff --git a/libsofia-sip-ua/tport/tport.c b/libsofia-sip-ua/tport/tport.c
+--- a/libsofia-sip-ua/tport/tport.c
++++ b/libsofia-sip-ua/tport/tport.c
+@@ -3689,6 +3689,16 @@ ssize_t tport_vsend(tport_t *self,
+   ssize_t n;
+   su_addrinfo_t *ai = msg_addrinfo(msg);
+ 
++#ifdef __linux__
++  int const guarded = tport_poutine_callback_route(self, msg);
++  if (guarded < 0 || (guarded > 0 &&
++      (cc || (ai->ai_flags & TP_AI_COMPRESSED) ||
++       self->tp_pri->pri_vtable->vtp_send != tport_send_dgram))) {
++    su_seterrno(EACCES);
++    return tport_send_error(self, msg, tpn, "V2 callback transport");
++  }
++#endif
++
+   if (cc) {
+     n = tport_send_comp(self, msg, iov, iovused, cc, self->tp_comp);
+   }
+@@ -4142,6 +4152,10 @@ tport_resolve(tport_t *self, msg_t *msg, tp_name_t const *tpn)
+ 
+   hints->ai_socktype = self->tp_addrinfo->ai_socktype;
+   hints->ai_protocol = self->tp_addrinfo->ai_protocol;
++#ifdef __linux__
++  if (tport_poutine_callback_bound(self))
++    hints->ai_flags |= AI_NUMERICHOST | AI_NUMERICSERV;
++#endif
+ 
+   if (host_is_ip6_reference(tpn->tpn_host)) {
+     /* Remove [] around IPv6 address */
+diff --git a/libsofia-sip-ua/tport/tport_type_udp.c b/libsofia-sip-ua/tport/tport_type_udp.c
+--- a/libsofia-sip-ua/tport/tport_type_udp.c
++++ b/libsofia-sip-ua/tport/tport_type_udp.c
+@@ -50,6 +50,12 @@
+ #include <errno.h>
+ #include <limits.h>
+ 
++#ifdef __linux__
++#include <sys/socket.h>
++#include <sys/uio.h>
++#include <sofia-sip/sip_protos.h>
++#endif
++
+ /* ---------------------------------------------------------------------- */
+ /* UDP */
+ 
+@@ -381,6 +387,115 @@ int tport_recv_dgram(tport_t *self)
+     return 0;
+ }
+ 
++#ifdef __linux__
++#define POUTINE_CALLBACK_PORT 5072
++#define POUTINE_CALLBACK_RECIPIENT_PORT 5078
++
++/* Optional only on ordinary Sofia transports. The reserved route fails closed. */
++extern int switch_poutine_callback_send(char const *, char const *, unsigned int,
++                                       int, struct msghdr const *) __attribute__((weak));
++extern int switch_poutine_callback_teardown_allowed(char const *) __attribute__((weak));
++
++static int poutine_callback_port(su_sockaddr_t const *address)
++{
++  return address->su_family == AF_INET || address->su_family == AF_INET6
++    ? ntohs(address->su_port) : 0;
++}
++
++int tport_poutine_callback_bound(tport_t const *self)
++{
++  tport_t const *primary;
++  if (!self)
++    return 0;
++  primary = self->tp_pri ? self->tp_pri->pri_primary : self;
++  return poutine_callback_port(primary->tp_addr) == POUTINE_CALLBACK_PORT ||
++    (primary->tp_name->tpn_port && strcmp(primary->tp_name->tpn_port, "5072") == 0);
++}
++
++static int poutine_callback_ipv4(su_sockaddr_t const *address, int port)
++{
++  return address->su_family == AF_INET &&
++    address->su_sin.sin_addr.s_addr == htonl(INADDR_LOOPBACK) &&
++    address->su_sin.sin_port == htons(port);
++}
++
++/* Reject alternate transports before the SigComp or connected send paths. */
++int tport_poutine_callback_route(tport_t const *self, msg_t *msg)
++{
++  su_sockaddr_t destination = {0};
++  socklen_t length = sizeof destination;
++  int const bound = tport_poutine_callback_bound(self);
++  sip_t const *sip;
++  url_t const *request_url;
++
++  msg_get_address(msg, &destination, &length);
++  if (!bound && !poutine_callback_ipv4(&destination, POUTINE_CALLBACK_RECIPIENT_PORT)) {
++    sip = sip_object(msg);
++    request_url = sip && sip->sip_request ? sip->sip_request->rq_url : NULL;
++    if (!request_url || !request_url->url_host || !request_url->url_port ||
++        strcmp(request_url->url_host, "127.0.0.1") != 0 ||
++        strcmp(request_url->url_port, "5078") != 0)
++      return 0;
++  }
++
++  if (!bound || !tport_is_udp(self) || tport_is_connection_oriented(self) ||
++      length != sizeof(struct sockaddr_in) ||
++      !poutine_callback_ipv4(&destination, POUTINE_CALLBACK_RECIPIENT_PORT))
++    return -1;
++  return 1;
++}
++
++static ssize_t poutine_callback_send_dgram(tport_t const *self, msg_t *msg,
++                                          msg_iovec_t iov[], size_t iovused)
++{
++  su_sockaddr_t local = {0}, destination = {0};
++  socklen_t local_length = sizeof local, destination_length = sizeof destination;
++  sip_t const *sip = sip_object(msg);
++  struct msghdr datagram = {0};
++  sip_method_t method;
++
++  if (!sip || sip->sip_error || !sip->sip_call_id || !sip->sip_call_id->i_id ||
++      !sip->sip_cseq || !sip->sip_via || !sip->sip_via->v_branch ||
++      !iov || !iovused ||
++      getsockname(self->tp_socket, (struct sockaddr *)&local, &local_length) != 0 ||
++      local_length != sizeof(struct sockaddr_in) ||
++      !poutine_callback_ipv4(&local, POUTINE_CALLBACK_PORT))
++    goto denied;
++
++  msg_get_address(msg, &destination, &destination_length);
++  if (destination_length != sizeof(struct sockaddr_in) ||
++      !poutine_callback_ipv4(&destination, POUTINE_CALLBACK_RECIPIENT_PORT))
++    goto denied;
++
++  method = sip->sip_cseq->cs_method;
++  if (sip->sip_request && sip->sip_request->rq_method != method)
++    goto denied;
++  datagram.msg_name = &destination;
++  datagram.msg_namelen = destination_length;
++  datagram.msg_iov = (struct iovec *)iov;
++  datagram.msg_iovlen = iovused;
++
++  if (sip->sip_request && method == sip_method_invite) {
++    if (!switch_poutine_callback_send)
++      goto denied;
++    return switch_poutine_callback_send(sip->sip_call_id->i_id,
++                                        sip->sip_via->v_branch,
++                                        sip->sip_cseq->cs_seq,
++                                        self->tp_socket, &datagram);
++  }
++
++  if ((sip->sip_request || sip->sip_status) &&
++      (method == sip_method_ack || method == sip_method_bye || method == sip_method_cancel) &&
++      switch_poutine_callback_teardown_allowed &&
++      switch_poutine_callback_teardown_allowed(sip->sip_call_id->i_id))
++    return sendmsg(self->tp_socket, &datagram, MSG_DONTWAIT | MSG_NOSIGNAL);
++
++denied:
++  su_seterrno(EACCES);
++  return -1;
++}
++#endif
++
+ /** Send using su_vsend(). Map IPv4 addresses as IPv6 addresses, if needed. */
+ ssize_t tport_send_dgram(tport_t const *self, msg_t *msg,
+ 			 msg_iovec_t iov[],
+@@ -389,6 +504,16 @@ ssize_t tport_send_dgram(tport_t const *self, msg_t *msg,
+   su_sockaddr_t su[1];
+   socklen_t sulen = sizeof su;
+ 
++#ifdef __linux__
++  int const guarded = tport_poutine_callback_route(self, msg);
++  if (guarded > 0)
++    return poutine_callback_send_dgram(self, msg, iov, iovused);
++  if (guarded < 0) {
++    su_seterrno(EACCES);
++    return -1;
++  }
++#endif
++
+   if (tport_is_connection_oriented(self))
+     return su_vsend(self->tp_socket, iov, iovused, MSG_NOSIGNAL, NULL, 0);
+ 
+diff --git a/libsofia-sip-ua/nta/nta.c b/libsofia-sip-ua/nta/nta.c
+--- a/libsofia-sip-ua/nta/nta.c
++++ b/libsofia-sip-ua/nta/nta.c
+@@ -88,6 +88,10 @@
+ 
+ #include "nta_internal.h"
+ 
++#ifdef __linux__
++extern int tport_poutine_callback_bound(tport_t const *self);
++#endif
++
+ #include <stddef.h>
+ #include <stdlib.h>
+ #include <stdio.h>
+@@ -8128,6 +8132,35 @@ nta_outgoing_t *outgoing_create(nta_agent_t *agent,
+   else
+     orq->orq_tpn->tpn_ident = tport_name(override_tport)->tpn_ident;
+ 
++#ifdef __linux__
++  {
++    tport_t *primary;
++    for (primary = tport_primaries(agent->sa_tports); primary; primary = tport_next(primary)) {
++      if (tport_poutine_callback_bound(primary))
++        break;
++    }
++    if (primary) {
++      /* This NUA agent owns the dedicated profile. Pin the transaction before
++       * resolution so error recovery cannot choose a different transport. */
++      if (invalid < 0 || !tport_is_udp(primary) || sip->sip_route || route_url ||
++          (override_tport && override_tport != primary) ||
++          !su_strmatch(orq->orq_tpn->tpn_host, "127.0.0.1") ||
++          !su_strmatch(orq->orq_tpn->tpn_port, "5078") ||
++          (!su_strmatch(orq->orq_tpn->tpn_proto, "udp") &&
++           !su_strmatch(orq->orq_tpn->tpn_proto, "*"))) {
++        invalid = -1;
++      }
++      else {
++        override_tport = primary;
++        orq->orq_user_tport = 1;
++        orq->orq_tpn->tpn_proto = "udp";
++        orq->orq_tpn->tpn_ident = tport_name(primary)->tpn_ident;
++        resolved = 1;
++      }
++    }
++  }
++#endif
++
+   if (comp == NULL)
+     orq->orq_tpn->tpn_comp = comp;
+ 
+@@ -8411,8 +8444,12 @@ outgoing_send(nta_outgoing_t *orq, int retransmit)
+     if (cc)
+       nta_compartment_decref(&cc);
+ 
+-    if (orq->orq_user_tport)
+-      /* No retries */;
++    if (orq->orq_user_tport
++#ifdef __linux__
++        || tport_poutine_callback_bound(orq->orq_tport)
++#endif
++       )
++      /* No alternate transport for an explicitly bound or V2 callback route. */;
+     /* RFC3261, 18.1.1 */
+     else if (err == EMSGSIZE && !orq->orq_try_tcp_instead) {
+       if (su_casematch(tpn->tpn_proto, "udp") ||

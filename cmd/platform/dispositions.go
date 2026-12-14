@@ -25,18 +25,15 @@ func (app *application) dispositionRoutes(mux *http.ServeMux) {
 	}))
 	app.dispositionGroupRoutes(mux)
 
-	type completion struct {
-		ID            string `json:"id"`
-		Revision      int64  `json:"revision"`
-		RequestID     string `json:"requestId"`
-		DispositionID string `json:"dispositionId"`
-	}
-	mux.HandleFunc("POST /api/agent/complete", mutation(app, "agent", http.StatusOK, func(r *http.Request, s identity.Session, input completion) (any, error) {
+	mux.HandleFunc("POST /api/agent/complete", mutation(app, "agent", http.StatusOK, func(r *http.Request, s identity.Session, input agentCompletionRequest) (any, error) {
 		if !ids(input.ID) {
 			return nil, routing.ErrNotFound
 		}
 		if input.Revision < 1 {
 			return nil, errInput
+		}
+		if input.AttemptID != "" {
+			return app.completeCallbackPhysicalWrap(r, s, input)
 		}
 		if input.RequestID == "" && input.DispositionID == "" {
 			return app.router.Transition(r.Context(), s.TenantID, s.UserID, input.ID, "complete", input.Revision)

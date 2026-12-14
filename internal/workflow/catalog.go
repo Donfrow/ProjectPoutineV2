@@ -55,7 +55,7 @@ var nodeTypes = []NodeType{
 	{Kind: "dataTable", Name: "Data Table", RequiredExits: []string{"found"}, OptionalExits: []string{"noMatch", "several", "error"}},
 	{Kind: "schedule", Name: "Schedule", RequiredExits: []string{"otherwise"}, OptionalExits: []string{"open", "closed", "holiday", "event", "manualOverride", "closingSoon", "evaluationError", "error"}, PreviewAvailable: true},
 	{Kind: "callback", Name: "Callback", OptionalExits: []string{"next", "failure", "error"}, Terminal: true},
-	terminal("enqueue", "Enqueue"),
+	{Kind: "enqueue", Name: "Enqueue", Terminal: true, OptionalExits: []string{"error"}, PreviewAvailable: true},
 	terminal("transferToAgent", "Transfer to Agent"),
 	terminal("subWorkflow", "Sub-Workflow"),
 	{Kind: "disconnect", Name: "Disconnect", Terminal: true, PreviewAvailable: true},

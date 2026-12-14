@@ -61,6 +61,13 @@ func (app *application) operationsRoutes(mux *http.ServeMux) {
 	}))
 	mux.HandleFunc("GET /api/supervisor", app.authorized("supervisor", func(w http.ResponseWriter, r *http.Request, s identity.Session) {
 		result, err := app.operations.Supervisor(r.Context(), s.TenantID, s.UserID)
+		if err == nil && app.callbackLifecycleDB != nil {
+			write(w, http.StatusOK, struct {
+				operations.SupervisorSnapshot
+				CallbackLifecycle bool `json:"callbackLifecycle"`
+			}{SupervisorSnapshot: result, CallbackLifecycle: true})
+			return
+		}
 		operationsResult(w, http.StatusOK, result, err)
 	}))
 	mux.HandleFunc("GET /api/reporting", app.authorized("reporting", func(w http.ResponseWriter, r *http.Request, s identity.Session) {
@@ -76,6 +83,13 @@ func (app *application) operationsRoutes(mux *http.ServeMux) {
 			return
 		}
 		result, err := app.operations.Report(r.Context(), s.TenantID, from.UTC(), to.UTC())
+		if err == nil && app.callbackLifecycleDB != nil {
+			write(w, http.StatusOK, struct {
+				operations.Report
+				CallbackLifecycle bool `json:"callbackLifecycle"`
+			}{Report: result, CallbackLifecycle: true})
+			return
+		}
 		operationsResult(w, http.StatusOK, result, err)
 	}))
 }

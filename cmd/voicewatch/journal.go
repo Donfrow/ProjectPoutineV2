@@ -123,6 +123,10 @@ func (j journal) persist(dir string) error {
 }
 
 func persistState(dir, name, staging string, state any) error {
+	return persistStateBeforeRename(dir, name, staging, state, nil)
+}
+
+func persistStateBeforeRename(dir, name, staging string, state any, beforeRename func() error) error {
 	file, err := os.OpenFile(filepath.Join(dir, staging), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return err
@@ -138,6 +142,11 @@ func persistState(dir, name, staging string, state any) error {
 	}
 	if closeErr != nil {
 		return closeErr
+	}
+	if beforeRename != nil {
+		if err := beforeRename(); err != nil {
+			return err
+		}
 	}
 	if err := os.Rename(file.Name(), filepath.Join(dir, name)); err != nil {
 		return err

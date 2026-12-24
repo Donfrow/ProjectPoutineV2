@@ -153,6 +153,14 @@ Tenant Admin creates an Agent, queue and membership and submits a synthetic inte
 
 Expand the next increment to the Redis candidate and recovery path, delivery and consumer replay from the outbox, and signed-in Workflow publishing when their dependencies are ready. Continue F2–F6 for real digital intake, local FreeSWITCH, Supervisor, Quality and Reporting journeys, extended channels, and hosted release qualification. [Local platform access and evidence](../deploy/local/README.md#signed-in-platform).
 
+## Autonomous Task Router
+
+**R1, iteration 1, approved for implementation at 86/100.** Security 22/25, scalability 17/20, architecture 23/25, user experience 12/15 and functionality 12/15. The [Router deployment guide](../deploy/local/task-router.md) covers the separate daemon and its opt-in two-replica deployment. The tenant API and worker use the same routing library and PostgreSQL commit protocol. The existing Next action remains available. Matching no longer depends on that action when the daemon runs.
+
+The isolated Docker checks cover FIFO past a blocked head, competing requests, offer rollback on process death, preserved identity and deadlines after restart, session revocation during candidate selection, automatic expiry and reassignment following Redis failure. The HTTPS check covers tenant and role boundaries and the offer lifecycle. These are local checks for ACD-1, ACD-7 through ACD-9 and parts of DR-1.
+
+The tradeoff is a bounded SQL snapshot per matching pass and periodic scans across active tenants. Candidate selection uses Redis. The daemon does not implement a continuously maintained Redis-only index, independent storage failover or a new transfer protocol. Measure sweep delay and contention under load, verify current presence, reconcile voice legs on recovery and qualify the deployed revision before claiming full DR-1 or production readiness.
+
 ## Durable routing history
 
 **Proposal 1.3 · Iteration 1 · 90/100.** The independent review approved the local routing relay, history projection and Admin History. Security 23/25, scalability 17/20, architecture 24/25, user experience 13/15, functionality 13/15.

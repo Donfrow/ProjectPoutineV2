@@ -260,3 +260,38 @@ CREATE TRIGGER guard_callback_delivery_outbox BEFORE INSERT ON v2_routing.outbox
 DROP TRIGGER IF EXISTS guard_callback_delivery_completion ON v2_routing.completion_receipts;
 CREATE TRIGGER guard_callback_delivery_completion BEFORE INSERT ON v2_routing.completion_receipts
     FOR EACH ROW EXECUTE FUNCTION v2_routing.guard_callback_delivery_authority();
+
+-- PostgreSQL coalesces identical hints per transaction. Lost notifications
+-- are harmless because the daemon also rescans committed work and deadlines.
+CREATE OR REPLACE FUNCTION v2_routing.wake_router() RETURNS trigger
+LANGUAGE plpgsql SET search_path TO pg_catalog AS $$
+BEGIN
+    -- LISTEN has no per-role ACL. Never put tenant or work identifiers here.
+    PERFORM pg_notify('v2_router_wake', '');
+    RETURN NULL;
+END;
+$$;
+REVOKE ALL ON FUNCTION v2_routing.wake_router() FROM PUBLIC;
+DROP TRIGGER IF EXISTS task_router_work ON v2_routing.interactions;
+CREATE TRIGGER task_router_work AFTER INSERT OR UPDATE OF state,queue_id ON v2_routing.interactions
+    FOR EACH ROW EXECUTE FUNCTION v2_routing.wake_router();
+DROP TRIGGER IF EXISTS task_router_available ON v2_routing.agent_state;
+CREATE TRIGGER task_router_available AFTER INSERT OR UPDATE OF available ON v2_routing.agent_state
+    FOR EACH ROW WHEN (NEW.available) EXECUTE FUNCTION v2_routing.wake_router();
+DROP TRIGGER IF EXISTS task_router_membership ON v2_routing.queue_members;
+CREATE TRIGGER task_router_membership AFTER INSERT ON v2_routing.queue_members
+    FOR EACH ROW EXECUTE FUNCTION v2_routing.wake_router();
+
+-- A base install has no private station service. Defer resolving its
+-- eligibility function until a private recipient actually needs it.
+CREATE OR REPLACE FUNCTION v2_routing.private_recipient(t uuid,b uuid,q uuid)
+RETURNS boolean LANGUAGE plpgsql SECURITY INVOKER SET search_path TO pg_catalog AS $$
+BEGIN
+    IF to_regprocedure('v2_voice.callback_service_recipient(uuid,uuid,uuid)') IS NULL THEN
+        RETURN false;
+    END IF;
+    RETURN v2_voice.callback_service_recipient(t,b,q);
+END;
+$$;
+REVOKE ALL ON FUNCTION v2_routing.private_recipient(uuid,uuid,uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION v2_routing.private_recipient(uuid,uuid,uuid) TO v2_routing;

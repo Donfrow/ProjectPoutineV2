@@ -21,7 +21,7 @@ const callbackOfferLive = `EXISTS (SELECT FROM v2_voice.callback_requests q
 	  AND i.external_id='callback:' || q.id::text AND q.recipient_kind IN ('local_fixture','private_sip') AND q.inbound_ended_at IS NOT NULL
 	  AND q.booking_cancelled_at IS NULL AND (q.booked_for IS NULL OR q.booking_admitted_at IS NOT NULL)
 	  AND b.enabled AND b.media_enabled AND b.browser_enabled AND b.local_callback_offers
-	  AND (q.recipient_kind='local_fixture' OR v2_voice.callback_service_recipient(q.tenant_id,q.binding,q.queue_id)))`
+	  AND (q.recipient_kind='local_fixture' OR v2_routing.private_recipient(q.tenant_id,q.binding,q.queue_id)))`
 
 // AdmitDueBookings is the Router wake-up step under the tenant lock. The receipt
 // survives process replacement, without moving the task or using Call Later.

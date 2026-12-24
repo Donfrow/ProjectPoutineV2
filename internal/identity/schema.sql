@@ -98,3 +98,44 @@ END;
 $$;
 REVOKE ALL ON FUNCTION v2_identity.lock_agent_session(uuid,uuid,bytea) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION v2_identity.lock_agent_session(uuid,uuid,bytea) TO v2_routing;
+
+-- Router recovery discovers only active IDs. Session material never leaves Identity.
+CREATE OR REPLACE FUNCTION v2_identity.routing_tenants(after_id uuid)
+RETURNS TABLE(id uuid) LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path TO pg_catalog AS $$
+    SELECT t.id FROM v2_identity.tenants t
+    WHERE t.active AND (after_id IS NULL OR t.id > after_id)
+    ORDER BY t.id LIMIT 128
+$$;
+REVOKE ALL ON FUNCTION v2_identity.routing_tenants(uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION v2_identity.routing_tenants(uuid) TO v2_routing;
+
+CREATE OR REPLACE FUNCTION v2_identity.routing_active()
+RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path TO pg_catalog AS $$
+    SELECT EXISTS (SELECT FROM v2_identity.tenants
+        WHERE id=nullif(current_setting('app.current_tenant',true),'')::uuid AND active)
+$$;
+REVOKE ALL ON FUNCTION v2_identity.routing_active() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION v2_identity.routing_active() TO v2_routing;
+
+CREATE INDEX IF NOT EXISTS routing_session_expiry ON v2_identity.sessions(tenant_id,user_id,expires_at DESC);
+CREATE OR REPLACE FUNCTION v2_identity.routing_session(agent uuid, lock_offer boolean)
+RETURNS boolean LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+SET search_path TO pg_catalog SET lock_timeout TO '250ms' AS $$
+DECLARE
+    tenant uuid := nullif(current_setting('app.current_tenant',true),'')::uuid;
+BEGIN
+    IF lock_offer THEN
+        -- Serialize with logout. Suspension and account changes use the Router tenant lock.
+        PERFORM FROM v2_identity.sessions s
+            WHERE s.tenant_id=tenant AND s.user_id=agent AND s.expires_at>clock_timestamp()
+            ORDER BY s.expires_at DESC LIMIT 1 FOR KEY SHARE;
+        RETURN FOUND AND v2_identity.routing_active();
+    END IF;
+    RETURN EXISTS (SELECT FROM v2_identity.sessions s
+        WHERE s.tenant_id=tenant AND s.user_id=agent AND s.expires_at>statement_timestamp());
+END;
+$$;
+REVOKE ALL ON FUNCTION v2_identity.routing_session(uuid,boolean) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION v2_identity.routing_session(uuid,boolean) TO v2_routing;

@@ -217,7 +217,7 @@ func platformMain() {
 		}
 		matcher := redismatch.New(matchAddress, matchPassword)
 		defer matcher.Close()
-		app.router = routing.NewWithMatcher(work, matcher)
+		app.router = routing.NewSessionRouter(work, matcher)
 		app.routingDB = work
 		if os.Getenv("VOICE_INGRESS_ENABLED") == "true" {
 			app.voice = voice.New(work)

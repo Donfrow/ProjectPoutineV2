@@ -1,0 +1,95 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: task-router
+  namespace: projectpoutine-v2
+  labels: {projectpoutine.version: v2}
+spec:
+  replicas: 2
+  revisionHistoryLimit: 2
+  selector:
+    matchLabels: {app.kubernetes.io/name: task-router}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: task-router, projectpoutine.version: v2}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: task-router
+          image: projectpoutine-v2/task-router:resolve-local-digest
+          imagePullPolicy: Never
+          env:
+            - name: ROUTING_DB
+              valueFrom:
+                secretKeyRef: {name: platform-tenant-db, key: routing}
+            - {name: MATCH_REDIS_ADDR, value: 'redis.projectpoutine-v2.svc.cluster.local:6379'}
+            - name: MATCH_REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: platform-matcher-redis, key: password}
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 50m, memory: 32Mi}
+            limits: {cpu: 500m, memory: 128Mi}
+          readinessProbe:
+            httpGet: {path: /readyz, port: 8080}
+            periodSeconds: 10
+            timeoutSeconds: 2
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: task-router-private, namespace: projectpoutine-v2}
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: task-router}
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress:
+    - to:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/name: postgres, app.kubernetes.io/component: foundation-data}
+      ports: [{protocol: TCP, port: 5432}]
+    - to:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/name: redis, app.kubernetes.io/component: foundation-data}
+      ports: [{protocol: TCP, port: 6379}]
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+          podSelector:
+            matchLabels: {k8s-app: kube-dns}
+      ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: task-router-postgres, namespace: projectpoutine-v2}
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: postgres, app.kubernetes.io/component: foundation-data}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/name: task-router, projectpoutine.version: v2}
+      ports: [{protocol: TCP, port: 5432}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: task-router-redis, namespace: projectpoutine-v2}
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: redis, app.kubernetes.io/component: foundation-data}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/name: task-router, projectpoutine.version: v2}
+      ports: [{protocol: TCP, port: 6379}]

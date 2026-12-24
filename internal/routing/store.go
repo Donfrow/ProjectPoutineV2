@@ -70,6 +70,7 @@ type Store struct {
 	db                     *sql.DB
 	matcher                CandidateMatcher
 	requiresMatcher        bool
+	requireSession         bool
 	promotedBrowserIntents bool
 	privateBrowserIntents  bool
 }
@@ -82,6 +83,10 @@ func NewWithMatcher(db *sql.DB, matcher CandidateMatcher) *Store {
 
 // InTenant runs a routing operation under the transaction-scoped tenant fence.
 func InTenant[T any](ctx context.Context, db *sql.DB, tenant string, work func(*sql.Tx) (T, error)) (T, error) {
+	return tenantTransaction(ctx, db, tenant, false, work)
+}
+
+func tenantTransaction[T any](ctx context.Context, db *sql.DB, tenant string, try bool, work func(*sql.Tx) (T, error)) (T, error) {
 	var zero T
 	if !uuidPattern.MatchString(tenant) {
 		return zero, ErrNotFound
@@ -95,7 +100,12 @@ func InTenant[T any](ctx context.Context, db *sql.DB, tenant string, work func(*
 		return zero, err
 	}
 	// All local router writers take this lock before inspecting routing state.
-	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended(($1::uuid)::text, 963634))`, tenant); err != nil {
+	if try {
+		var acquired bool
+		if err := tx.QueryRowContext(ctx, `SELECT pg_try_advisory_xact_lock(hashtextextended(($1::uuid)::text, 963634))`, tenant).Scan(&acquired); err != nil || !acquired {
+			return zero, err
+		}
+	} else if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended(($1::uuid)::text, 963634))`, tenant); err != nil {
 		return zero, err
 	}
 	result, err := work(tx)
@@ -445,6 +455,11 @@ func (s *Store) Next(ctx context.Context, tenant, agentID string) (AgentSnapshot
 	}
 	var unavailable bool
 	snapshot, err := InTenant(ctx, s.db, tenant, func(tx *sql.Tx) (AgentSnapshot, error) {
+		if s.requireSession {
+			if err := checkRoutingTenant(ctx, tx); err != nil {
+				return AgentSnapshot{}, err
+			}
+		}
 		if err := expireOffers(ctx, tx, tenant); err != nil {
 			return AgentSnapshot{}, err
 		}
@@ -452,19 +467,10 @@ func (s *Store) Next(ctx context.Context, tenant, agentID string) (AgentSnapshot
 			return AgentSnapshot{}, err
 		}
 		if s.requiresMatcher {
-			offers, err := s.prepareCandidates(ctx, tx, tenant)
-			if errors.Is(err, ErrMatcherUnavailable) {
-				// Commit any already reconciled expiries without making new offers.
-				unavailable = true
-				return AgentSnapshot{}, nil
-			}
-			if err != nil {
+			_, blocked, err := s.matchOffers(ctx, tx, tenant)
+			unavailable = blocked
+			if err != nil || unavailable {
 				return AgentSnapshot{}, err
-			}
-			for _, offer := range offers {
-				if _, err := commitCandidate(ctx, tx, tenant, offer); err != nil {
-					return AgentSnapshot{}, err
-				}
 			}
 			return agentSnapshot(ctx, tx, tenant, agentID)
 		}

@@ -73,15 +73,19 @@ func pendingCandidates(ctx context.Context, tx *sql.Tx, tenant string) ([]Pendin
 	return tasks, rows.Err()
 }
 
-func readyCandidates(ctx context.Context, tx *sql.Tx, tenant string, tasks []PendingCandidate) ([]ReadyCandidate, error) {
+func (s *Store) readyCandidates(ctx context.Context, tx *sql.Tx, tenant string, tasks []PendingCandidate) ([]ReadyCandidate, error) {
 	queues := make([]string, 0, len(tasks))
 	for _, task := range tasks {
 		queues = append(queues, task.QueueID)
 	}
+	session := ""
+	if s.requireSession {
+		session = " AND v2_identity.routing_session(a.agent_id,false)"
+	}
 	rows, err := tx.QueryContext(ctx, `SELECT a.agent_id,m.queue_id FROM v2_routing.agent_state AS a
 		JOIN v2_identity.users AS u ON u.tenant_id = a.tenant_id AND u.id = a.agent_id
 		JOIN v2_routing.queue_members AS m ON m.tenant_id = a.tenant_id AND m.agent_id = a.agent_id
-		WHERE a.tenant_id = $1 AND a.available AND u.active AND u.role = 'agent'
+		WHERE a.tenant_id = $1 AND a.available AND u.active AND u.role = 'agent'`+session+`
 		AND m.queue_id IN (SELECT queue_id::uuid FROM unnest($2::text[]) AS queues(queue_id))
 		AND NOT EXISTS (SELECT FROM v2_routing.interactions AS current_work
 			WHERE current_work.tenant_id = a.tenant_id AND current_work.assigned_agent_id = a.agent_id
@@ -116,7 +120,7 @@ func (s *Store) prepareCandidates(ctx context.Context, tx *sql.Tx, tenant string
 	if err != nil || len(tasks) == 0 {
 		return nil, err
 	}
-	agents, err := readyCandidates(ctx, tx, tenant, tasks)
+	agents, err := s.readyCandidates(ctx, tx, tenant, tasks)
 	if err != nil || len(agents) == 0 {
 		return nil, err
 	}

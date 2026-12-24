@@ -35,7 +35,7 @@ function request(name, path, body, checks, status = 200, before = "") {
   events.push(event("test", `
 pm.test(pm.info.requestName, () => {
   try {
-    pm.response.to.have.status(${status});
+    ${Array.isArray(status) ? 'pm.expect(pm.response.code).to.be.oneOf(' + JSON.stringify(status) + ');' : 'pm.response.to.have.status(' + status + ');'}
     const data = pm.response.json();
     const vars = pm.variables;
     ${checks.trim().replaceAll("\n", "\n    ")}
@@ -74,13 +74,29 @@ request("Enqueue synthetic task", "admin/interactions", {
   queueId: "{{queueId}}", externalId: "routing-{{runId}}", subject: "Synthetic routing check"
 }, `
 pm.expect(data.queueId).to.equal(vars.get("queueId"));
-pm.expect(data.state).to.equal("pending");
+pm.expect(data.state).to.equal(pm.response.code === 202 ? "received" : "pending");
 pm.expect(data.id).to.be.a("string");
-vars.set("taskId", data.id);`, 201);
+pm.expect(data.eventId).to.be.a("string");
+vars.set("eventId", data.eventId);
+vars.set("taskId", data.id);`, [201,202]);
+request("Confirm durable intake and queue handoff", "admin/intake/{{taskId}}", null, `
+pm.expect(data.id).to.equal(vars.get("taskId"));
+pm.expect(data.eventId).to.equal(vars.get("eventId"));
+if (data.state === "received") {
+  const count = Number(vars.get("receiptPolls") || 0) + 1;
+  pm.expect(count, "Receipt has not reached the queue").to.be.below(90);
+  vars.set("receiptPolls", count);
+  pm.execution.setNextRequest(pm.info.requestName);
+  return;
+}
+pm.expect(data.state).to.equal("pending");`);
 logout("admin");
 login("agent");
 request("Block agent access to admin data", "admin", null, "", 403);
-const available = name => request(name, "agent/availability", {available: true}, 'pm.expect(data.available).to.equal(true);');
+const available = name => request(name, "agent/availability", {available: true}, `
+pm.expect(data.available).to.equal(true);
+pm.expect(data.presence.generation).to.be.a("string");
+vars.set("generation",data.presence.generation);`);
 const work = state => `
 pm.expect(data.work.id).to.equal(vars.get("taskId"));
 pm.expect(data.work.state).to.equal("${state}");
@@ -89,6 +105,9 @@ vars.set("revision", data.work.revision);`;
 const transition = (action, checks) => request(action, "agent/" + action, '{"id":"{{taskId}}","revision":{{revision}}}', checks);
 
 available("Become available");
+request("Renew agent presence", "agent/presence", {generation:"{{generation}}"}, `
+pm.expect(data.generation).to.equal(vars.get("generation"));
+pm.expect(Date.parse(data.expiresAt)).to.be.a("number").above(0);`);
 request("Observe automatic offer before Next", "agent", null, `
 if (!data.work) {
   const count = Number(vars.get("pollCount") || 0) + 1;
@@ -99,6 +118,7 @@ if (!data.work) {
 }
 ${work("offered")}`);
 transition("decline", "pm.expect(data.work).to.equal(null);\npm.expect(data.available).to.equal(false);");
+request("Reject stale heartbeat", "agent/presence", {generation:"{{generation}}"}, "", 409);
 available("Become available after decline");
 request("Next returns the re-offered task", "agent/next", {}, `
 pm.expect(data.work.revision).to.be.above(Number(vars.get("revision")));
@@ -118,7 +138,7 @@ for (const entry of [collection, ...item]) {
   for (const e of entry.event) new Function("pm", e.script.exec.join("\n"));
   if (!entry.request) continue;
   const {method, url, body} = entry.request;
-  const route = method + " " + url.replace("{{origin}}", "");
+  const route = method + " " + url.replace("{{origin}}", "").replace("admin/intake/{{taskId}}", "admin/intake/{id}");
   const action = route.replace("POST /api/agent/", "");
   const transitions = routes.match(/for _, action := range \[\]string\{([^}]+)\}\s*\{\s*mux.HandleFunc\("POST \/api\/agent\/"\+action/);
   assert.ok(routes.includes('"' + route + '"') || transitions?.[1].includes('"' + action + '"'), route);

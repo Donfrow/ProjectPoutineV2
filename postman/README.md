@@ -28,7 +28,9 @@ token or database credential is needed.
 | Caller | Endpoint | Request |
 | --- | --- | --- |
 | Admin | POST /api/admin/interactions | `{"queueId":"<uuid>","externalId":"ticket-42","subject":"Synthetic check"}` |
+| Admin | GET /api/admin/intake/{id} | Use the returned task ID to check delivery |
 | Agent | POST /api/agent/availability | `{"available":true}` |
+| Agent | POST /api/agent/presence | `{"generation":"<presence.generation>"}` |
 | Agent | GET /api/agent | Read work.id, work.state, work.revision and work.offerExpiresAt |
 | Agent | POST /api/agent/accept or /api/agent/decline | `{"id":"<work.id>","revision":2}` using the actual current revision |
 
@@ -37,6 +39,20 @@ task. Changed content with that ID returns 409. Refresh the agent snapshot
 on a stale revision. A 401 requires sign-in and a 403 indicates denied access.
 The collection uses the tenant API for standard interactions. Voice actions
 have separate call-control prerequisites.
+
+An intake response of 201 means the task reached the Router. A 202 means
+the receipt is durable and its state is `received`. Poll the receipt path
+until the task reaches a routing state. Keep the same `id` and `eventId`.
+If new intake hits the pending limit, wait for the 429 Retry-After interval
+and reuse the same external ID. GET /api/admin includes `waitingIntake` and
+`oldestIntakeId` while work is awaiting admission.
+
+Setting availability returns a session-specific `presence.generation` and
+`presence.expiresAt`. Send a heartbeat every five seconds while accepting
+work. Reads never extend the 30-second lease. A stale heartbeat returns 409.
+Refresh the snapshot and explicitly set availability again. If
+`presenceInUse` is true, release the other session or wait for it to expire.
+Losing presence does not release an active assignment.
 
 ### Voice transfer requests
 
@@ -56,7 +72,7 @@ Use the target returned by the first request. Preserve the request ID on
 retry. Query status after an uncertain response before attempting another
 action. A pending transfer still needs media confirmation.
 
-Run the **whole collection in order** once with a 500 ms request delay. IDs and revisions are local to the run. Check that all 18 distinct requests ran and all tests passed. A skipped run indicates missing configuration.
+Run the **whole collection in order** once with a 500 ms request delay. IDs and revisions are local to the run. Check that all 21 distinct requests ran and all tests passed. A skipped run indicates missing configuration.
 
 The admin creates a unique queue, membership and synthetic interaction. The agent must receive HTTP 403 on the admin view. After availability, GET /api/agent polls up to 20 times for this specific offer before Next runs. A timeout stops the run. Check router health, matching dependencies and rescan timing. Decline returns the task to pending and marks the agent unavailable. The agent returns to availability, calls Next, then accepts the newer offer, wraps, completes, becomes unavailable and signs out. Next can observe a new automatic offer or match it directly.
 

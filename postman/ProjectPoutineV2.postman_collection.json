@@ -250,13 +250,58 @@
             "exec": [
               "pm.test(pm.info.requestName, () => {",
               "  try {",
-              "    pm.response.to.have.status(201);",
+              "    pm.expect(pm.response.code).to.be.oneOf([201,202]);",
               "    const data = pm.response.json();",
               "    const vars = pm.variables;",
               "    pm.expect(data.queueId).to.equal(vars.get(\"queueId\"));",
-              "    pm.expect(data.state).to.equal(\"pending\");",
+              "    pm.expect(data.state).to.equal(pm.response.code === 202 ? \"received\" : \"pending\");",
               "    pm.expect(data.id).to.be.a(\"string\");",
+              "    pm.expect(data.eventId).to.be.a(\"string\");",
+              "    vars.set(\"eventId\", data.eventId);",
               "    vars.set(\"taskId\", data.id);",
+              "  } catch (err) {",
+              "    pm.execution.setNextRequest(null);",
+              "    throw err;",
+              "  }",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Confirm durable intake and queue handoff",
+      "request": {
+        "method": "GET",
+        "url": "{{origin}}/api/admin/intake/{{taskId}}",
+        "header": [
+          {
+            "key": "Origin",
+            "value": "{{origin}}"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(pm.info.requestName, () => {",
+              "  try {",
+              "    pm.response.to.have.status(200);",
+              "    const data = pm.response.json();",
+              "    const vars = pm.variables;",
+              "    pm.expect(data.id).to.equal(vars.get(\"taskId\"));",
+              "    pm.expect(data.eventId).to.equal(vars.get(\"eventId\"));",
+              "    if (data.state === \"received\") {",
+              "      const count = Number(vars.get(\"receiptPolls\") || 0) + 1;",
+              "      pm.expect(count, \"Receipt has not reached the queue\").to.be.below(90);",
+              "      vars.set(\"receiptPolls\", count);",
+              "      pm.execution.setNextRequest(pm.info.requestName);",
+              "      return;",
+              "    }",
+              "    pm.expect(data.state).to.equal(\"pending\");",
               "  } catch (err) {",
               "    pm.execution.setNextRequest(null);",
               "    throw err;",
@@ -447,6 +492,56 @@
               "    const data = pm.response.json();",
               "    const vars = pm.variables;",
               "    pm.expect(data.available).to.equal(true);",
+              "    pm.expect(data.presence.generation).to.be.a(\"string\");",
+              "    vars.set(\"generation\",data.presence.generation);",
+              "  } catch (err) {",
+              "    pm.execution.setNextRequest(null);",
+              "    throw err;",
+              "  }",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Renew agent presence",
+      "request": {
+        "method": "POST",
+        "url": "{{origin}}/api/agent/presence",
+        "header": [
+          {
+            "key": "Origin",
+            "value": "{{origin}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"generation\": \"{{generation}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(pm.info.requestName, () => {",
+              "  try {",
+              "    pm.response.to.have.status(200);",
+              "    const data = pm.response.json();",
+              "    const vars = pm.variables;",
+              "    pm.expect(data.generation).to.equal(vars.get(\"generation\"));",
+              "    pm.expect(Date.parse(data.expiresAt)).to.be.a(\"number\").above(0);",
               "  } catch (err) {",
               "    pm.execution.setNextRequest(null);",
               "    throw err;",
@@ -551,6 +646,53 @@
       ]
     },
     {
+      "name": "Reject stale heartbeat",
+      "request": {
+        "method": "POST",
+        "url": "{{origin}}/api/agent/presence",
+        "header": [
+          {
+            "key": "Origin",
+            "value": "{{origin}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"generation\": \"{{generation}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(pm.info.requestName, () => {",
+              "  try {",
+              "    pm.response.to.have.status(409);",
+              "    const data = pm.response.json();",
+              "    const vars = pm.variables;",
+              "    ",
+              "  } catch (err) {",
+              "    pm.execution.setNextRequest(null);",
+              "    throw err;",
+              "  }",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
       "name": "Become available after decline",
       "request": {
         "method": "POST",
@@ -587,6 +729,8 @@
               "    const data = pm.response.json();",
               "    const vars = pm.variables;",
               "    pm.expect(data.available).to.equal(true);",
+              "    pm.expect(data.presence.generation).to.be.a(\"string\");",
+              "    vars.set(\"generation\",data.presence.generation);",
               "  } catch (err) {",
               "    pm.execution.setNextRequest(null);",
               "    throw err;",

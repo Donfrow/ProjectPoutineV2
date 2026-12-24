@@ -48,6 +48,12 @@ Use the [system overview](SYSTEM_OVERVIEW.md), [build specification](SYSTEM_BUIL
 
 ## Workspace experience
 
+**Tenant Admin setup access review (TA v1, iteration 1, §12.2 People & access).** Approved for implementation at 91/100. Security 24/25, scalability 18/20, architecture 22/25, user experience 14/15 and functionality 13/15. The existing setup snapshot gives admins a per-area explanation of saved grants and lets the owner review the effect of a group change without another request. The browser must track the service's permission rules. Directory membership can change independently of the setup revision. Large-directory performance remains unmeasured.
+
+Local checks passed with `go test -count=1 ./cmd/tenantportal ./cmd/tenantadmin`, `go build ./cmd/tenantportal ./cmd/tenantadmin`, the portal tests in an offline Go 1.27 Docker container and `node cmd/tenantportal/people.test.cjs` (Chrome at 390px, synthetic setup transport, set `CHROME_PATH` for a nonstandard executable). The browser checks include overlapping grants, first and last groups, missing owner, cancellation, reviewed payload, rejected writes, session replacement and skill creation.
+
+Deployment remains pending. Web engineering owns the portal image rebuild and rollout. No schema changes are needed. In an isolated installed tenant, verify owner and delegated views, first and last group changes, stale and denied saves, tenant isolation and the setup audit after reload. Use a tenant without active lab numbers because setup writes pause admission until reactivation.
+
 Use React and TypeScript with shared components and separate operator and tenant entry points. Establish an editable design token set for typography, spacing, density, color and focus. Use visible tenant and role, labeled status and freshness, accessible forms, deep-linked filters, and predictable keyboard paths. Cover loading, empty, denied, disconnected, stale, retrying and conflict states. Target WCAG 2.2 AA with keyboard, screen-reader, zoom and narrow-screen walkthroughs. Provide an accessible alternative to drag-and-drop and keep focused content visible beside pinned action bars. [WCAG 2.2](https://www.w3.org/TR/WCAG22/)
 
 | Workspace | Layout and critical journey |

@@ -12,6 +12,7 @@ func TestSetupBoundaries(t *testing.T) {
 		want       int
 	}{
 		{"admin", "/assets/admin/routing.js", 200},
+		{"admin", "/assets/admin/people.js", 200},
 		{"admin", "/assets/admin/directory.js", 200},
 		{"portal", "/assets/admin/directory.css", 200},
 		{"agent", "/assets/admin/directory.js", 403},

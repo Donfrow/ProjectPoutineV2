@@ -1,5 +1,7 @@
 # AI Agent Build Guide
 
+Follow the [repository workflow](../AGENTS.md) for build and test cleanup, commit checkpoints and push verification.
+
 **Build for production on every task.** Apply the [production implementation standard](SYSTEM_BUILD_SPEC.md#production-implementation-standard) before choosing an approach. Use Docker to exercise the services and deployment procedures that will ship. Reject designs that require rewriting the feature for production. When work is staged, each increment must remain useful in the final system.
 
 For a fresh site, upgrade or recovery, follow the [AI production deployment guide](AI_PRODUCTION_DEPLOYMENT.md). Record site-specific sizing, ownership and release evidence before enabling traffic.

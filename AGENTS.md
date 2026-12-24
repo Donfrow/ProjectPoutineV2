@@ -2,6 +2,12 @@
 
 Follow the [AI build guide](build_docs_v2/AI_BUILD_GUIDE.md) for product requirements and acceptance checks. Use this workflow for each task so completed work stays easy to review, reproduce and publish.
 
+## Prevent invalid changes
+
+- Enforce prerequisites in the service for every write path and disable invalid actions in the UI. Explain what must be fixed first. A warning, confirmation or documented order of operations can never substitute for enforcement.
+- Evaluate the resulting state. Allow an authorized change or deletion when all dependencies remain valid, even if the item is in use and the change has an impact. Remove optional associations atomically. Deleting an assigned ordinary permission group removes only its grants and memberships. Users retain their account permissions and grants from other groups.
+- Block an operation that would leave a broken reference, violate a required invariant or rely on an unverifiable dependency. Test both safe removal and blocked operations, including direct requests and concurrent changes.
+
 ## Start with a baseline
 
 - Run `git status -sb -uall` and `git branch -vv`. Identify existing edits and unpublished commits. Keep unrelated changes out of the task.

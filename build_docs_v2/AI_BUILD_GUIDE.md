@@ -34,6 +34,8 @@ The build spec and appendices are normative. The overview explains the product. 
 
 Load only the current stage and its dependencies. Use the loading plan in §4.
 
+**Prevent invalid changes at the source.** Enforce prerequisites in the owning service across all write paths. Disable invalid actions and explain the required first step. Warnings and confirmations cannot authorize unsafe changes. Allow authorized removal of an item in use whenever the resulting state remains valid. For example, deleting an ordinary permission group removes its memberships and grants while keeping account permissions and other group grants. Follow [REF-1 through REF-5](SYSTEM_BUILD_SPEC.md#123-referential-integrity-ref).
+
 ## 0. Start a build
 
 Use the current [build specification](SYSTEM_BUILD_SPEC.md) and its appendices for intended behavior. Use the [architecture assessment](ARCHITECTURE_ASSESSMENT.md#architecture-requirements-for-a-production-contact-center) for the outcomes the design must demonstrate. Use the source coverage index to find the relevant capability and the audit to turn observed failure modes into tests. An as-built limitation in the audit does not relax a requirement.
@@ -180,7 +182,7 @@ Run a normal user journey plus the negative case below for each slice. Apply §1
 | **Service token** | A token proving a service (not a person) is calling; used for internal and platform operations. |
 | **Runtime role** | The non-superuser Postgres role used for all steady-state queries so RLS applies. |
 | **RLS** | Postgres Row-Level Security keyed on a per-transaction `app.current_tenant`. |
-| **Fence** | A check-before-write that refuses deleting/deactivating something still in use (asks every holder). |
+| **Fence** | A service check that protects required dependencies through commit and allows safe removal of optional associations. |
 | **Outbox** | A table committed with the business change so an event/effect is published reliably after a crash. |
 | **Dead letter** | A message that failed delivery repeatedly and was parked for operator replay. |
 | **Tripwire test** | A test whose failure signals that a rule (permission, purge coverage, step table) has drifted. |
@@ -284,7 +286,7 @@ you; or a security or tenancy invariant cannot be satisfied.
 - [ ] Every tenant table has RLS, is in the grant list and the purge list, and an isolation test passes **as the runtime role**.
 - [ ] No endpoint takes a tenant id from the request as authority.
 - [ ] Every new mutating RPC has a permission rule; a test proves each rule names a real method; a restricted principal is refused on the sibling RPC, the REST route and with a service token it should not have.
-- [ ] Every delete/deactivate has a fence; the "holder unreachable → refuse" test passes.
+- [ ] Every delete/deactivate path tests safe removal, broken dependencies, concurrent changes and unavailable dependency checks.
 - [ ] Every event consumer is idempotent and ignores messages it does not own. Failure injection verifies the documented acknowledgement boundary and recovery of unfinished effects.
 - [ ] Every input, output, cache, queue and pool has a bound; no secret or customer text reaches logs, errors or generic events. Authorized content events use dedicated ACLs and retention.
 - [ ] New operations and state transitions implement TRC-1. With trace Off, verify that operational INFO/WARN/ERROR remain available and DEBUG traces are absent. Enable L1 through L3 to verify cumulative DEBUG output and flag-over-environment precedence. Use safe correlation IDs and test that secrets and customer content cannot appear even in L3 or a debug export.

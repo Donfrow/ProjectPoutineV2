@@ -1,5 +1,7 @@
 # ProjectPoutine V2 local foundation
 
+Omit development tools from a base installation. See the [optional Docker profiles](verification/README.md) for the System Admin verifier, one-shot validation and removal. Never register Poutine sign-in tasks.
+
 **Build for production here.** The [production implementation standard](../../build_docs_v2/SYSTEM_BUILD_SPEC.md#production-implementation-standard) applies to all local services and deployment work. Keep the installed system usable across restarts. Run disposable tests separately and preserve the installed configuration and business data.
 
 See [System Admin console](SystemAdminConsole.md) for tenant edits, operator roles, tenant-specific URLs, provider and dial-plan configuration, and isolated FreeSWITCH verification.
@@ -129,7 +131,7 @@ node deploy/local/web/check.cjs
 
 The installation command needs Windows Docker Desktop with Linux containers, Compose, Go, Node, kubectl, the private V2 kubeconfig and access to the V2 cluster. It builds from this checkout. If both setup resources are absent, it builds and imports the Linux setup image, initializes its database role and schema, and deploys the image by digest. It leaves existing setup releases in place. Use `node deploy/local/Install-WebAccess.cjs check-setup` for a build and server dry run without installation.
 
-The installer creates missing portal certificates and copies the public platform CA when absent. Keep the three files under `bin/projectpoutine-v2` in place. Only these files are mounted read-only. No kubeconfig or platform signing key goes into the gateway. The portal certificate is self-signed. Check expiry before rotation and recreate the gateway after replacing certificate files.
+The installer creates missing portal certificates and copies the public platform CA when absent. Keep the three source files under `bin/projectpoutine-v2` protected for recovery and local checks. Preload `node:24.24.0-alpine` for the network-disabled setup helper. The installer copies them into a Docker volume named from the public certificates. The gateway mounts this volume read-only at `/runtime`. Rotation creates a new volume. Protect the old volume for rollback. No kubeconfig or platform signing key goes into the gateway. The portal certificate is self-signed. Check expiry before rotation and recreate the gateway after replacing certificate files.
 
 On first install the gateway checks ports 29443 through 29446 on loopback before taking over 28443 through 28446. It disables only matching legacy web tasks and records their previous states under `bin/projectpoutine-v2/web-tasks.json`. Docker restarts the gateway and the k3d node unless explicitly stopped. The gateway supervises the tenant portal as a child. The two restart together if either exits. No terminal or Windows sign-in task is required to serve web traffic once Docker is running.
 

@@ -21,9 +21,11 @@ services:
       - "127.0.0.1:${WEB_PREFIX:-28}445:18445"
       - "127.0.0.1:${WEB_PREFIX:-28}446:28446"
     volumes:
-      - ../../../bin/projectpoutine-v2/platform-ca.pem:/runtime/platform-ca.pem:ro
-      - ../../../bin/projectpoutine-v2/portal/tls.crt:/runtime/portal/tls.crt:ro
-      - ../../../bin/projectpoutine-v2/portal/tls.key:/runtime/portal/tls.key:ro
+      - certificates:/runtime:ro
+volumes:
+  certificates:
+    external: true
+    name: ${WEB_TLS_VOLUME:-ppv2-web-unconfigured}
 networks:
   cluster:
     external: true

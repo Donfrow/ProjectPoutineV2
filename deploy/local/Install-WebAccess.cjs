@@ -87,6 +87,7 @@ async function main(action) {
     run('go',['run','./cmd/tenantportal','--runtime',runtime,'--init'])
   }
   for(const file of ['platform-ca.pem','portal/tls.crt','portal/tls.key']) fs.accessSync(path.join(runtime,file))
+  process.env.WEB_TLS_VOLUME=require('./web/certificates.cjs')(runtime,run)
   images()
   kube(['apply','--dry-run=server','-f','-'],resources)
   let migrating=false

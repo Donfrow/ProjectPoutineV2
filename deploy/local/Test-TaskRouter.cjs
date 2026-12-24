@@ -42,9 +42,11 @@ try {
   const sql = (database,input) => docker(["exec","-i",pg,"psql","-XqAt","-U","postgres","-d",database,"-v","ON_ERROR_STOP=1"],input);
   sql(db,
     "SET client_min_messages=warning; CREATE ROLE v2_schema_owner NOLOGIN; CREATE ROLE v2_operator NOLOGIN; "+
+    "CREATE ROLE v2_ops_scope NOLOGIN; CREATE ROLE v2_ops_supervisor NOLOGIN; "+
     "CREATE ROLE v2_identity NOLOGIN; CREATE ROLE v2_workflow NOLOGIN; CREATE ROLE v2_routing LOGIN PASSWORD '"+password+"';\n"+
     "CREATE ROLE v2_callback_alert NOLOGIN NOINHERIT; GRANT CREATE ON DATABASE "+db+" TO v2_schema_owner; SET ROLE v2_schema_owner;\n"+
-    schema(false,false));
+    schema(false,false)+"\n"+["identity/lifecycle","identity/consoletenants","operations/schema"].map(
+      name=>fs.readFileSync(path.join(root,"internal",name+".sql"),"utf8")).join("\n"));
   if (withCallbacks) {
     // The optional callback migration requires the bootstrap identity and
     // production database name. Restore the QA-only name before tests start.
@@ -55,7 +57,7 @@ try {
   }
   for (const name of ["taskrouter","qa","api"]) docker(["cp",path.join(dir,name),pg+":/tmp/"+name]);
   docker(["exec",pg,"chmod","755","/tmp/taskrouter","/tmp/qa","/tmp/api"]);
-  for (const [binary,test] of [["qa","TestTaskRouterRecovery"],["api","TestRouterJSON"]]) {
+  for (const [binary,test] of [["qa","TestTaskRouterRecovery"],["qa","TestIntakeRecovery"],["api","TestRouterJSON"],["qa","TestCoreScale"]]) {
     const result = docker(["exec","-u","postgres","-e","V2_TASKROUTER_QA="+password,pg,
       "/tmp/"+binary,"-test.v","-test.timeout=80s","-test.run=^"+test+"$"]);
     console.log(result);

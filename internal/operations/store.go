@@ -238,7 +238,7 @@ func queueSnapshots(ctx context.Context, tx *sql.Tx, tenant, userID string, asOf
 }
 
 func agentSnapshots(ctx context.Context, tx *sql.Tx, tenant, userID string) ([]AgentSnapshot, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT u.id,u.display_name,COALESCE(a.available,false),jsonb_agg(g.queue_id ORDER BY g.queue_id)
+	rows, err := tx.QueryContext(ctx, `SELECT u.id,u.display_name,COALESCE(a.available,false) AND v2_operations.agent_online(u.id),jsonb_agg(g.queue_id ORDER BY g.queue_id)
 		FROM v2_operations.supervisor_queues AS g JOIN v2_routing.queue_members AS m ON m.tenant_id=g.tenant_id AND m.queue_id=g.queue_id
 		JOIN v2_identity.users AS u ON u.tenant_id=m.tenant_id AND u.id=m.agent_id
 		LEFT JOIN v2_routing.agent_state AS a ON a.tenant_id=u.tenant_id AND a.agent_id=u.id

@@ -258,6 +258,7 @@ SET LOCAL ROLE v2_schema_owner;
         $identity += "`n" + (Get-Content -LiteralPath (Join-Path $root "internal/identity/$consoleSchema.sql") -Encoding utf8 -Raw)
     }
     $routing = Get-Content -LiteralPath (Join-Path $root 'internal/routing/schema.sql') -Encoding utf8 -Raw
+    $routing += "`n" + (Get-Content -LiteralPath (Join-Path $root 'internal/identity/lifecycle.sql') -Encoding utf8 -Raw)
     $authorship = Get-Content -LiteralPath (Join-Path $root 'internal/workflowauthor/schema.sql') -Encoding utf8 -Raw
     $digital = Get-Content -LiteralPath (Join-Path $root 'internal/chat/schema.sql') -Encoding utf8 -Raw
     $operations = Get-Content -LiteralPath (Join-Path $root 'internal/operations/schema.sql') -Encoding utf8 -Raw

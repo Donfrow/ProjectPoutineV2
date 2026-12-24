@@ -481,6 +481,9 @@ func platformMain() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	var voiceDrained <-chan struct{}
+	if app.router != nil {
+		go app.router.RelayIntake(ctx)
+	}
 	for _, c := range app.connectors {
 		go c.run(ctx, app)
 	}
@@ -766,6 +769,9 @@ func (app *application) authorized(role string, handle signedHandler) http.Handl
 			writeError(w, errAccess)
 			return
 		}
+		if session.Role == "agent" {
+			r = r.WithContext(routing.WithAgentSession(r.Context(), sha256.Sum256([]byte(tokenFrom(r)))))
+		}
 		handle(w, r, session)
 	}
 }
@@ -869,17 +875,41 @@ func (app *application) tenantRoutes(mux *http.ServeMux) {
 		ExternalID string `json:"externalId"`
 		Subject    string `json:"subject"`
 	}
-	mux.HandleFunc("POST /api/admin/interactions", mutation(app, "admin", http.StatusCreated, func(r *http.Request, s identity.Session, input intakeInput) (any, error) {
+	mux.HandleFunc("POST /api/admin/interactions", app.authorized("admin", func(w http.ResponseWriter, r *http.Request, s identity.Session) {
+		var input intakeInput
+		if !decode(w, r, &input) {
+			return
+		}
 		externalID, subject := strings.TrimSpace(input.ExternalID), strings.TrimSpace(input.Subject)
 		if !ids(input.QueueID) {
-			return nil, routing.ErrNotFound
+			writeError(w, routing.ErrNotFound)
+			return
 		}
 		reservedID := strings.ToLower(externalID)
 		if externalID == "" || strings.HasPrefix(reservedID, "chat:") || strings.HasPrefix(reservedID, "sms:") ||
 			strings.HasPrefix(reservedID, "voice:") || strings.HasPrefix(reservedID, "whatsapp:") || strings.HasPrefix(reservedID, "customapi:") || len(externalID) > 120 || subject == "" || len(subject) > 200 {
-			return nil, errInput
+			writeError(w, errInput)
+			return
 		}
-		return app.router.Enqueue(r.Context(), s.TenantID, input.QueueID, externalID, subject)
+		receipt, err := app.router.CreateTask(r.Context(), s.TenantID, input.QueueID, externalID, subject)
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		status := http.StatusCreated
+		if receipt.State == "received" {
+			status = http.StatusAccepted
+		}
+		w.Header().Set("Location", "/api/admin/intake/"+receipt.ID)
+		write(w, status, receipt)
+	}))
+	mux.HandleFunc("GET /api/admin/intake/{id}", app.authorized("admin", func(w http.ResponseWriter, r *http.Request, s identity.Session) {
+		receipt, err := app.router.Intake(r.Context(), s.TenantID, r.PathValue("id"))
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		write(w, http.StatusOK, receipt)
 	}))
 	mux.HandleFunc("GET /api/agent", app.authorized("agent", func(w http.ResponseWriter, r *http.Request, s identity.Session) {
 		var voiceID string
@@ -916,7 +946,16 @@ func (app *application) tenantRoutes(mux *http.ServeMux) {
 		if input.Available == nil {
 			return nil, errInput
 		}
-		return app.router.SetAvailable(r.Context(), s.TenantID, s.UserID, *input.Available)
+		return app.router.SetPresence(r.Context(), s.TenantID, s.UserID, sha256.Sum256([]byte(tokenFrom(r))), *input.Available)
+	}))
+	type heartbeat struct {
+		Generation string `json:"generation"`
+	}
+	mux.HandleFunc("POST /api/agent/presence", mutation(app, "agent", http.StatusOK, func(r *http.Request, s identity.Session, input heartbeat) (any, error) {
+		if !ids(input.Generation) {
+			return nil, errInput
+		}
+		return app.router.Heartbeat(r.Context(), s.TenantID, s.UserID, sha256.Sum256([]byte(tokenFrom(r))), input.Generation)
 	}))
 	mux.HandleFunc("POST /api/agent/next", mutation(app, "agent", http.StatusOK, func(r *http.Request, s identity.Session, _ struct{}) (any, error) {
 		return app.router.Next(r.Context(), s.TenantID, s.UserID)
@@ -1082,6 +1121,9 @@ func writeError(w http.ResponseWriter, err error) {
 		status, message = http.StatusConflict, identity.ErrConflict.Error()
 	case errors.Is(err, routing.ErrConflict):
 		status, message = http.StatusConflict, "the request conflicts with current work. Refresh and try again"
+	case errors.Is(err, routing.ErrIntakeFull):
+		status, message = http.StatusTooManyRequests, "intake backlog is full. Wait for queued receipts to clear and retry with the same external ID"
+		w.Header().Set("Retry-After", "30")
 	case errors.Is(err, routing.ErrDispositionInput):
 		status, message = http.StatusUnprocessableEntity, "check the disposition settings"
 	case errors.Is(err, routing.ErrDispositionLimit):

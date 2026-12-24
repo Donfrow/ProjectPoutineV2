@@ -225,6 +225,10 @@ function welcome(moveFocus = false) {
   find("system-user-rows").replaceChildren();
   for (const id of ["operator-login", "provision", "system-create-user", "system-change-password"]) find(id).reset();
   session = null;
+  agentLease = null;
+  presenceLost = false;
+  find("intake-receipts").replaceChildren();
+  find("intake-backlog").textContent = "";
   resetPosition();
   agentSnapshot = null;
   syncAssignedTools(null);
@@ -362,6 +366,7 @@ async function operation(action, control) {
   } finally {
     busy = false;
     if (control) control.disabled = false;
+    if (session?.role === "admin") updateIntakeControls();
     updateAgentControls();
     updateAgentChatControls();
     updateAgentSMSControls();
@@ -472,7 +477,31 @@ function adminSection(section, moveFocus = false) {
   if (moveFocus) find("admin-title").focus();
 }
 
+function intakeProblem(queueId, externalId, subject) {
+  if (!queueId) return "Choose a queue first.";
+  if (!externalId.trim() || !subject.trim()) return "Enter an external ID and subject.";
+  if (/^(chat|sms|voice|voicemail|callback|mailbox|whatsapp|customapi):/i.test(externalId.trim())) {
+    return "Use an external ID without a reserved channel prefix.";
+  }
+  const encoder = new TextEncoder();
+  if (encoder.encode(externalId.trim()).length > 120 || encoder.encode(subject.trim()).length > 200) {
+    return "Use at most 120 bytes for the external ID and 200 bytes for the subject.";
+  }
+  return "";
+}
+
+function updateIntakeControls() {
+  const form = find("create-interaction");
+  const {queueId, externalId, subject} = form.elements;
+  const problem = intakeProblem(queueId.value, externalId.value, subject.value);
+  find("intake-prerequisites").textContent = problem;
+  form.querySelector("button[type=submit]").disabled = busy || Boolean(problem);
+}
+
 function renderAdmin(data) {
+  find("intake-backlog").textContent = data?.waitingIntake > 0
+    ? data.waitingIntake + " awaiting queue admission. Oldest receipt " + data.oldestIntakeId + ". Refresh to check progress."
+    : "";
   const agents = data?.agents ?? [];
   const queues = data?.queues ?? [];
   const interactions = data?.interactions ?? [];
@@ -492,11 +521,45 @@ function renderAdmin(data) {
   fillSelect(find("assign-agent").elements.queueId, queues, (queue) => queue.name, "a queue");
   fillSelect(find("assign-agent").elements.agentId, agents, (agent) => agentName(agent) + " · " + agent.email, "an agent");
   fillSelect(find("create-interaction").elements.queueId, queues, (queue) => queue.name, "a queue");
+  updateIntakeControls();
   fillSelect(find("create-chat-invite").elements.queueId, queues, (queue) => queue.name, "a queue");
 }
 
+let adminRead = 0;
 async function refreshAdmin() {
-  renderAdmin(await request("/api/admin"));
+  const account = session;
+  const read = ++adminRead;
+  const data = await request("/api/admin");
+  if (read === adminRead && account === session && account?.role === "admin") renderAdmin(data);
+}
+
+async function trackReceipt(account, receipt, row) {
+  const current = () => account === session && account?.role === "admin" && row.isConnected;
+  if (!current()) return;
+  const label = "Receipt " + receipt.id;
+  let delay = 2000;
+  try {
+    if (!document.hidden) {
+      const result = await request("/api/admin/intake/" + encodeURIComponent(receipt.id));
+      if (!current()) return;
+      if (result?.id !== receipt.id || !result.state) throw new Error("Invalid receipt");
+      if (result.state !== "received") {
+        row.textContent = label + " queued. Latest state: " + (stateLabels[result.state] || result.state) + ".";
+        await refreshAdmin();
+        return;
+      }
+      row.textContent = label + " received. Waiting for the queue.";
+    }
+  } catch (error) {
+    if (!current()) return;
+    if ([401, 403, 404].includes(error.status)) {
+      row.textContent = label + " could not be verified. Check your access.";
+      return;
+    }
+    delay = 5000;
+    row.textContent = label + " received. Retrying status check.";
+  }
+  setTimeout(() => void trackReceipt(account, receipt, row), delay);
 }
 
 async function refreshHistory() {
@@ -2501,7 +2564,7 @@ function stateTone(state) {
 function updateAgentControls() {
   if (!session || session.role !== "agent") return;
   const disabled = !agentFresh || busy;
-  find("toggle-availability").disabled = disabled;
+  find("toggle-availability").disabled = disabled || Boolean(agentSnapshot?.presenceInUse);
   for (const button of find("work-actions").children) {
     button.disabled = disabled || Boolean(completionAttempt) ||
       (button.dataset.action === "next" && !agentSnapshot?.available) ||
@@ -2980,6 +3043,59 @@ find("assigned-tools")?.addEventListener("click", event => {
   if (event.target.dataset.tool) void runAssignedTool(event.target.dataset.tool);
 });
 
+let agentLease = null;
+let presenceLost = false;
+let renewingLease = null;
+
+function losePresence() {
+  agentLease = null;
+  presenceLost = true;
+  find("availability-status").textContent = "Presence ended. Refreshing before you can set available.";
+  find("availability-status").dataset.tone = "amber";
+  markAgentStale();
+  void pollAgent(true);
+}
+
+function syncPresence(data) {
+  if (!data.available) {
+    if (agentLease && Date.parse(agentLease.expiresAt) <= Date.now()) presenceLost = true;
+    agentLease = null;
+  } else if (!presenceLost && data.presence) {
+    if (agentLease?.generation !== data.presence.generation ||
+        Date.parse(data.presence.expiresAt) > Date.parse(agentLease.expiresAt)) {
+      agentLease = data.presence;
+    }
+    if (!(Date.parse(agentLease.expiresAt) > Date.now())) {
+      presenceLost = true;
+      agentLease = null;
+    }
+  }
+  return presenceLost ? { ...data, available: false } : data;
+}
+
+async function renewPresence() {
+  const lease = agentLease;
+  const account = session;
+  if (!lease || document.hidden || account?.role !== "agent" || renewingLease === lease) return;
+  if (Date.parse(lease.expiresAt) <= Date.now()) return losePresence();
+  renewingLease = lease;
+  try {
+    const next = await request("/api/agent/presence", { generation: lease.generation }, undefined, 4000);
+    if (session !== account || agentLease?.generation !== lease.generation) return;
+    if (next?.generation !== lease.generation || !(Date.parse(next.expiresAt) > Date.now())) return losePresence();
+    if (Date.parse(next.expiresAt) > Date.parse(agentLease.expiresAt)) agentLease = next;
+    find("availability-status").textContent = "Available";
+    find("availability-status").dataset.tone = "green";
+  } catch (error) {
+    if (session !== account || agentLease?.generation !== lease.generation) return;
+    if ([401, 403, 409].includes(error.status) || Date.parse(agentLease.expiresAt) <= Date.now()) return losePresence();
+    find("availability-status").textContent = "Reconnecting to presence";
+    find("availability-status").dataset.tone = "amber";
+  } finally {
+    if (renewingLease === lease) renewingLease = null;
+  }
+}
+
 function renderAgent(data) {
   const physicalWrap = data.callbackWrap;
   if (!data.work && data.callbackReserved && physicalWrap?.state === "callback_wrap_up" &&
@@ -3001,6 +3117,7 @@ function renderAgent(data) {
     data = { ...data, work: null, dispositions: [] };
   }
   updateViewedVoiceWork(data.work, data.voiceWithdrawal);
+  data = syncPresence(data);
   agentSnapshot = data;
   renderCallbackChoices(data.work || livePauseWork(data));
   find("callback-fault-banner").hidden = data.callbackReservation?.platformFault !== true;
@@ -3015,7 +3132,8 @@ function renderAgent(data) {
   syncBrowserMute(data.work);
   scheduleVoiceStatusPoll();
   const availability = find("availability-status");
-  availability.textContent = data.available ? "Available" : "Unavailable";
+  availability.textContent = data.presenceInUse ? "Available in another session. Set unavailable there or wait for it to disconnect."
+    : presenceLost ? "Presence ended. Set available to receive offers." : data.available ? "Available" : "Unavailable";
   availability.dataset.tone = data.available ? "green" : "default";
   find("toggle-availability").textContent = data.available ? "Set unavailable" : "Set available";
   const now = new Intl.DateTimeFormat(undefined, { timeStyle: "medium" }).format(new Date());
@@ -4492,6 +4610,7 @@ function changeAgent(action, input, control) {
     updateAgentControls();
     try {
       const snapshot = await request("/api/agent/" + action, input);
+      if (action === "availability") presenceLost = false;
       renderAgent(snapshot);
       if (nextHadFocus && (snapshot.work?.channel === "voice" || snapshot.callbackOffer) &&
           (document.activeElement === document.body || find("work-actions").hidden)) {
@@ -4884,7 +5003,24 @@ function bindAdminMutation(id, path, message) {
 bindAdminMutation("create-agent", "agents", "Agent created.");
 bindAdminMutation("create-queue", "queues", "Queue created.");
 bindAdminMutation("assign-agent", "members", "Agent assigned to the queue.");
-bindAdminMutation("create-interaction", "interactions", "Interaction queued.");
+find("create-interaction").addEventListener("input", updateIntakeControls);
+bindForm("create-interaction", async (data, form) => {
+  const account = session;
+  const receipt = await request("/api/admin/interactions", data);
+  if (account !== session || account?.role !== "admin") return;
+  form.reset();
+  if (receipt.state === "received") {
+    const row = document.createElement("p");
+    row.textContent = "Receipt " + receipt.id + " received. Waiting for the queue.";
+    // Only one live poll per tab. Older receipts remain visible in the
+    // tenant's backlog count and can be queried by ID after reconnect.
+    find("intake-receipts").replaceChildren(row);
+    void trackReceipt(account, receipt, row);
+    return;
+  }
+  await refreshAdmin();
+  if (account === session) notice("Interaction queued.");
+});
 
 bindForm("disposition-form", async ({ id, label }, form) => {
   await request("/api/admin/dispositions", { id: id.trim(), label: label.trim() });
@@ -5540,9 +5676,11 @@ if (operatorMode) {
     }
   });
   window.setInterval(() => void pollAgent(), 5000);
+  window.setInterval(() => void renewPresence(), 5000);
   window.setInterval(() => void pollSupervisor(), 5000);
   window.setInterval(() => void pollQualityVoicemails(), 5000);
   document.addEventListener("visibilitychange", () => {
+    void renewPresence();
     void pollAgent();
     if (document.hidden) clearCallbackPauses("agent");
     if (document.hidden) {

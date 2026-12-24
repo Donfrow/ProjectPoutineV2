@@ -21,8 +21,11 @@ commit rolls back the assignment and event together. A committed offer is
 visible on the next authenticated agent snapshot.
 
 New offers require an active tenant, active available agent, unexpired
-agent session, matching queue membership and free capacity. An open session
-can outlive a closed browser. The ordinary 30-second offer deadline limits
+agent session and receiving lease, matching queue membership and free
+capacity. The visible agent workspace renews its 30-second lease every five
+seconds. A suspended or disconnected tab can lose availability. Return to
+the workspace, recover the snapshot and explicitly set Available again.
+The ordinary 30-second offer deadline limits
 an unanswered reservation. The voice owner retains responsibility for
 native call deadlines and reconciliation. An existing voice transfer enters
 matching through its committed destination leg. No worker replays media
@@ -32,9 +35,36 @@ Apply the [identity](../../internal/identity/schema.sql) and
 [routing](../../internal/routing/schema.sql) changes under the schema owner
 before replacing the tenant process or starting the daemon. Use the normal
 site migration procedure and preserve its callback upgrade guards.
+Include the [lifecycle guard](../../internal/identity/lifecycle.sql),
+[operator checks](../../internal/identity/consoletenants.sql) and
+[supervisor scope](../../internal/operations/schema.sql). Upgrade the
+tenant portal allowlist and both platform workspaces in the same window.
 The optional private callback eligibility function is resolved at use time.
 Missing private service configuration cannot authorize a private recipient.
 Never run an old tenant platform alongside the daemon during migration.
+
+## Intake and presence rollout
+
+Both services run inside the tenant platform. The [API guide](../../postman/README.md)
+documents the receipt and heartbeat contracts. The same PostgreSQL
+transaction lock protects admission, suspension and routing. Start-Platform
+loads the new schema on compatible sites. A site with a guarded callback
+catalog needs its separately qualified migration. Preserve the database,
+session and event records and the previous image set before any change.
+
+Pause new admissions and drain existing offers before migration. Stop all
+old matchers, including manual Next requests. The new session predicate
+requires a fresh lease, so old clients will stop receiving work. Have
+agents refresh the updated workspace and explicitly set Available. Confirm
+that the new APIs, supervisor scope and heartbeat work for a test tenant
+before opening traffic. Monitor the oldest receipt and pending count,
+presence renewal failures, database pool pressure and offer expiry.
+
+On rollback, stop new intake and let the current relay drain. If receipts
+remain pending, preserve the new relay and investigate before reverting.
+Keep accepted IDs and retry deadlines. Never restart an older matcher
+against a partially migrated schema. Rehearse a coordinated restore or
+forward fix in isolation before reopening traffic.
 
 ## Isolated acceptance
 

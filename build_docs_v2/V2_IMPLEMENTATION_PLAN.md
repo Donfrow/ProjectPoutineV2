@@ -161,6 +161,15 @@ The isolated Docker checks cover FIFO past a blocked head, competing requests, o
 
 The tradeoff is a bounded SQL snapshot per matching pass and periodic scans across active tenants. Candidate selection uses Redis. The daemon does not implement a continuously maintained Redis-only index, independent storage failover or a new transfer protocol. Measure sweep delay and contention under load, verify current presence, reconcile voice legs on recovery and qualify the deployed revision before claiming full DR-1 or production readiness.
 
+## Task Initiator and Agent Presence
+
+**C1, iteration 1, approved for implementation at 88/100.** Security 23/25, scalability 17/20, architecture 23/25, user experience 12/15 and functionality 13/15. Both services run in tenant platform replicas. They reuse authentication, tenant isolation and PostgreSQL transactions. The autonomous Task Router remains the assignment authority. This avoids a second session store and a distributed commit. Both services depend on platform and database availability.
+
+* Task Initiator accepts authenticated admin JSON for synthetic tasks. It commits a tenant-scoped receipt and local `task.received` outbox entry before handoff. A retry with the same external ID and payload returns the original identity. Each queue advances in receipt order. A failed head waits 30 seconds while other queues can progress. A 202 receipt can be polled until delivery. The pending limit is 1,000 per tenant. Channel adapters and external event publication remain separate work.
+* Agent Presence grants a 30-second receiving lease on explicit availability. The visible workspace renews every five seconds. New offers require a current session and lease at selection and commit. A stale generation cannot revive an expired lease. Disconnects preserve accepted work and normal offer deadlines. The agent must select Available again after expiry.
+
+Local checks for INT-4, INT-5, TOP-5, TOP-6 and DR-9 through DR-11 cover failed handoff, replay, tenant isolation, session revocation and competing workers. Two simulated tenants drained 72 and 44 receipts across one, two and then one relay worker with no missing or duplicate handoffs while presence renewed. This exercises independent connection pools on a single database. Installed crash drills, database failover and production capacity qualification remain open. Follow the [coordinated upgrade steps](../deploy/local/task-router.md) and [authenticated Postman examples](../postman/README.md).
+
 ## Durable routing history
 
 **Proposal 1.3 · Iteration 1 · 90/100.** The independent review approved the local routing relay, history projection and Admin History. Security 23/25, scalability 17/20, architecture 24/25, user experience 13/15, functionality 13/15.

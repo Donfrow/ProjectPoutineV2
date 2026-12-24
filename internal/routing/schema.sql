@@ -295,3 +295,65 @@ END;
 $$;
 REVOKE ALL ON FUNCTION v2_routing.private_recipient(uuid,uuid,uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION v2_routing.private_recipient(uuid,uuid,uuid) TO v2_routing;
+
+-- Standard admin intake. The immutable receipt doubles as the local
+-- task.received event. Delivery metadata is the only mutable portion.
+CREATE TABLE IF NOT EXISTS v2_routing.intake_outbox (
+    tenant_id uuid NOT NULL REFERENCES v2_identity.tenants(id),
+    id uuid NOT NULL DEFAULT gen_random_uuid(),
+    event_id uuid NOT NULL DEFAULT gen_random_uuid(),
+    event_kind text NOT NULL DEFAULT 'task.received' CHECK (event_kind='task.received'),
+    external_id text NOT NULL CHECK (length(external_id) BETWEEN 1 AND 120),
+    queue_id uuid NOT NULL,
+    subject text NOT NULL CHECK (length(subject) BETWEEN 1 AND 200),
+    received_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    dispatch_after timestamptz DEFAULT clock_timestamp(),
+    delivered_at timestamptz,
+    pending_queue uuid GENERATED ALWAYS AS (CASE WHEN delivered_at IS NULL THEN queue_id END) STORED,
+    CHECK ((dispatch_after IS NULL) <> (delivered_at IS NULL)),
+    PRIMARY KEY (tenant_id,id),
+    UNIQUE (tenant_id,event_id),
+    UNIQUE (tenant_id,external_id),
+    FOREIGN KEY (tenant_id,pending_queue) REFERENCES v2_routing.queues(tenant_id,id)
+);
+CREATE INDEX IF NOT EXISTS intake_pending ON v2_routing.intake_outbox(tenant_id,queue_id,received_at,id)
+    WHERE delivered_at IS NULL;
+ALTER TABLE v2_routing.intake_outbox ENABLE ROW LEVEL SECURITY;
+ALTER TABLE v2_routing.intake_outbox FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS tenant_scope ON v2_routing.intake_outbox;
+CREATE POLICY tenant_scope ON v2_routing.intake_outbox TO v2_routing
+    USING (tenant_id=nullif(current_setting('app.current_tenant',true),'')::uuid)
+    WITH CHECK (tenant_id=nullif(current_setting('app.current_tenant',true),'')::uuid);
+GRANT SELECT, INSERT, UPDATE(dispatch_after,delivered_at) ON v2_routing.intake_outbox TO v2_routing;
+
+DROP POLICY IF EXISTS intake_discovery ON v2_routing.intake_outbox;
+CREATE POLICY intake_discovery ON v2_routing.intake_outbox FOR SELECT TO v2_schema_owner
+    USING (delivered_at IS NULL);
+CREATE OR REPLACE FUNCTION v2_routing.intake_due(after_id uuid)
+RETURNS TABLE(id uuid) LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
+    SELECT DISTINCT head.tenant_id FROM (
+        SELECT DISTINCT ON (o.tenant_id,o.queue_id) o.tenant_id,o.dispatch_after
+        FROM v2_routing.intake_outbox o JOIN v2_identity.tenants t ON t.id=o.tenant_id
+        WHERE t.active AND o.delivered_at IS NULL AND (after_id IS NULL OR o.tenant_id>after_id)
+        ORDER BY o.tenant_id,o.queue_id,o.received_at,o.id
+    ) head WHERE head.dispatch_after<=statement_timestamp() ORDER BY head.tenant_id LIMIT 64
+$$;
+REVOKE ALL ON FUNCTION v2_routing.intake_due(uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION v2_routing.intake_due(uuid) TO v2_routing;
+
+-- Older routers may still be running during a rolling upgrade. They take
+-- the same tenant lock, but cannot mint a second ID for a reserved receipt.
+CREATE OR REPLACE FUNCTION v2_routing.guard_intake_id() RETURNS trigger
+LANGUAGE plpgsql SET search_path TO pg_catalog AS $$
+BEGIN
+    IF EXISTS (SELECT FROM v2_routing.intake_outbox o WHERE o.tenant_id=NEW.tenant_id
+        AND o.external_id=NEW.external_id AND o.id<>NEW.id) THEN
+        RAISE EXCEPTION 'reserved intake identifier' USING ERRCODE='23505';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+REVOKE ALL ON FUNCTION v2_routing.guard_intake_id() FROM PUBLIC;
+DROP TRIGGER IF EXISTS guard_intake_id ON v2_routing.interactions;
+CREATE TRIGGER guard_intake_id BEFORE INSERT ON v2_routing.interactions
+    FOR EACH ROW WHEN (current_user='v2_routing') EXECUTE FUNCTION v2_routing.guard_intake_id();

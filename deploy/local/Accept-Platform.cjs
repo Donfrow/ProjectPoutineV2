@@ -506,12 +506,23 @@ async function run(){
   await directory(users.agent);
   const templates=await booking(queueId);
   phase="routing";
-  await api("agent","/api/agent/availability",{available:true});
+  const ready=await api("agent","/api/agent/availability",{available:true});
+  requireOK(valid(ready.presence?.generation));
+  const pulse=await api("agent","/api/agent/presence",{generation:ready.presence.generation});
+  requireOK(pulse.generation===ready.presence.generation);
   mayHaveWork=true;
-  const item=await api("admin","/api/admin/interactions",{queueId,externalId:"acceptance",subject:"Acceptance task"},201);
-  requireOK(valid(item.id));
+  const item=await api("admin","/api/admin/interactions",{queueId,externalId:"acceptance",subject:"Acceptance task"},[201,202]);
+  requireOK(valid(item.id)&&valid(item.eventId));
+  for(let retry=0;;retry++){
+    const receipt=await api("admin","/api/admin/intake/"+item.id);
+    requireOK(receipt.id===item.id&&receipt.eventId===item.eventId);
+    if(receipt.state!=="received")break;
+    requireOK(retry<80);
+    if(retry%10===9)await api("agent","/api/agent/presence",{generation:pulse.generation});
+    await sleep(500);
+  }
   const position=await api("agent","/api/agent/position",{taskId:item.id});
-  requireOK(position.State==="pending"&&position.Position===1);
+  requireOK((position.State==="pending"&&position.Position===1)||position.State==="reserved");
   const offered=await next();
   requireOK(offered.id===item.id&&offered.state==="offered");
   const active=await step(offered,"accept");
@@ -522,6 +533,7 @@ async function run(){
   await finish(active);
   if(deployState)await request("agent","/api/agent/tools",{id:active.id,revision:active.revision,action:"read"},409);
   pass("3.37 queue position, scoped Supervisor, Agent offer through completion");
+  await api("agent","/api/agent/availability",{available:true});
   await sms(queueId);
   await drain();
   await api("agent","/api/agent/availability",{available:false});

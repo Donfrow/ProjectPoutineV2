@@ -61,3 +61,22 @@ GRANT SELECT (tenant_id, queue_id, agent_id) ON v2_routing.queue_members TO v2_o
 GRANT SELECT (tenant_id, agent_id, available) ON v2_routing.agent_state TO v2_ops_supervisor;
 GRANT SELECT (tenant_id, id, queue_id, state, enqueued_at, offer_expires_at, voice_deadline, work_kind) ON v2_routing.interactions TO v2_ops_supervisor;
 GRANT SELECT (tenant_id, interaction_id, event_kind, occurred_at) ON v2_routing.outbox TO v2_ops_supervisor;
+
+-- Supervisors may check live presence only for agents in their own queues.
+-- The function never grants access to Identity's sessions or token hashes.
+DROP POLICY IF EXISTS supervisor_presence_scope ON v2_operations.supervisor_queues;
+CREATE POLICY supervisor_presence_scope ON v2_operations.supervisor_queues FOR SELECT TO v2_schema_owner
+    USING (tenant_id = nullif(current_setting('app.current_tenant', true), '')::uuid
+       AND supervisor_id = nullif(current_setting('app.current_supervisor', true), '')::uuid);
+CREATE OR REPLACE FUNCTION v2_operations.agent_online(agent uuid)
+RETURNS boolean LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO pg_catalog AS $$
+    SELECT EXISTS (
+        SELECT FROM v2_operations.supervisor_queues g
+        JOIN v2_routing.queue_members m USING (tenant_id,queue_id)
+        WHERE g.tenant_id=nullif(current_setting('app.current_tenant',true),'')::uuid
+          AND g.supervisor_id=nullif(current_setting('app.current_supervisor',true),'')::uuid
+          AND m.agent_id=agent
+    ) AND v2_identity.routing_session(agent,false)
+$$;
+REVOKE ALL ON FUNCTION v2_operations.agent_online(uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION v2_operations.agent_online(uuid) TO v2_ops_supervisor;

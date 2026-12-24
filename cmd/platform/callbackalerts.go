@@ -46,7 +46,7 @@ func runCallbackRetention(ctx context.Context, db *sql.DB) {
 }
 
 func runCallbackAlerts(ctx context.Context, db *sql.DB) {
-	w := callbacknotification.Worker{DB: db, Position: routing.QueuePositionTx}
+	w := callbacknotification.Worker{DB: db, Position: routing.SessionQueuePositionTx}
 	var cursor string
 	for ctx.Err() == nil {
 		scan, cancel := context.WithTimeout(ctx, 3*time.Second)

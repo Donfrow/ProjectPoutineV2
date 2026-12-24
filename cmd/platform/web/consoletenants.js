@@ -164,15 +164,17 @@ async function renderTenants(root, ui, selectedID) {
       const lifecycle = make("section", undefined, "panel stack");
       lifecycle.append(make("h3", "Tenant status"), hint(t.archived
         ? "Restoring keeps this tenant suspended until you reactivate it."
-        : t.active ? "Finish all active work before suspending access."
+        : t.active ? (t.workClear ? "Suspension blocks new sign-ins." : "Resolve pending intake and finish all work, then refresh before suspending access.")
         : "Clear all sessions before reactivating. Each cleanup signs out up to 100 sessions. Archiving keeps all tenant data and reserves the login slug."));
       const actions = make("div", undefined, "actions");
       const choices = t.archived ? [["restore", "Restore"]] : t.active ? [["suspend", "Suspend"]] :
         [["purge_sessions", "Clear sessions"], ["reactivate", "Reactivate"], ["archive", "Archive"]];
       for (const [action, text] of choices) {
-        actions.append(button(text, async () => {
+        const control = button(text, async () => {
           if (window.confirm(text + " for " + t.name + " (" + t.slug + ")? Unsaved changes will be discarded.")) await change({action});
-        }));
+        });
+        if (action === "suspend" && !t.workClear) control.disabled = true;
+        actions.append(control);
       }
       lifecycle.append(actions);
       container.append(lifecycle);

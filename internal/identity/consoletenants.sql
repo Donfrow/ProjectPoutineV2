@@ -27,6 +27,27 @@ $$;
 REVOKE ALL ON FUNCTION v2_identity.console_lifecycle_revision(uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION v2_identity.console_lifecycle_revision(uuid) TO v2_operator;
 
+-- Expose only the suspension prerequisite. The lifecycle write rechecks it
+-- under the tenant lock. Unmigrated tenants cannot be safely suspended.
+CREATE OR REPLACE FUNCTION v2_identity.console_work_clear(t uuid)
+RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+DECLARE prev text:=current_setting('app.current_tenant',true); clear_work boolean;
+BEGIN
+    IF to_regclass('v2_routing.intake_outbox') IS NULL OR to_regclass('v2_routing.interactions') IS NULL THEN
+        RETURN false;
+    END IF;
+    PERFORM set_config('app.current_tenant',t::text,true);
+    SELECT NOT EXISTS(SELECT FROM v2_routing.intake_outbox WHERE tenant_id=t AND delivered_at IS NULL)
+       AND NOT EXISTS(SELECT FROM v2_routing.interactions WHERE tenant_id=t AND state NOT IN
+        ('completed','abandoned','voice_timed_out','interrupted','transferred','callback_converted','callback_completed'))
+        INTO clear_work;
+    PERFORM set_config('app.current_tenant',coalesce(prev,''),true);
+    RETURN clear_work;
+END;
+$$;
+REVOKE ALL ON FUNCTION v2_identity.console_work_clear(uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION v2_identity.console_work_clear(uuid) TO v2_operator;
+
 -- Legacy lifecycle callers must restore a retained tenant before reactivation.
 CREATE OR REPLACE FUNCTION v2_identity.console_archive_guard()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$

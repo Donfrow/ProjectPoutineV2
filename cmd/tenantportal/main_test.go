@@ -140,6 +140,19 @@ func TestPortalHostAndPath(t *testing.T) {
 		}
 	}
 }
+func TestIntakeAndPresenceAuthorization(t *testing.T) {
+	f := fakeTenantService{t: t, tenant: "acme", role: "agent"}
+	const shared = "acme.portal.localhost:28445"
+	receipt := "/api/admin/intake/" + testTenant
+	f.execute(portalRequest(shared, receipt, ""), 403)
+	f.execute(portalRequest(shared, "/api/agent/presence", "{}"), 200)
+	f.execute(portalRequest(shared, "/api/agent/presence", ""), 403)
+	f.role = "admin"
+	f.execute(portalRequest(shared, receipt, ""), 200)
+	f.execute(portalRequest(shared, receipt, "{}"), 403)
+	f.execute(portalRequest(shared, "/api/agent/presence", "{}"), 403)
+}
+
 func TestPortalAuthenticatedRoutes(t *testing.T) {
 	f := fakeTenantService{t: t, tenant: "acme", role: "agent"}
 	for _, role := range []string{"agent", "admin", "supervisor", "reporting", "quality"} {

@@ -16,6 +16,15 @@ const positionChannel = `CASE WHEN i.work_kind='callback' OR i.voice_deadline IS
 // QueuePositionTx shares the caller's tenant-fenced snapshot with the alert decision.
 // The projection is ephemeral. Never use it to make a routing decision.
 func QueuePositionTx(ctx context.Context, tx *sql.Tx, request qp.Request) (qp.Result, error) {
+	return queuePositionTx(ctx, tx, request, false)
+}
+
+// SessionQueuePositionTx excludes idle agents whose receiving session is stale.
+func SessionQueuePositionTx(ctx context.Context, tx *sql.Tx, request qp.Request) (qp.Result, error) {
+	return queuePositionTx(ctx, tx, request, true)
+}
+
+func queuePositionTx(ctx context.Context, tx *sql.Tx, request qp.Request, requireLease bool) (qp.Result, error) {
 	ctx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
 	defer cancel()
 	unavailable := qp.Result{State: qp.NotReady}
@@ -64,12 +73,16 @@ func QueuePositionTx(ctx context.Context, tx *sql.Tx, request qp.Request) (qp.Re
 	if err = rows.Err(); err != nil || channel == "" {
 		return unavailable, err
 	}
+	lease := ""
+	if requireLease {
+		lease = " AND (i.state IS NOT NULL OR v2_identity.routing_session(m.agent_id,false))"
+	}
 	online, err := tx.QueryContext(ctx, `SELECT m.queue_id,m.agent_id,coalesce(a.available,false),coalesce(i.state,'')
  FROM v2_routing.queue_members m
  JOIN v2_identity.users u ON u.tenant_id=m.tenant_id AND u.id=m.agent_id AND u.active AND u.role='agent'
  LEFT JOIN v2_routing.agent_state a ON a.tenant_id=m.tenant_id AND a.agent_id=m.agent_id
  LEFT JOIN v2_routing.interactions i ON i.tenant_id=m.tenant_id AND i.assigned_agent_id=m.agent_id AND i.state IN `+occupiedStates+`
- WHERE m.tenant_id=$1 AND v2_identity.position_online(m.tenant_id,m.agent_id,NULL)
+ WHERE m.tenant_id=$1 AND v2_identity.position_online(m.tenant_id,m.agent_id,NULL)`+lease+`
  ORDER BY m.queue_id,m.agent_id LIMIT $2`, request.TenantID, maxMembershipCandidates+1)
 	if err != nil {
 		return unavailable, err
@@ -164,7 +177,7 @@ func (s *Store) position(ctx context.Context, tenant string, resolve func(*sql.T
 	}
 	req.TenantID = tenant
 	req.IncludeWait = true
-	return QueuePositionTx(ctx, tx, req)
+	return queuePositionTx(ctx, tx, req, s.requireSession)
 }
 
 func (s *Store) AgentPosition(ctx context.Context, tenant, agent, task string, session [32]byte) (qp.Result, error) {

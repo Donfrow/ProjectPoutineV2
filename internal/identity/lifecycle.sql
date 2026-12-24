@@ -28,11 +28,13 @@ CREATE POLICY lifecycle_disable ON v2_identity.users FOR UPDATE TO v2_schema_own
  WITH CHECK (NOT active);
 
 CREATE OR REPLACE FUNCTION v2_identity.fence_removed_user() RETURNS trigger
- LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog SET app.current_tenant='' AS $$
+ LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+DECLARE prev text:=current_setting('app.current_tenant',true);
 BEGIN
  PERFORM set_config('app.current_tenant',NEW.tenant_id::text,true);
  IF NEW.active AND EXISTS(SELECT FROM v2_identity.lifecycle_deny WHERE tenant_id=NEW.tenant_id AND user_id=NEW.id)
  THEN RAISE EXCEPTION 'workspace removed'; END IF;
+ PERFORM set_config('app.current_tenant',coalesce(prev,''),true);
  RETURN NEW;
 END;
 $$;
@@ -45,12 +47,14 @@ CREATE TRIGGER fence_removed_user BEFORE INSERT OR UPDATE OF active ON v2_identi
 -- waited behind lifecycle_step. Recheck under the same tenant lock even for
 -- internal worker admissions which have no browser session.
 CREATE OR REPLACE FUNCTION v2_identity.fence_suspended_admission() RETURNS trigger
- LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog SET app.current_tenant='' SET lock_timeout='2s' AS $$
+ LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog SET lock_timeout='2s' AS $$
+DECLARE prev text:=current_setting('app.current_tenant',true);
 BEGIN
  PERFORM set_config('app.current_tenant',NEW.tenant_id::text,true);
  PERFORM pg_advisory_xact_lock(hashtextextended(NEW.tenant_id::text,963634));
  IF NOT EXISTS(SELECT FROM v2_identity.tenants WHERE id=NEW.tenant_id AND active)
  THEN RAISE EXCEPTION 'routing admission unavailable'; END IF;
+ PERFORM set_config('app.current_tenant',coalesce(prev,''),true);
  RETURN NEW;
 END;
 $$;
@@ -103,6 +107,7 @@ BEGIN
  IF expected IS DISTINCT FROM version_now THEN RETURN; END IF;
  removed:=0;
  IF op='suspend' AND enabled THEN
+  IF EXISTS(SELECT FROM v2_routing.intake_outbox WHERE tenant_id=t AND delivered_at IS NULL) THEN RETURN; END IF;
   IF EXISTS(SELECT FROM v2_routing.interactions WHERE tenant_id=t AND state NOT IN
   ('completed','abandoned','voice_timed_out','interrupted','transferred','callback_converted','callback_completed')) THEN RETURN; END IF;
   UPDATE v2_identity.tenants SET active=false WHERE id=t;

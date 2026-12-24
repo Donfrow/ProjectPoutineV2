@@ -15,6 +15,7 @@ type consoleTenant struct {
 	Name      string           `json:"name"`
 	Slug      string           `json:"slug"`
 	Active    bool             `json:"active"`
+	WorkClear bool             `json:"workClear"`
 	Archived  bool             `json:"archived"`
 	Revision  int64            `json:"revision,string"`
 	Lifecycle int64            `json:"lifecycle,string"`
@@ -82,7 +83,7 @@ func (app *application) consoleListTenants(w http.ResponseWriter, r *http.Reques
 	}
 	rows, err := app.systemAccounts.db.QueryContext(r.Context(), `SELECT t.id::text,t.name,t.slug,t.active,
  coalesce(c.archived,false),coalesce(c.revision,0),v2_identity.console_lifecycle_revision(t.id),
- c.quality,coalesce(c.channels,'[]'),coalesce(c.limits,'{}')
+ c.quality,coalesce(c.channels,'[]'),coalesce(c.limits,'{}'),v2_identity.console_work_clear(t.id)
  FROM v2_identity.tenants t LEFT JOIN v2_identity.console_tenants c ON c.tenant_id=t.id ORDER BY t.slug`)
 	if err != nil {
 		writeError(w, err)
@@ -93,7 +94,7 @@ func (app *application) consoleListTenants(w http.ResponseWriter, r *http.Reques
 	for rows.Next() {
 		var t consoleTenant
 		var channels, limits []byte
-		if err := rows.Scan(&t.ID, &t.Name, &t.Slug, &t.Active, &t.Archived, &t.Revision, &t.Lifecycle, &t.Quality, &channels, &limits); err != nil {
+		if err := rows.Scan(&t.ID, &t.Name, &t.Slug, &t.Active, &t.Archived, &t.Revision, &t.Lifecycle, &t.Quality, &channels, &limits, &t.WorkClear); err != nil {
 			writeError(w, err)
 			return
 		}

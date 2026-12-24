@@ -2,6 +2,7 @@ package routing_test
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"errors"
 	"net/http"
@@ -74,6 +75,18 @@ VALUES($1,$2,sha256($2::uuid::text::bytea),clock_timestamp()+interval '5 minutes
 	matcher := redismatch.New(addr, password)
 	defer matcher.Close()
 	store := routing.NewSessionRouter(work, matcher)
+	acquire := func(id string) routing.Presence {
+		t.Helper()
+		snap, err := store.SetPresence(ctx, tenant, id, sha256.Sum256([]byte(id)), true)
+		must(err)
+		if snap.Presence == nil || snap.Presence.Generation == "" {
+			t.Fatal("missing presence")
+		}
+		return *snap.Presence
+	}
+	expire := func(id string) {
+		run("UPDATE v2_identity.agent_presence SET expires_at=clock_timestamp()-interval '1 second' WHERE tenant_id=$1 AND user_id=$2", tenant, id)
+	}
 	admin := redis.NewClient(&redis.Options{Addr: addr, Password: password})
 	defer admin.Close()
 	wait := func(check func() bool, reason string) {
@@ -140,19 +153,58 @@ VALUES($1,$2,sha256($2::uuid::text::bytea),clock_timestamp()+interval '5 minutes
 		t.Fatal("duplicate intake")
 	}
 	next := enqueue(queue, "next")
+	// A session alone cannot receive work, even with persisted availability.
+	_, err := store.Next(ctx, tenant, agent)
+	must(err)
+	expect(first, "pending::1")
+	session := sha256.Sum256([]byte(agent))
+	lease := acquire(agent)
+	renewed, err := store.Heartbeat(ctx, tenant, agent, session, lease.Generation)
+	must(err)
+	if renewed.Generation != lease.Generation || !renewed.ExpiresAt.After(lease.ExpiresAt) {
+		t.Fatal("invalid renewal")
+	}
+	other := sha256.Sum256([]byte("other"))
+	run(`INSERT INTO v2_identity.sessions(tenant_id,user_id,token_hash,expires_at) VALUES($1,$2,$3,clock_timestamp()+interval '1 minute')`, tenant, agent, other[:])
+	for _, available := range []bool{false, true} {
+		if _, err := store.SetPresence(ctx, tenant, agent, other, available); !errors.Is(err, routing.ErrConflict) {
+			t.Fatal("other session changed live availability", err)
+		}
+	}
+	if _, err := store.Heartbeat(ctx, tenant, agent, other, lease.Generation); !errors.Is(err, routing.ErrConflict) {
+		t.Fatal("wrong session renewed", err)
+	}
+	expiryRace := routing.NewSessionRouter(work, logoutMatcher{matcher, func() { expire(agent) }})
+	_, err = expiryRace.Next(ctx, tenant, agent)
+	must(err)
+	expect(first, "pending::1")
+	if _, err = store.Heartbeat(ctx, tenant, agent, session, lease.Generation); !errors.Is(err, routing.ErrConflict) {
+		t.Fatal("expired lease renewed", err)
+	}
+	fresh := acquire(agent)
+	if _, err = store.Heartbeat(ctx, tenant, agent, session, lease.Generation); !errors.Is(err, routing.ErrConflict) {
+		t.Fatal("stale generation renewed", err)
+	}
 	// Revoke the selected agent after the real Redis response but before
 	// PostgreSQL admission. The stale proposal cannot take a queue slot.
 	racing := routing.NewSessionRouter(work, logoutMatcher{matcher, func() {
-		run("DELETE FROM v2_identity.sessions WHERE tenant_id=$1 AND user_id=$2", tenant, agent)
+		run("DELETE FROM v2_identity.sessions WHERE tenant_id=$1 AND user_id=$2 AND token_hash=$3", tenant, agent, session[:])
 	}})
 	n, err := racing.Dispatch(ctx, tenant)
 	must(err)
 	if n != 0 {
 		t.Fatal("revoked agent received work")
 	}
+	if _, err = store.Heartbeat(ctx, tenant, agent, session, fresh.Generation); !errors.Is(err, routing.ErrConflict) {
+		t.Fatal("revoked session renewed", err)
+	}
+	if p, err := store.Presence(ctx, tenant, agent, other); err != nil || p.Generation != "" {
+		t.Fatal("second login inherited revoked presence", err)
+	}
 	expect(first, "pending::1")
 	run(`INSERT INTO v2_identity.sessions(tenant_id,user_id,token_hash,expires_at)
 VALUES($1,$2,sha256($2::uuid::text::bytea),clock_timestamp()+interval '5 minutes')`, tenant, agent)
+	acquire(agent)
 	// Hold the outbox insertion after the offer update. Kill the router at
 	// that exact boundary and verify neither half of the transaction survives.
 	barrier, err := owner.BeginTx(ctx, nil)
@@ -194,7 +246,7 @@ VALUES($1,$2,sha256($2::uuid::text::bytea),clock_timestamp()+interval '5 minutes
 	recovered()
 	// Lose all process state, expire the offer and wake the second agent with no listeners.
 	run(`UPDATE v2_routing.interactions SET offer_expires_at=clock_timestamp()-interval '1 second' WHERE id=$1`, first)
-	run(`UPDATE v2_routing.agent_state SET available=true WHERE agent_id=$1`, second)
+	acquire(second)
 	start("18081")
 	start("18082")
 	wait(func() bool { return state(first) == "offered:"+second+":4" }, "missing reassignment")
@@ -204,13 +256,19 @@ VALUES($1,$2,sha256($2::uuid::text::bytea),clock_timestamp()+interval '5 minutes
 	}
 	_, err = store.Transition(ctx, tenant, second, first, "accept", 4)
 	must(err)
+	expire(second)
+	stale, err := store.Next(ctx, tenant, second)
+	must(err)
+	if stale.Available || stale.Work == nil || stale.Work.State != "active" {
+		t.Fatal("expiry changed active work or left agent available")
+	}
+	expect(first, "active:"+second+":5")
 	t.Log("restart, blocked head, FIFO, expiry, ownership and acceptance passed")
 
 	// Fail the production matching command while an otherwise eligible agent becomes available.
 	must(admin.Do(ctx, "ACL", "SETUSER", "v2_matcher", "-eval").Err())
 	ready("18081", 503)
-	_, err = store.SetAvailable(ctx, tenant, agent, true)
-	must(err)
+	acquire(agent)
 	if _, err = store.Next(ctx, tenant, agent); !errors.Is(err, routing.ErrMatcherUnavailable) {
 		t.Fatalf("unexpected matcher outage result: %v", err)
 	}
@@ -228,6 +286,7 @@ VALUES($1,$2,sha256($2::uuid::text::bytea),clock_timestamp()+interval '5 minutes
 	must(err)
 	expect(next, "pending::1")
 	run(`UPDATE v2_identity.tenants SET active=true WHERE id=$1`, tenant)
+	acquire(agent)
 	results := make(chan error, 8)
 	for range 8 {
 		go func() { _, err := store.Next(ctx, tenant, agent); results <- err }()
@@ -249,6 +308,7 @@ VALUES($1,$2,sha256($2::uuid::text::bytea),clock_timestamp()+interval '5 minutes
 	var backup string
 	must(owner.QueryRowContext(ctx, "SELECT gen_random_uuid()").Scan(&backup))
 	addAgent(backup, true)
+	acquire(backup)
 	must(admin.Do(ctx, "ACL", "SETUSER", "v2_matcher", "-eval").Err())
 	ready("18082", 503)
 	run(`UPDATE v2_routing.interactions SET offer_expires_at=clock_timestamp()-interval '1 second' WHERE id=$1`, next)

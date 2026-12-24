@@ -257,7 +257,10 @@
                 <span class="hint">Use a unique ID for each synthetic interaction.</span>
               </label>
               <label>Subject <input name="subject" autocomplete="off" required></label>
-              <button type="submit">Queue interaction</button>
+              <span id="intake-prerequisites" class="hint" role="status">Choose a queue first.</span>
+              <button type="submit" disabled>Queue interaction</button>
+              <div id="intake-backlog" role="status"></div>
+              <div id="intake-receipts" role="status"></div>
             </form>
             <form id="create-chat-invite" class="panel form-stack" method="post">
               <h2>Web chat invitation</h2>
@@ -712,7 +715,7 @@
             </section>
             <section class="panel availability" aria-labelledby="availability-title">
               <h2 id="availability-title">Availability</h2>
-              <p class="state" id="availability-status">Checking</p>
+              <p class="state" id="availability-status" role="status">Checking</p>
               <p id="agent-freshness" class="hint"></p>
               <button id="toggle-availability" class="secondary" type="button" disabled>Change availability</button>
             </section>

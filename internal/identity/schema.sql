@@ -120,22 +120,81 @@ REVOKE ALL ON FUNCTION v2_identity.routing_active() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION v2_identity.routing_active() TO v2_routing;
 
 CREATE INDEX IF NOT EXISTS routing_session_expiry ON v2_identity.sessions(tenant_id,user_id,expires_at DESC);
+-- At most one receiving session per agent. Logout atomically revokes its
+-- lease. Only the definer functions may inspect a session fingerprint.
+CREATE TABLE IF NOT EXISTS v2_identity.agent_presence (
+    tenant_id uuid NOT NULL,
+    user_id uuid NOT NULL,
+    token_hash bytea NOT NULL,
+    generation uuid NOT NULL,
+    expires_at timestamptz NOT NULL,
+    PRIMARY KEY (tenant_id,user_id),
+    FOREIGN KEY (tenant_id,token_hash) REFERENCES v2_identity.sessions(tenant_id,token_hash) ON DELETE CASCADE
+);
+ALTER TABLE v2_identity.agent_presence ENABLE ROW LEVEL SECURITY;
+ALTER TABLE v2_identity.agent_presence FORCE ROW LEVEL SECURITY;
+REVOKE ALL ON v2_identity.agent_presence FROM PUBLIC, v2_routing, v2_identity;
+DROP POLICY IF EXISTS tenant_scope ON v2_identity.agent_presence;
+CREATE POLICY tenant_scope ON v2_identity.agent_presence
+    USING (tenant_id = nullif(current_setting('app.current_tenant', true), '')::uuid)
+    WITH CHECK (tenant_id = nullif(current_setting('app.current_tenant', true), '')::uuid);
+
 CREATE OR REPLACE FUNCTION v2_identity.routing_session(agent uuid, lock_offer boolean)
 RETURNS boolean LANGUAGE plpgsql VOLATILE SECURITY DEFINER
 SET search_path TO pg_catalog SET lock_timeout TO '250ms' AS $$
 DECLARE
     tenant uuid := nullif(current_setting('app.current_tenant',true),'')::uuid;
+    fingerprint bytea;
 BEGIN
     IF lock_offer THEN
-        -- Serialize with logout. Suspension and account changes use the Router tenant lock.
-        PERFORM FROM v2_identity.sessions s
-            WHERE s.tenant_id=tenant AND s.user_id=agent AND s.expires_at>clock_timestamp()
-            ORDER BY s.expires_at DESC LIMIT 1 FOR KEY SHARE;
-        RETURN FOUND AND v2_identity.routing_active();
+        SELECT p.token_hash INTO fingerprint FROM v2_identity.agent_presence p
+            WHERE p.tenant_id=tenant AND p.user_id=agent;
+        IF NOT FOUND OR NOT v2_identity.lock_agent_session(tenant,agent,fingerprint) THEN
+            RETURN false;
+        END IF;
     END IF;
     RETURN EXISTS (SELECT FROM v2_identity.sessions s
-        WHERE s.tenant_id=tenant AND s.user_id=agent AND s.expires_at>statement_timestamp());
+        JOIN v2_identity.agent_presence p USING (tenant_id,user_id,token_hash)
+        WHERE s.tenant_id=tenant AND s.user_id=agent
+          AND least(s.expires_at,p.expires_at)>clock_timestamp());
 END;
 $$;
 REVOKE ALL ON FUNCTION v2_identity.routing_session(uuid,boolean) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION v2_identity.routing_session(uuid,boolean) TO v2_routing;
+
+-- All callers serialize on the tenant advisory lock. Lock the authenticated
+-- session before touching its lease to serialize with revocation.
+CREATE OR REPLACE FUNCTION v2_identity.routing_presence(agent uuid, fingerprint bytea, action text, expected uuid)
+RETURNS TABLE(generation uuid, expires_at timestamptz)
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+SET search_path TO pg_catalog SET lock_timeout TO '250ms' AS $$
+DECLARE
+    tenant uuid := nullif(current_setting('app.current_tenant',true),'')::uuid;
+    deadline timestamptz;
+BEGIN
+    IF NOT v2_identity.lock_agent_session(tenant,agent,fingerprint) THEN RETURN; END IF;
+    SELECT least(s.expires_at,clock_timestamp()+interval '30 seconds') INTO deadline
+        FROM v2_identity.sessions s WHERE s.tenant_id=tenant AND s.user_id=agent AND s.token_hash=fingerprint;
+    IF action IN ('acquire','release') THEN
+        IF EXISTS (SELECT FROM v2_identity.agent_presence p WHERE p.tenant_id=tenant AND p.user_id=agent
+                   AND p.token_hash<>fingerprint AND p.expires_at>clock_timestamp()) THEN RETURN; END IF;
+        DELETE FROM v2_identity.agent_presence p WHERE p.tenant_id=tenant AND p.user_id=agent;
+        IF action='release' THEN
+            RETURN QUERY SELECT NULL::uuid,NULL::timestamptz;
+            RETURN;
+        END IF;
+        INSERT INTO v2_identity.agent_presence (tenant_id,user_id,token_hash,generation,expires_at)
+            VALUES(tenant,agent,fingerprint,gen_random_uuid(),deadline);
+    ELSIF action='renew' THEN
+        UPDATE v2_identity.agent_presence p SET expires_at=deadline
+            WHERE p.tenant_id=tenant AND p.user_id=agent AND p.token_hash=fingerprint
+              AND p.generation=expected AND p.expires_at>clock_timestamp();
+        IF NOT FOUND THEN RETURN; END IF;
+    ELSIF action IS DISTINCT FROM 'read' THEN RETURN;
+    END IF;
+    RETURN QUERY SELECT p.generation,p.expires_at FROM v2_identity.agent_presence p
+        WHERE p.tenant_id=tenant AND p.user_id=agent AND p.token_hash=fingerprint AND p.expires_at>clock_timestamp();
+END;
+$$;
+REVOKE ALL ON FUNCTION v2_identity.routing_presence(uuid,bytea,text,uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION v2_identity.routing_presence(uuid,bytea,text,uuid) TO v2_routing;

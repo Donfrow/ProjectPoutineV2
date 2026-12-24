@@ -47,11 +47,15 @@ type Interaction struct {
 }
 
 type AdminSnapshot struct {
-	Queues       []Queue       `json:"queues"`
-	Interactions []Interaction `json:"interactions"`
+	Queues         []Queue       `json:"queues"`
+	Interactions   []Interaction `json:"interactions"`
+	WaitingIntake  int           `json:"waitingIntake"`
+	OldestIntakeID string        `json:"oldestIntakeId,omitempty"`
 }
 
 type AgentSnapshot struct {
+	PresenceInUse    bool             `json:"presenceInUse,omitempty"`
+	Presence         *Presence        `json:"presence,omitempty"`
 	Available        bool             `json:"available"`
 	Work             *Interaction     `json:"work"`
 	CallbackOffer    *Interaction     `json:"callbackOffer,omitempty"`
@@ -255,6 +259,11 @@ func (s *Store) Admin(ctx context.Context, tenant string) (AdminSnapshot, error)
 		if err := expireOffers(ctx, tx, tenant); err != nil {
 			return out, err
 		}
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) OVER (),id FROM v2_routing.intake_outbox
+			WHERE tenant_id=$1 AND delivered_at IS NULL ORDER BY received_at,id LIMIT 1`, tenant).
+			Scan(&out.WaitingIntake, &out.OldestIntakeID); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return out, err
+		}
 		queues, err := tx.QueryContext(ctx, `SELECT id, name FROM v2_routing.queues WHERE tenant_id = $1 ORDER BY lower(name), id LIMIT 200`, tenant)
 		if err != nil {
 			return out, err
@@ -324,9 +333,13 @@ func expireOffers(ctx context.Context, tx *sql.Tx, tenant string) error {
 	return err
 }
 
-func agentSnapshot(ctx context.Context, tx *sql.Tx, tenant, agentID string) (AgentSnapshot, error) {
+func (s *Store) agentSnapshot(ctx context.Context, tx *sql.Tx, tenant, agentID string) (AgentSnapshot, error) {
 	var out AgentSnapshot
-	err := tx.QueryRowContext(ctx, `SELECT COALESCE(a.available, FALSE)
+	presence := ""
+	if s.requireSession {
+		presence = " AND v2_identity.routing_session(u.id,false)"
+	}
+	err := tx.QueryRowContext(ctx, `SELECT COALESCE(a.available, FALSE)`+presence+`
 		FROM v2_identity.users AS u LEFT JOIN v2_routing.agent_state AS a ON a.tenant_id = u.tenant_id AND a.agent_id = u.id
 		WHERE u.tenant_id = $1 AND u.id = $2 AND u.role = 'agent' AND u.active`, tenant, agentID).Scan(&out.Available)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -334,6 +347,17 @@ func agentSnapshot(ctx context.Context, tx *sql.Tx, tenant, agentID string) (Age
 	}
 	if err != nil {
 		return out, err
+	}
+	if fingerprint, ok := ctx.Value(snapshotSessionKey{}).([32]byte); ok && s.requireSession && out.Available {
+		p, err := lease(ctx, tx, agentID, fingerprint, "read", "")
+		if err != nil {
+			return out, err
+		}
+		out.Available = p.Generation != ""
+		out.PresenceInUse = !out.Available
+		if out.Available {
+			out.Presence = &p
+		}
 	}
 	item, err := scanInteraction(tx.QueryRowContext(ctx, `SELECT `+interactionFields+` FROM v2_routing.interactions AS i
 		WHERE tenant_id = $1 AND assigned_agent_id = $2 AND state IN `+occupiedStates+`
@@ -372,7 +396,7 @@ func (s *Store) AgentWithVoiceWithdrawal(ctx context.Context, tenant, agentID, v
 		if err := expireOffers(ctx, tx, tenant); err != nil {
 			return AgentSnapshot{}, err
 		}
-		snapshot, err := agentSnapshot(ctx, tx, tenant, agentID)
+		snapshot, err := s.agentSnapshot(ctx, tx, tenant, agentID)
 		if err != nil || voiceID == "" {
 			return snapshot, err
 		}
@@ -399,6 +423,9 @@ func (s *Store) AgentWithVoiceWithdrawal(ctx context.Context, tenant, agentID, v
 }
 
 func (s *Store) SetAvailable(ctx context.Context, tenant, agentID string, available bool) (AgentSnapshot, error) {
+	if s.requireSession {
+		return AgentSnapshot{}, ErrConflict
+	}
 	if !uuidPattern.MatchString(agentID) {
 		return AgentSnapshot{}, ErrNotFound
 	}
@@ -406,23 +433,27 @@ func (s *Store) SetAvailable(ctx context.Context, tenant, agentID string, availa
 		if err := expireOffers(ctx, tx, tenant); err != nil {
 			return AgentSnapshot{}, err
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO v2_routing.agent_state (tenant_id, agent_id, available)
+		return s.setAvailable(ctx, tx, tenant, agentID, available, false)
+	})
+}
+
+func (s *Store) setAvailable(ctx context.Context, tx *sql.Tx, tenant, agentID string, available, resetIdle bool) (AgentSnapshot, error) {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO v2_routing.agent_state (tenant_id, agent_id, available)
 			SELECT tenant_id, id, $3 FROM v2_identity.users WHERE tenant_id = $1 AND id = $2 AND active AND role = 'agent'
 			ON CONFLICT (tenant_id, agent_id) DO UPDATE SET available = EXCLUDED.available,
-			idle_since = CASE WHEN EXCLUDED.available AND NOT v2_routing.agent_state.available
-			THEN clock_timestamp() ELSE v2_routing.agent_state.idle_since END`, tenant, agentID, available); err != nil {
+			idle_since = CASE WHEN EXCLUDED.available AND ($4 OR NOT v2_routing.agent_state.available)
+			THEN clock_timestamp() ELSE v2_routing.agent_state.idle_since END`, tenant, agentID, available, resetIdle); err != nil {
+		return AgentSnapshot{}, err
+	}
+	if !available {
+		if err := expireCallbackOffers(ctx, tx, tenant); err != nil {
 			return AgentSnapshot{}, err
 		}
-		if !available {
-			if err := expireCallbackOffers(ctx, tx, tenant); err != nil {
-				return AgentSnapshot{}, err
-			}
-			if err := expireCallbackReservations(ctx, tx, tenant); err != nil {
-				return AgentSnapshot{}, err
-			}
+		if err := expireCallbackReservations(ctx, tx, tenant); err != nil {
+			return AgentSnapshot{}, err
 		}
-		return agentSnapshot(ctx, tx, tenant, agentID)
-	})
+	}
+	return s.agentSnapshot(ctx, tx, tenant, agentID)
 }
 
 func matchOne(ctx context.Context, tx *sql.Tx, tenant string) (bool, error) {
@@ -463,7 +494,7 @@ func (s *Store) Next(ctx context.Context, tenant, agentID string) (AgentSnapshot
 		if err := expireOffers(ctx, tx, tenant); err != nil {
 			return AgentSnapshot{}, err
 		}
-		if _, err := agentSnapshot(ctx, tx, tenant, agentID); err != nil {
+		if _, err := s.agentSnapshot(ctx, tx, tenant, agentID); err != nil {
 			return AgentSnapshot{}, err
 		}
 		if s.requiresMatcher {
@@ -472,7 +503,7 @@ func (s *Store) Next(ctx context.Context, tenant, agentID string) (AgentSnapshot
 			if err != nil || unavailable {
 				return AgentSnapshot{}, err
 			}
-			return agentSnapshot(ctx, tx, tenant, agentID)
+			return s.agentSnapshot(ctx, tx, tenant, agentID)
 		}
 		for range matchBatch {
 			matched, err := matchOne(ctx, tx, tenant)
@@ -483,7 +514,7 @@ func (s *Store) Next(ctx context.Context, tenant, agentID string) (AgentSnapshot
 				break
 			}
 		}
-		return agentSnapshot(ctx, tx, tenant, agentID)
+		return s.agentSnapshot(ctx, tx, tenant, agentID)
 	})
 	if err == nil && unavailable {
 		return AgentSnapshot{}, ErrMatcherUnavailable
@@ -513,7 +544,7 @@ func (s *Store) transition(ctx context.Context, tenant, agentID, id, action stri
 		return AgentSnapshot{}, ErrConflict
 	}
 	return InTenant(ctx, s.db, tenant, func(tx *sql.Tx) (AgentSnapshot, error) {
-		snapshot, err := agentSnapshot(ctx, tx, tenant, agentID)
+		snapshot, err := s.agentSnapshot(ctx, tx, tenant, agentID)
 		if err != nil {
 			return AgentSnapshot{}, err
 		}
@@ -564,6 +595,6 @@ func (s *Store) transition(ctx context.Context, tenant, agentID, id, action stri
 		if err := appendEvent(ctx, tx, tenant, item, change.event, agentID); err != nil {
 			return AgentSnapshot{}, fmt.Errorf("record routing transition: %w", err)
 		}
-		return agentSnapshot(ctx, tx, tenant, agentID)
+		return s.agentSnapshot(ctx, tx, tenant, agentID)
 	})
 }

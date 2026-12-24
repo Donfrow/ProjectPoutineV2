@@ -40,6 +40,7 @@ const sessionCookie = "__Host-poutinev2"
 var roles = []string{"admin", "agent", "supervisor", "reporting", "quality"}
 var hostname = regexp.MustCompile(`^([a-z0-9][a-z0-9-]{1,38}[a-z0-9])\.(?:portal|(` + strings.Join(roles, "|") + `))\.localhost$`)
 var pathChars = regexp.MustCompile(`^/[a-zA-Z0-9_/-]+$`)
+var receiptPath = regexp.MustCompile(`^/api/admin/intake/[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$`)
 
 func initialize(dir string) error {
 	if err := os.MkdirAll(dir, 0700); err != nil {
@@ -410,6 +411,11 @@ func (p portal) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer res.Body.Close()
 	if logout && res.StatusCode < 300 {
 		http.SetCookie(w, &http.Cookie{Name: sessionCookie, Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: -1})
+	}
+	if path == "/api/admin/interactions" && (res.StatusCode == http.StatusCreated || res.StatusCode == http.StatusAccepted) {
+		if location := res.Header.Get("Location"); receiptPath.MatchString(location) {
+			w.Header().Set("Location", location)
+		}
 	}
 	copyResult(w, res, res.Body)
 }

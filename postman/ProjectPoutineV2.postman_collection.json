@@ -1,0 +1,894 @@
+{
+  "info": {
+    "name": "Project Poutine V2 | Task distribution",
+    "description": "Run in order against a disposable tenant only. Creates a queue, membership and interaction. See postman/README.md.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "const origin = pm.environment.get(\"baseUrl\");",
+          "if (!/^https:\\/\\/[a-zA-Z0-9.-]+(:[0-9]+)?$/.test(origin) ||",
+          "    pm.environment.get(\"testTenant\") !== pm.environment.get(\"tenant\") ||",
+          "    ![\"tenant\", \"adminEmail\", \"adminPassword\", \"agentEmail\", \"agentPassword\"].every(k => pm.environment.get(k))) {",
+          "  pm.execution.setNextRequest(null);",
+          "  console.error(\"Configure a disposable HTTPS environment per README.\");",
+          "  pm.execution.skipRequest();",
+          "}",
+          "pm.variables.set(\"origin\", origin);"
+        ]
+      }
+    }
+  ],
+  "item": [
+    {
+      "name": "Sign in as admin",
+      "request": {
+        "method": "POST",
+        "url": "{{origin}}/api/login",
+        "header": [
+          {
+            "key": "Origin",
+            "value": "{{origin}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{{loginJSON}}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.variables.set(\"loginJSON\", JSON.stringify({",
+              "  tenant: pm.environment.get(\"tenant\"),",
+              "  email: pm.environment.get(\"adminEmail\"),",
+              "  password: pm.environment.get(\"adminPassword\")",
+              "}));"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(pm.info.requestName, () => {",
+              "  try {",
+              "    pm.response.to.have.status(200);",
+              "    const data = pm.response.json();",
+              "    const vars = pm.variables;",
+              "    pm.expect(data.role).to.equal(\"admin\");",
+              "    pm.expect(data.tenantSlug).to.equal(pm.environment.get(\"tenant\"));",
+              "  } catch (err) {",
+              "    pm.execution.setNextRequest(null);",
+              "    throw err;",
+              "  }",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Find the active test agent",
+      "request": {
+        "method": "GET",
+        "url": "{{origin}}/api/admin",
+        "header": [
+          {
+            "key": "Origin",
+            "value": "{{origin}}"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(pm.info.requestName, () => {",
+              "  try {",
+              "    pm.response.to.have.status(200);",
+              "    const data = pm.response.json();",
+              "    const vars = pm.variables;",
+              "    const agent = data.agents.find(a => a.email === pm.environment.get(\"agentEmail\").toLowerCase());",
+              "    pm.expect(agent.id).to.be.a(\"string\");",
+              "    vars.set(\"agentId\", agent.id);",
+              "    vars.set(\"runId\", vars.replaceIn(\"{{$guid}}\"));",
+              "  } catch (err) {",
+              "    pm.execution.setNextRequest(null);",
+              "    throw err;",
+              "  }",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Create isolated queue",
+      "request": {
+        "method": "POST",
+        "url": "{{origin}}/api/admin/queues",
+        "header": [
+          {
+            "key": "Origin",
+            "value": "{{origin}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"name\": \"Routing {{runId}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(pm.info.requestName, () => {",
+              "  try {",
+              "    pm.response.to.have.status(201);",
+              "    const data = pm.response.json();",
+              "    const vars = pm.variables;",
+              "    pm.expect(data.id).to.be.a(\"string\");",
+              "    vars.set(\"queueId\", data.id);",
+              "  } catch (err) {",
+              "    pm.execution.setNextRequest(null);",
+              "    throw err;",
+              "  }",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Assign agent",
+      "request": {
+        "method": "POST",
+        "url": "{{origin}}/api/admin/members",
+        "header": [
+          {
+            "key": "Origin",
+            "value": "{{origin}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"queueId\": \"{{queueId}}\",\n  \"agentId\": \"{{agentId}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(pm.info.requestName, () => {",
+              "  try {",
+              "    pm.response.to.have.status(200);",
+              "    const data = pm.response.json();",
+              "    const vars = pm.variables;",
+              "    pm.expect(data.status).to.equal(\"assigned\");",
+              "  } catch (err) {",
+              "    pm.execution.setNextRequest(null);",
+              "    throw err;",
+              "  }",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Enqueue synthetic task",
+      "request": {
+        "method": "POST",
+        "url": "{{origin}}/api/admin/interactions",
+        "header": [
+          {
+            "key": "Origin",
+            "value": "{{origin}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"queueId\": \"{{queueId}}\",\n  \"externalId\": \"routing-{{runId}}\",\n  \"subject\": \"Synthetic routing check\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(pm.info.requestName, () => {",
+              "  try {",
+              "    pm.response.to.have.status(201);",
+              "    const data = pm.response.json();",
+              "    const vars = pm.variables;",
+              "    pm.expect(data.queueId).to.equal(vars.get(\"queueId\"));",
+              "    pm.expect(data.state).to.equal(\"pending\");",
+              "    pm.expect(data.id).to.be.a(\"string\");",
+              "    vars.set(\"taskId\", data.id);",
+              "  } catch (err) {",
+              "    pm.execution.setNextRequest(null);",
+              "    throw err;",
+              "  }",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Sign out admin",
+      "request": {
+        "method": "POST",
+        "url": "{{origin}}/api/logout",
+        "header": [
+          {
+            "key": "Origin",
+            "value": "{{origin}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(pm.info.requestName, () => {",
+              "  try {",
+              "    pm.response.to.have.status(200);",
+              "    const data = pm.response.json();",
+              "    const vars = pm.variables;",
+              "    pm.expect(data.status).to.equal(\"signed_out\");",
+              "  } catch (err) {",
+              "    pm.execution.setNextRequest(null);",
+              "    throw err;",
+              "  }",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Sign in as agent",
+      "request": {
+        "method": "POST",
+        "url": "{{origin}}/api/login",
+        "header": [
+          {
+            "key": "Origin",
+            "value": "{{origin}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{{loginJSON}}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.variables.set(\"loginJSON\", JSON.stringify({",
+              "  tenant: pm.environment.get(\"tenant\"),",
+              "  email: pm.environment.get(\"agentEmail\"),",
+              "  password: pm.environment.get(\"agentPassword\")",
+              "}));"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(pm.info.requestName, () => {",
+              "  try {",
+              "    pm.response.to.have.status(200);",
+              "    const data = pm.response.json();",
+              "    const vars = pm.variables;",
+              "    pm.expect(data.role).to.equal(\"agent\");",
+              "    pm.expect(data.tenantSlug).to.equal(pm.environment.get(\"tenant\"));",
+              "    pm.expect(data.userId).to.equal(vars.get(\"agentId\"));",
+              "  } catch (err) {",
+              "    pm.execution.setNextRequest(null);",
+              "    throw err;",
+              "  }",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Block agent access to admin data",
+      "request": {
+        "method": "GET",
+        "url": "{{origin}}/api/admin",
+        "header": [
+          {
+            "key": "Origin",
+            "value": "{{origin}}"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(pm.info.requestName, () => {",
+              "  try {",
+              "    pm.response.to.have.status(403);",
+              "    const data = pm.response.json();",
+              "    const vars = pm.variables;",
+              "    ",
+              "  } catch (err) {",
+              "    pm.execution.setNextRequest(null);",
+              "    throw err;",
+              "  }",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Become available",
+      "request": {
+        "method": "POST",
+        "url": "{{origin}}/api/agent/availability",
+        "header": [
+          {
+            "key": "Origin",
+            "value": "{{origin}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"available\": true\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(pm.info.requestName, () => {",
+              "  try {",
+              "    pm.response.to.have.status(200);",
+              "    const data = pm.response.json();",
+              "    const vars = pm.variables;",
+              "    pm.expect(data.available).to.equal(true);",
+              "  } catch (err) {",
+              "    pm.execution.setNextRequest(null);",
+              "    throw err;",
+              "  }",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Observe automatic offer before Next",
+      "request": {
+        "method": "GET",
+        "url": "{{origin}}/api/agent",
+        "header": [
+          {
+            "key": "Origin",
+            "value": "{{origin}}"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(pm.info.requestName, () => {",
+              "  try {",
+              "    pm.response.to.have.status(200);",
+              "    const data = pm.response.json();",
+              "    const vars = pm.variables;",
+              "    if (!data.work) {",
+              "      const count = Number(vars.get(\"pollCount\") || 0) + 1;",
+              "      pm.expect(count, \"No automatic offer after 20 polls\").to.be.below(20);",
+              "      vars.set(\"pollCount\", count);",
+              "      pm.execution.setNextRequest(pm.info.requestName);",
+              "      return;",
+              "    }",
+              "    ",
+              "    pm.expect(data.work.id).to.equal(vars.get(\"taskId\"));",
+              "    pm.expect(data.work.state).to.equal(\"offered\");",
+              "    pm.expect(data.work.revision).to.be.above(0);",
+              "    vars.set(\"revision\", data.work.revision);",
+              "  } catch (err) {",
+              "    pm.execution.setNextRequest(null);",
+              "    throw err;",
+              "  }",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "decline",
+      "request": {
+        "method": "POST",
+        "url": "{{origin}}/api/agent/decline",
+        "header": [
+          {
+            "key": "Origin",
+            "value": "{{origin}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"id\":\"{{taskId}}\",\"revision\":{{revision}}}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(pm.info.requestName, () => {",
+              "  try {",
+              "    pm.response.to.have.status(200);",
+              "    const data = pm.response.json();",
+              "    const vars = pm.variables;",
+              "    pm.expect(data.work).to.equal(null);",
+              "    pm.expect(data.available).to.equal(false);",
+              "  } catch (err) {",
+              "    pm.execution.setNextRequest(null);",
+              "    throw err;",
+              "  }",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Become available after decline",
+      "request": {
+        "method": "POST",
+        "url": "{{origin}}/api/agent/availability",
+        "header": [
+          {
+            "key": "Origin",
+            "value": "{{origin}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"available\": true\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(pm.info.requestName, () => {",
+              "  try {",
+              "    pm.response.to.have.status(200);",
+              "    const data = pm.response.json();",
+              "    const vars = pm.variables;",
+              "    pm.expect(data.available).to.equal(true);",
+              "  } catch (err) {",
+              "    pm.execution.setNextRequest(null);",
+              "    throw err;",
+              "  }",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Next returns the re-offered task",
+      "request": {
+        "method": "POST",
+        "url": "{{origin}}/api/agent/next",
+        "header": [
+          {
+            "key": "Origin",
+            "value": "{{origin}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(pm.info.requestName, () => {",
+              "  try {",
+              "    pm.response.to.have.status(200);",
+              "    const data = pm.response.json();",
+              "    const vars = pm.variables;",
+              "    pm.expect(data.work.revision).to.be.above(Number(vars.get(\"revision\")));",
+              "    ",
+              "    pm.expect(data.work.id).to.equal(vars.get(\"taskId\"));",
+              "    pm.expect(data.work.state).to.equal(\"offered\");",
+              "    pm.expect(data.work.revision).to.be.above(0);",
+              "    vars.set(\"revision\", data.work.revision);",
+              "  } catch (err) {",
+              "    pm.execution.setNextRequest(null);",
+              "    throw err;",
+              "  }",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "accept",
+      "request": {
+        "method": "POST",
+        "url": "{{origin}}/api/agent/accept",
+        "header": [
+          {
+            "key": "Origin",
+            "value": "{{origin}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"id\":\"{{taskId}}\",\"revision\":{{revision}}}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(pm.info.requestName, () => {",
+              "  try {",
+              "    pm.response.to.have.status(200);",
+              "    const data = pm.response.json();",
+              "    const vars = pm.variables;",
+              "    pm.expect(data.work.id).to.equal(vars.get(\"taskId\"));",
+              "    pm.expect(data.work.state).to.equal(\"active\");",
+              "    pm.expect(data.work.revision).to.be.above(0);",
+              "    vars.set(\"revision\", data.work.revision);",
+              "  } catch (err) {",
+              "    pm.execution.setNextRequest(null);",
+              "    throw err;",
+              "  }",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "wrap",
+      "request": {
+        "method": "POST",
+        "url": "{{origin}}/api/agent/wrap",
+        "header": [
+          {
+            "key": "Origin",
+            "value": "{{origin}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"id\":\"{{taskId}}\",\"revision\":{{revision}}}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(pm.info.requestName, () => {",
+              "  try {",
+              "    pm.response.to.have.status(200);",
+              "    const data = pm.response.json();",
+              "    const vars = pm.variables;",
+              "    pm.expect(data.work.id).to.equal(vars.get(\"taskId\"));",
+              "    pm.expect(data.work.state).to.equal(\"wrap_up\");",
+              "    pm.expect(data.work.revision).to.be.above(0);",
+              "    vars.set(\"revision\", data.work.revision);",
+              "  } catch (err) {",
+              "    pm.execution.setNextRequest(null);",
+              "    throw err;",
+              "  }",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "complete",
+      "request": {
+        "method": "POST",
+        "url": "{{origin}}/api/agent/complete",
+        "header": [
+          {
+            "key": "Origin",
+            "value": "{{origin}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"id\":\"{{taskId}}\",\"revision\":{{revision}}}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(pm.info.requestName, () => {",
+              "  try {",
+              "    pm.response.to.have.status(200);",
+              "    const data = pm.response.json();",
+              "    const vars = pm.variables;",
+              "    pm.expect(data.work).to.equal(null);",
+              "  } catch (err) {",
+              "    pm.execution.setNextRequest(null);",
+              "    throw err;",
+              "  }",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Become unavailable",
+      "request": {
+        "method": "POST",
+        "url": "{{origin}}/api/agent/availability",
+        "header": [
+          {
+            "key": "Origin",
+            "value": "{{origin}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"available\": false\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(pm.info.requestName, () => {",
+              "  try {",
+              "    pm.response.to.have.status(200);",
+              "    const data = pm.response.json();",
+              "    const vars = pm.variables;",
+              "    pm.expect(data.available).to.equal(false);",
+              "  } catch (err) {",
+              "    pm.execution.setNextRequest(null);",
+              "    throw err;",
+              "  }",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Sign out agent",
+      "request": {
+        "method": "POST",
+        "url": "{{origin}}/api/logout",
+        "header": [
+          {
+            "key": "Origin",
+            "value": "{{origin}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(pm.info.requestName, () => {",
+              "  try {",
+              "    pm.response.to.have.status(200);",
+              "    const data = pm.response.json();",
+              "    const vars = pm.variables;",
+              "    pm.expect(data.status).to.equal(\"signed_out\");",
+              "  } catch (err) {",
+              "    pm.execution.setNextRequest(null);",
+              "    throw err;",
+              "  }",
+              "});"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

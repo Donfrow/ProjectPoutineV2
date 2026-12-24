@@ -1,0 +1,67 @@
+# Project Poutine V2 task distribution
+
+Import [the collection](ProjectPoutineV2.postman_collection.json) into Postman. It targets the tenant HTTPS origin and uses the platform API. The router has no public control endpoint.
+
+## Disposable test setup
+
+Use a fresh, isolated tenant with the router, PostgreSQL and Redis running, an admin and a separate active, unavailable agent listed by GET /api/admin. Keep all other clients and traffic out of this tenant. Calls to Next by another client can produce a false positive.
+
+Create an environment with **local values only**. Mark passwords as sensitive. Do not sync secrets, export the environment, save responses or share runner logs.
+
+| Variable | Value |
+| --- | --- |
+| baseUrl | Exact tenant-wide HTTPS origin, e.g. `https://localhost:28443` for direct local platform access. Use the tenant portal host when routed through the portal. A role-specific host will block the other role. Omit trailing slash and path. |
+| tenant | Canonical tenant slug |
+| testTenant | Repeat the disposable tenant slug to enable the requests |
+| adminEmail, adminPassword | Dedicated admin credentials |
+| agentEmail, agentPassword | Dedicated agent credentials |
+
+Use a trusted certificate. Keep the cookie jar enabled and empty for this host before starting. The requests send Origin and use the secure `__Host-poutinev2` session cookie. Disable redirect following. Use a runner supporting `pm.execution.skipRequest` and `pm.execution.setNextRequest`.
+
+## Run and interpret
+
+The JSON API uses POST /api/login with tenant, email and password. Send the
+session cookie on subsequent requests and match the configured Origin for
+mutations. The server derives tenant and role from the session. No operator
+token or database credential is needed.
+
+| Caller | Endpoint | Request |
+| --- | --- | --- |
+| Admin | POST /api/admin/interactions | `{"queueId":"<uuid>","externalId":"ticket-42","subject":"Synthetic check"}` |
+| Agent | POST /api/agent/availability | `{"available":true}` |
+| Agent | GET /api/agent | Read work.id, work.state, work.revision and work.offerExpiresAt |
+| Agent | POST /api/agent/accept or /api/agent/decline | `{"id":"<work.id>","revision":2}` using the actual current revision |
+
+Use a stable externalId for a retry. Identical intake returns the existing
+task. Changed content with that ID returns 409. Refresh the agent snapshot
+on a stale revision. A 401 requires sign-in and a 403 indicates denied access.
+The collection uses the tenant API for standard interactions. Voice actions
+have separate call-control prerequisites.
+
+### Voice transfer requests
+
+The [transfer API](../cmd/platform/transfer.go) requires an authenticated
+agent who owns an active bridged call and an authorized destination queue.
+These requests are excluded from the standard collection to avoid initiating
+call control. On an isolated voice fixture, use the current interaction ID
+and revision and the same cookie and Origin as the agent requests above.
+
+| POST path | JSON body |
+| --- | --- |
+| /api/agent/voice/transfer/targets | `{"id":"<work.id>","revision":7}` |
+| /api/agent/voice/transfer | `{"id":"<work.id>","revision":7,"queueId":"<target.id>","requestId":"<fresh UUID>"}` |
+| /api/agent/voice/transfer/status | `{"id":"<original work.id>"}` |
+
+Use the target returned by the first request. Preserve the request ID on
+retry. Query status after an uncertain response before attempting another
+action. A pending transfer still needs media confirmation.
+
+Run the **whole collection in order** once with a 500 ms request delay. IDs and revisions are local to the run. Check that all 18 distinct requests ran and all tests passed. A skipped run indicates missing configuration.
+
+The admin creates a unique queue, membership and synthetic interaction. The agent must receive HTTP 403 on the admin view. After availability, GET /api/agent polls up to 20 times for this specific offer before Next runs. A timeout stops the run. Check router health, matching dependencies and rescan timing. Decline returns the task to pending and marks the agent unavailable. The agent returns to availability, calls Next, then accepts the newer offer, wraps, completes, becomes unavailable and signs out. Next can observe a new automatic offer or match it directly.
+
+The queue, membership and history persist. A failure may leave an open session or active work. Discard the isolated fixture and clear host cookies after each run. Never run this against a shared or production tenant.
+
+## Maintain
+
+From the repository root run `node postman/collection.mjs` for offline checks of generated JSON, route registrations, body templates and script syntax. Edit [collection.mjs](collection.mjs) and regenerate with `node postman/collection.mjs --write`. These checks make no network requests. Only a runner pass on the intended installation demonstrates the HTTP workflow.

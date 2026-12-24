@@ -1,5 +1,11 @@
 # ProjectPoutine V2 production deployment guide for AI agents
 
+## Select the production runtime by default
+
+For every new site, start with only operational workloads. Promote the tested application digests. Exclude development and validation images, switch-verifier workloads, test roles and Secrets, simulators, fixture data, lab keys and host startup tasks. Inspect rendered manifests and storage before applying them. Stop if any lab-only dependency is required. Provision site certificates through managed secrets. Verify the application starts without a user session and System Admin handles an absent verifier.
+
+The [local profiles](../deploy/local/verification/README.md) are separate from site provisioning. Development requires an explicit lab selection. Run disposable validation in an isolated environment and retain sanitized evidence. Continue required production readiness and acceptance checks. Never copy the local cluster to a new site or treat the profile command as a production installer.
+
 Follow the [production implementation standard](SYSTEM_BUILD_SPEC.md#production-implementation-standard) throughout development. Promote the artifacts verified in Docker, apply site configuration and verify the target environment. Track any required rewrite as unfinished engineering work before cutover.
 
 **Release decision on December 23, 2026 — blocked for hosted production.** This is the deployment plan for an AI agent installing and operating the contact center. It assumes no model inference service or GPU requirement. Only the local V2 installation has qualification evidence. The repository does not yet supply a complete production installer.

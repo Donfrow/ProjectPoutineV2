@@ -1,5 +1,7 @@
 # ProjectPoutine V2 Docker setup guide
 
+**Select components before installing.** Use the base application alone by default. [Optional verification profiles](../deploy/local/verification/README.md) add the development worker pair or run one disposable validation container. Omit both on fresh production installs. Keep test data, runners and simulated endpoints separate from application images. Docker owns local runtime storage, including the gateway TLS volume. Host tools are for setup and maintenance only. Do not register Windows startup jobs.
+
 **Docker is the local production model.** Follow the [production implementation standard](SYSTEM_BUILD_SPEC.md#production-implementation-standard). Use the same versioned application images, service boundaries, durable storage contracts and operational procedures intended for hosted deployment. Keep local sizing and test endpoints in configuration. Record gaps such as single-node failover limits, missing TLS or unavailable provider connectivity.
 
 The local V2 runtime is a dedicated k3d/K3s cluster on Windows Docker Desktop. Start with the [V2 handoff](V2_HANDOFF.md) for the current deployment, the [local runbook](../deploy/local/README.md) for install and test commands, and the [implementation plan](V2_IMPLEMENTATION_PLAN.md) for the product and hosted release gates.

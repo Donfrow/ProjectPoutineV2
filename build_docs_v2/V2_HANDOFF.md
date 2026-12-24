@@ -1,5 +1,7 @@
 # ProjectPoutine V2 handoff
 
+**December 24, optional verification.** The local System Admin rollout and [Docker verifier](../deploy/local/verification/README.md) replace the Windows Node.js watcher. All five Poutine sign-in tasks are disabled. The gateway reads TLS files from a read-only Docker volume. Keep the verifier off fresh production installs. This change does not qualify the installed voice stations or change the hosted release decision.
+
 **December 23, C28**. The [private callback acceptance record](CALLBACK_C28_ACCEPTANCE.md) covers the installed connected-session and private offer migrations, exhausted retries, signed successor rendering and isolated rollback. The running tenant and voice controllers remain on their predecessor images.
 
 **December 23, C27**. See [C27 callback acceptance](CALLBACK_C27_ACCEPTANCE.md) for recurring hours, history replay, controlled rotation, server validation and remaining activation work. C27 is installed in PostgreSQL. Five application images are staged.

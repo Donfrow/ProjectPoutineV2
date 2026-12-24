@@ -1,5 +1,7 @@
 # AI Agent Build Guide
 
+**Default to production when selecting runtime components.** Keep development workers, automated runners, simulated callers and agents, fixture credentials and synthetic data out of the production image and base install. Use identical application images for development and production. Put optional checks in a [separate Docker profile](../deploy/local/verification/README.md). Test clean omission, explicit installation and loss of the worker. Never introduce a Windows sign-in task or host watcher as a runtime dependency.
+
 Follow the [repository workflow](../AGENTS.md) for build and test cleanup, commit checkpoints and push verification.
 
 **Build for production on every task.** Apply the [production implementation standard](SYSTEM_BUILD_SPEC.md#production-implementation-standard) before choosing an approach. Use Docker to exercise the services and deployment procedures that will ship. Reject designs that require rewriting the feature for production. When work is staged, each increment must remain useful in the final system.

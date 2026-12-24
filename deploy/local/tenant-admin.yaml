@@ -5,6 +5,8 @@ metadata:
   labels: {projectpoutine.version: v2}
 spec:
   replicas: 1
+  # Older setup writers cannot interpret explicit empty account permissions.
+  strategy: {type: Recreate}
   selector:
     matchLabels: {app.kubernetes.io/name: tenant-admin-setup}
   template:
@@ -21,7 +23,7 @@ spec:
         seccompProfile: {type: RuntimeDefault}
       containers:
         - name: setup
-          image: docker.io/projectpoutine-v2/tenantadmin@sha256:36d6de3187d602773f214854644d7408f6f46ce66bdb8778dda684a1e3d09ffc
+          image: docker.io/projectpoutine-v2/tenantadmin@sha256:d939774a284def83d0c32923a326435c2a0c8f4a528d47510ce964e5009a9f11
           imagePullPolicy: Never
           securityContext:
             allowPrivilegeEscalation: false

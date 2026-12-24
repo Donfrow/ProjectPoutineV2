@@ -153,6 +153,8 @@ func (s service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out.Owner = activeOwner(admins, out.Owner)
+	legacy := out.Config.Accounts == nil
+	out.Config.Accounts = out.Config.accountGrants(out.Catalog, out.Owner)
 	out.CanRename = out.Actor == out.Owner
 	if post && in.Section == "profile" {
 		if !out.CanRename {
@@ -186,7 +188,7 @@ func (s service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			fail(409, "Resolve the tenant settings owner before saving.")
 			return
 		}
-		if !slices.Contains(permissions(out.Config.People, out.Actor, out.Owner), in.Section) {
+		if !slices.Contains(permissions(out.Config, out.Actor, out.Owner), in.Section) {
 			fail(403, "You cannot change this section.")
 			return
 		}
@@ -195,20 +197,26 @@ func (s service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		rev++
-		b, err = json.Marshal(out.Config)
+		accessChange := in.Section == "groups" || in.Section == "accounts"
+		stored := out.Config
+		if legacy && !accessChange {
+			// Unrelated edits must not change how future admins are provisioned.
+			stored.Accounts = nil
+		}
+		b, err = json.Marshal(stored)
 		if err != nil {
 			unavailable(err)
 			return
 		}
-		if in.Section == "groups" && activation > 0 {
+		if accessChange && activation > 0 {
 			// Keep every other field (including unknown routing fields) intact
 			// while the active generation still references this row.
 			err = tx.QueryRowContext(ctx, `UPDATE v2_tenantadmin.setup SET owner_id=$2,
- config=jsonb_set(jsonb_set(config,'{People}',
+ config=(CASE WHEN $5 THEN jsonb_set(config,'{People}',
    coalesce(nullif(config->'People','null'::jsonb),'{}'::jsonb)
-   || jsonb_build_object('Groups',$3::jsonb#>'{People,Groups}')),
-   '{EditRevision}',to_jsonb($4::bigint))
- WHERE tenant_id=$1 RETURNING revision`, tenant, out.Owner, b, rev).Scan(&activation)
+   || jsonb_build_object('Groups',$3::jsonb#>'{People,Groups}'))
+   ELSE config END) || jsonb_build_object('Accounts',$3::jsonb->'Accounts','EditRevision',$4::bigint)
+ WHERE tenant_id=$1 RETURNING revision`, tenant, out.Owner, b, rev, in.Section == "groups").Scan(&activation)
 		} else {
 			activation = rev
 			_, err = tx.ExecContext(ctx, `INSERT INTO v2_tenantadmin.setup(tenant_id,owner_id,revision,config) VALUES($1,$2,$3,$4)
@@ -226,10 +234,7 @@ func (s service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	out.Revision = strconv.FormatInt(rev, 10)
 	out.ActivationRevision = strconv.FormatInt(activation, 10)
-	out.Permissions = permissions(out.Config.People, out.Actor, out.Owner)
-	if out.Owner == "" {
-		out.Permissions = []string{}
-	}
+	out.Permissions = permissions(out.Config, out.Actor, out.Owner)
 	rows, err := tx.QueryContext(ctx, historySQL, tenant)
 	if err != nil {
 		unavailable(err)
@@ -257,6 +262,38 @@ func (s service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func applyChange(c Catalog, cfg *Config, owner string, in change) error {
 	invalid := errors.New("Unrecognized settings.")
+	if in.Section == "accounts" {
+		var v accountChange
+		if !wirejson.Decode(in.Value, &v) || v.Permissions == nil || !editablePermissions(v.Permissions) {
+			return errors.New("Supply a list of supported account permissions without duplicates.")
+		}
+		if v.UserID == "" || v.UserID == owner || !slices.ContainsFunc(c.Users, func(u User) bool {
+			return u.ID == v.UserID && u.Role == "admin"
+		}) {
+			return errors.New("Choose an active tenant admin other than the settings owner.")
+		}
+		cfg.Accounts = cfg.accountGrants(c, owner)
+		if len(v.Permissions) == 0 {
+			delete(cfg.Accounts, v.UserID)
+		} else {
+			cfg.Accounts[v.UserID] = v.Permissions
+		}
+		return nil
+	}
+	if in.Section == "groups" {
+		var v struct {
+			Groups []PermissionGroup `json:"Groups"`
+		}
+		if !wirejson.Decode(in.Value, &v) {
+			return invalid
+		}
+		if err := validateGroups(c, cfg.People.Groups, v.Groups); err != nil {
+			return err
+		}
+		cfg.Accounts = cfg.accountGrants(c, owner)
+		cfg.People.Groups = v.Groups
+		return nil
+	}
 	if in.Section == "routing" {
 		var v Routing
 		if !wirejson.Decode(in.Value, &v) {
@@ -275,11 +312,6 @@ func applyChange(c Catalog, cfg *Config, owner string, in change) error {
 	}
 	if err := validatePeople(c, merged); err != nil {
 		return err
-	}
-	if in.Section == "groups" {
-		if err := validateGroupTransition(c, owner, cfg.People.Groups, merged.Groups); err != nil {
-			return err
-		}
 	}
 	cfg.People = merged
 	return nil

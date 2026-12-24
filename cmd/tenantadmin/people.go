@@ -33,47 +33,41 @@ type PermissionGroup struct {
 
 var delegated = [...]string{"people", "skills", "routing"}
 
-// Enter explicit mode without losing existing access. Once in explicit mode
-// never fall back to broad default grants by deleting the last group.
-func validateGroupTransition(c Catalog, owner string, before, after []PermissionGroup) error {
-	if len(after) == 0 {
-		return errors.New("Keep at least one permission group. Edit it or create a replacement first.")
+type accountChange struct {
+	UserID      string   `json:"UserID"`
+	Permissions []string `json:"Permissions"`
+}
+
+// Read the pre-change policy. Legacy tenants without groups granted all three
+// edits to active admins. Existing group grants never become personal grants.
+func (cfg Config) accountGrants(c Catalog, owner string) map[string][]string {
+	if cfg.Accounts != nil {
+		return cfg.Accounts
 	}
-	if len(before) != 0 {
-		return nil
-	}
-	granted := make(map[string]map[string]bool)
-	for _, group := range after {
-		for _, id := range group.Members {
-			if granted[id] == nil {
-				granted[id] = make(map[string]bool)
-			}
-			for _, key := range group.Permissions {
-				granted[id][key] = true
+	grants := make(map[string][]string)
+	if owner != "" && len(cfg.People.Groups) == 0 {
+		for _, u := range c.Users {
+			if u.Role == "admin" && u.ID != owner {
+				grants[u.ID] = slices.Clone(delegated[:])
 			}
 		}
 	}
-	for _, u := range c.Users {
-		if u.Role == "admin" && u.ID != owner && len(granted[u.ID]) != len(delegated) {
-			return errors.New("The first groups must preserve every current admin's access. Refresh and create the groups again.")
-		}
-	}
-	return nil
+	return grants
 }
 
 // Group administration cannot be delegated. The caller authenticates the
 // actor as an active tenant admin before resolving these edit grants.
-func permissions(p People, actor, owner string) []string {
-	if actor == "" {
+func permissions(cfg Config, actor, owner string) []string {
+	if actor == "" || owner == "" {
 		return []string{}
 	}
 	if actor == owner {
-		return []string{"people", "skills", "routing", "groups"}
+		return []string{"people", "skills", "routing", "groups", "accounts"}
 	}
 	result := []string{}
 	for _, capability := range delegated {
-		granted := len(p.Groups) == 0
-		for _, g := range p.Groups {
+		granted := slices.Contains(cfg.Accounts[actor], capability)
+		for _, g := range cfg.People.Groups {
 			if slices.Contains(g.Members, actor) && slices.Contains(g.Permissions, capability) {
 				granted = true
 				break
@@ -94,8 +88,6 @@ func mergePeople(before, after People, section string) (People, error) {
 		before.Extensions = after.Extensions
 	case "skills":
 		before.Skills = after.Skills
-	case "groups":
-		before.Groups = after.Groups
 	default:
 		return before, errors.New("Unknown account settings section.")
 	}
@@ -126,10 +118,9 @@ func uniqueMembers(ids []string, allowed map[string]bool) bool {
 }
 
 func validatePeople(c Catalog, p People) error {
-	users, admins, agents, queues, extensions := map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string]bool{}
+	users, agents, queues, extensions := map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for _, u := range c.Users {
 		users[u.ID] = true
-		admins[u.ID] = u.Role == "admin"
 		agents[u.ID] = u.Role == "agent"
 	}
 	for _, q := range c.Queues {
@@ -156,16 +147,39 @@ func validatePeople(c Catalog, p People) error {
 			return errors.New("Check that all skill assignments refer to active agents and queues in this tenant, without duplicates.")
 		}
 	}
-	groupNames := map[string]bool{}
+	return nil
+}
+
+func editablePermissions(keys []string) bool {
 	editable := map[string]bool{}
 	for _, key := range delegated {
 		editable[key] = true
 	}
-	for _, g := range p.Groups {
+	return uniqueMembers(keys, editable)
+}
+
+func validateGroups(c Catalog, before, groups []PermissionGroup) error {
+	if groups == nil {
+		return errors.New("Supply a group list, including an empty list to remove all groups.")
+	}
+	admins := map[string]bool{}
+	for _, u := range c.Users {
+		admins[u.ID] = u.Role == "admin"
+	}
+	existing := make(map[string]PermissionGroup, len(before))
+	for _, g := range before {
+		existing[g.Name] = g
+	}
+	groupNames := map[string]bool{}
+	for _, g := range groups {
 		if !uniquePeopleName(groupNames, g.Name) {
 			return errors.New("Give each permission group a unique name of 1 to 80 characters.")
 		}
-		if !uniqueMembers(g.Members, admins) || !uniqueMembers(g.Permissions, editable) {
+		// An inactive member in an untouched group must not prevent removal
+		// of another group. Changed groups can reference active admins only.
+		old, found := existing[g.Name]
+		unchanged := found && slices.Equal(old.Members, g.Members) && slices.Equal(old.Permissions, g.Permissions)
+		if !editablePermissions(g.Permissions) || (!unchanged && !uniqueMembers(g.Members, admins)) {
 			return errors.New("Choose only current tenant admins and supported permissions, without duplicates.")
 		}
 	}

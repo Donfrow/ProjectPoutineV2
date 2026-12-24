@@ -48,11 +48,18 @@ Use the [system overview](SYSTEM_OVERVIEW.md), [build specification](SYSTEM_BUIL
 
 ## Workspace experience
 
-**Safe permission group transitions (TA v2, iteration 1, §12.2 People & access).** Approved at 87/100. Security 23/25, scalability 18/20, architecture 20/25, user experience 13/15 and functionality 13/15. This supersedes the TA v1 first and last group warnings. On first save, the portal includes up to two editable groups for remaining grants. The service requires full coverage of all current nonowner admins in that transaction. The owner can explicitly restrict access afterward. The last group must be edited or replaced before removal. A group with no grants allows owner-only editing. Future admins receive only explicit group grants.
+**Account permissions and assigned group deletion (TA v3, iteration 1, PERM-4, REF-1, REF-5).** Approved at 89/100. Security 23/25, scalability 17/20, architecture 22/25, user experience 14/15 and functionality 13/15. This supersedes TA v2's generated groups and final-group restriction. Scope is tenant setup access for extension assignments, skills and inbound routing. The full platform permission catalog, reserved system groups, tag scopes and session policy remain separate.
 
-Group writes advance the durable edit revision and audit, preserving the existing positive activation revision and unrelated configuration. Other setup edits advance both revisions. No schema migration is required. Large directories and concurrent identity provisioning remain installed test cases.
+1. In **Permission groups → Setup access**, the settings owner can edit a tenant admin's direct permissions. Clearing every checkbox removes only direct grants. The People directory shows direct grants separately from memberships. Setup history records actor, section, time and revision.
+2. The owner can delete any ordinary group even if assigned or last. Review shows losses after accounting for overlaps. The service removes the group and its memberships together. Direct rights and remaining groups still apply. No grants means read-only access to the three setup areas. The settings owner always retains control.
 
-Local Go tests and builds for both commands and the 390px Chrome test below passed. The [HTTP regression](../cmd/tenantadmin/groups_db_test.go) passed with synthetic tables in a disposable PostgreSQL 16 container. It exercises denied and stale writes, revision sequencing, group persistence and preservation of unknown routing fields. Reproduce in a fresh PowerShell session from the repository root with an unused output path.
+The first access edit saves the pre-change account baseline. For legacy tenants with no groups, active nonowner admins retain the three existing default grants. For tenants with groups, the initial direct grant set is empty. Existing groups, including previously generated groups, remain ordinary groups. Once saved, even an empty account map is explicit. New admins have no personal grants until assigned. Inactive admins cannot exercise or receive grants. Reactivation of the same account restores retained assignments. Large-directory cost remains unmeasured.
+
+**Release gate.** Web engineering must remove older setup replicas from service before enabling the new backend and portal. Older versions ignore account grants and can restore broad access after final deletion. Do not mix versions or roll back to an incompatible backend. A rollback needs an account-aware build. No schema migration is required. On an isolated installation verify owner and delegated sessions, tenant isolation, deletion with active memberships, new and reactivated admins, audit continuity and [inbound activation](../deploy/local/Tenant-Inbound.md). Deployment and installed checks remain pending.
+
+Account and group writes advance the durable edit revision and audit, preserving the existing positive activation revision and unrelated configuration. Routing, extension assignment and skill changes advance both revisions.
+
+Local Go tests and builds for both commands and the 390px Chrome test below passed. The [HTTP regression](../cmd/tenantadmin/groups_db_test.go) passed with synthetic tables in a disposable PostgreSQL 16 container. It exercises concurrent writes, denial, last-group deletion, direct grant removal, explicit empty policy across a routing save and preservation of unknown routing fields. Reproduce in a fresh PowerShell session from the repository root with an unused output path.
 
 ```powershell
 $env:GOOS='linux'
@@ -65,7 +72,7 @@ try {
 } finally { Remove-Item -LiteralPath bin/ta-v2-groups.test }
 ```
 
-Before rollout, drain old setup writers, deploy the setup service and then the portal. Never mix writers. The prior backend ignores EditRevision and can collide with audit entries. Keep the new backend during a portal rollback. Require aligned revisions and verified audit continuity before a backend downgrade. Verify access preservation, direct deletion denial, tenant isolation and [inbound activation](../deploy/local/Tenant-Inbound.md) on an isolated installation before marking this complete.
+**Earlier reviews.** TA v2, iteration 1, scored 87/100 (23 security, 18 scalability, 20 architecture, 13 experience and 13 functionality). Its activation revision separation remains in use.
 
 **Tenant Admin setup access review (TA v1, iteration 1, §12.2 People & access).** Approved for implementation at 91/100. Security 24/25, scalability 18/20, architecture 22/25, user experience 14/15 and functionality 13/15. The existing setup snapshot gives admins a per-area explanation of saved grants and lets the owner review the effect of a group change without another request. The browser must track the service's permission rules. Directory membership can change independently of the setup revision. Large-directory performance remains unmeasured.
 

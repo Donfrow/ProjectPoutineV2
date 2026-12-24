@@ -25,6 +25,9 @@ func TestPeopleValidateTenantScope(t *testing.T) {
 		Skills:     []Skill{{"Technical", []string{"a", "b"}, []string{"q1"}}},
 		Groups:     []PermissionGroup{{"Managers", []string{"editor"}, []string{"skills", "routing"}}},
 	}
+	if err := validateGroups(c, nil, p.Groups); err != nil {
+		t.Fatal(err)
+	}
 	if err := validatePeople(c, p); err != nil {
 		t.Fatal(err)
 	}
@@ -45,9 +48,22 @@ func TestPeopleValidateTenantScope(t *testing.T) {
 		"nonadmin":               {Groups: []PermissionGroup{{Name: "Admins", Members: []string{"b"}}}},
 		"delegated group access": {Groups: []PermissionGroup{{Name: "Admins", Permissions: []string{"groups"}}}},
 	} {
-		if validatePeople(c, invalid) == nil {
+		if validatePeople(c, invalid) == nil && (invalid.Groups == nil || validateGroups(c, nil, invalid.Groups) == nil) {
 			t.Errorf("accepted %s", label)
 		}
+	}
+}
+
+func TestDeleteWithUnrelatedInactiveMembership(t *testing.T) {
+	c := directoryFixture()
+	before := []PermissionGroup{{"Keep", []string{"inactive"}, []string{"skills"}}, {"Delete", []string{"editor"}, []string{"people"}}}
+	if err := validateGroups(c, before, before[:1]); err != nil {
+		t.Fatal(err)
+	}
+	modified := before[0]
+	modified.Permissions = []string{"routing"}
+	if validateGroups(c, before, []PermissionGroup{modified}) == nil {
+		t.Fatal("granted to inactive admin")
 	}
 }
 
@@ -71,16 +87,17 @@ func TestPeopleQueueEligibility(t *testing.T) {
 
 func TestPeopleOwnershipAndSectionBoundaries(t *testing.T) {
 	p := People{Groups: []PermissionGroup{{"Skills", []string{"editor"}, []string{"skills"}}, {"Other", []string{"editor"}, []string{"routing"}}}}
-	if grants := permissions(People{}, "editor", "owner"); len(grants) != 3 || slices.Contains(grants, "groups") {
+	cfg := Config{People: p}
+	if grants := permissions(Config{Accounts: Config{}.accountGrants(directoryFixture(), "owner")}, "editor", "owner"); len(grants) != 3 || slices.Contains(grants, "groups") {
 		t.Fatal(grants)
 	}
-	if grants := permissions(p, "owner", "owner"); len(grants) != 4 || !slices.Contains(grants, "groups") {
+	if grants := permissions(cfg, "owner", "owner"); len(grants) != 5 || !slices.Contains(grants, "groups") || !slices.Contains(grants, "accounts") {
 		t.Fatal(grants)
 	}
-	if grants := permissions(p, "editor", "owner"); !slices.Equal(grants, []string{"skills", "routing"}) {
+	if grants := permissions(cfg, "editor", "owner"); !slices.Equal(grants, []string{"skills", "routing"}) {
 		t.Fatal(grants)
 	}
-	if len(permissions(p, "", "")) != 0 || len(permissions(p, "unassigned", "owner")) != 0 {
+	if len(permissions(cfg, "editor", "")) != 0 || len(permissions(cfg, "unassigned", "owner")) != 0 {
 		t.Fatal("unexpected permissions")
 	}
 	incoming := People{Skills: []Skill{{Name: "Change"}}, Extensions: []ExtensionLink{{"a", "ext1"}}}

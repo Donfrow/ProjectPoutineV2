@@ -1,8 +1,10 @@
 package main
 
 type Config struct {
-	People  People
-	Routing Routing
+	// nil denotes legacy setup. An empty object explicitly grants nothing.
+	Accounts map[string][]string
+	People   People
+	Routing  Routing
 }
 type Catalog struct {
 	Users     []User

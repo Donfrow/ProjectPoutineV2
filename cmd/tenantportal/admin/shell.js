@@ -73,7 +73,7 @@
       const at = new Date(item.At);
       row.insertCell().textContent = Number.isNaN(at.valueOf()) ? "—" : at.toLocaleString();
       row.insertCell().textContent = item.Actor;
-      row.insertCell().textContent = sections[item.Section]?.[0] || item.Section;
+      row.insertCell().textContent = item.Section === "accounts" ? "Direct access" : sections[item.Section]?.[0] || item.Section;
       row.insertCell().textContent = String(item.Revision);
     }
   }

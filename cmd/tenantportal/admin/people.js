@@ -8,9 +8,12 @@ function renderPeople(section, root, ui) {
   const skills = people.Skills || [];
   const groups = people.Groups || [];
   const group = section === "groups";
-  const supportsGroups = typeof ui.data.ActivationRevision === "string" && /^\d+$/.test(ui.data.ActivationRevision);
-  const writable = ui.can(section) && (!group || (supportsGroups && !!Owner && Owner === Actor));
-  const assign = (key, values) => ui.run(() => ui.save(section, { ...people, [key]: values }));
+  const accounts = Config.Accounts;
+  const supportsAccounts = !!accounts && typeof accounts === "object" && !Array.isArray(accounts);
+  const owner = supportsAccounts && !!Owner && Owner === Actor;
+  const writable = ui.can(section) && (!group || owner);
+  const direct = group && owner && ui.can("accounts");
+  const assign = (key, values) => ui.run(() => ui.save(section, group ? {Groups: values} : { ...people, [key]: values }));
 
   function element(tag, parent, text, cls) {
     const node = document.createElement(tag);
@@ -60,7 +63,7 @@ function renderPeople(section, root, ui) {
 
   root.replaceChildren();
   const page = element("div", root, undefined, "stack");
-  if (!writable) element("p", page, "You have read-only access to these settings.", "hint");
+  if (!writable && !direct) element("p", page, "You have read-only access to these settings.", "hint");
 
   const label = group ? "permission group" : "skill";
   const key = group ? "Groups" : "Skills";
@@ -75,14 +78,14 @@ function renderPeople(section, root, ui) {
   const userName = id => names.get(id) || "Unavailable user";
   // Advisory mirror of tenantadmin.permissions and the missing-owner override.
   // Only ui.can and the authenticated setup endpoint authorize writes.
-  function accessFor(list) {
+  function accessFor(list, grantsByUser = accounts) {
     const access = new Map(candidates.map(u => [u.ID, new Map()]));
     if (!Owner) return access;
     for (const [id, grants] of access) {
-      if (id === Owner || !list.length) {
-        for (const key of capabilityLabels.keys()) {
-          grants.set(key, [id === Owner ? "Settings owner" : "Default access"]);
-        }
+      for (const key of capabilityLabels.keys()) {
+        if (id === Owner) grants.set(key, ["Settings owner"]);
+        else if (supportsAccounts && grantsByUser[id]?.includes(key)) grants.set(key, ["Direct access"]);
+        else if (!supportsAccounts && !list.length) grants.set(key, ["Default access"]);
       }
     }
     for (const item of list) {
@@ -99,37 +102,13 @@ function renderPeople(section, root, ui) {
     return access;
   }
   const saved = group && accessFor(groups);
-  // The first group replaces implicit grants. Preserve exactly the remaining
-  // grants in the same save, shared by admins who need the same permissions.
-  function preserveDefaults(item) {
-    const selected = accessFor([item]);
-    const extra = new Map();
-    let index = 1;
-    for (const [id, grants] of saved) {
-      const missing = [...grants.keys()].filter(key => !selected.get(id).has(key));
-      if (!missing.length) continue;
-      const signature = missing.join(",");
-      if (!extra.has(signature)) {
-        let name;
-        do {
-          name = "Preserved access" + (index === 1 ? "" : " " + index);
-          index++;
-        } while (name.toLowerCase() === item.Name.toLowerCase());
-        extra.set(signature, {Name: name, Members: [], Permissions: missing});
-      }
-      extra.get(signature).Members.push(id);
-    }
-    return [item, ...extra.values()];
-  }
-  const cols = element("div", page, undefined, writable ? "columns" : "stack");
+  const cols = element("div", page, undefined, writable || direct ? "columns" : "stack");
   const panel = element("section", cols, undefined, "panel stack");
   element("h2", panel, group ? "Permission groups" : "Skills");
   if (group) {
     element("p", panel, Owner ? "Only the settings owner can edit groups. The owner always retains all permissions." : "No unique settings owner is available. Changes are disabled.", "hint");
     if (Owner) element("p", panel, "Settings owner: " + userName(Owner));
-    if (Owner) element("p", panel, groups.length
-      ? "Admins can edit the settings granted by any of their groups. Other settings are read only."
-      : "All tenant admins can currently edit extensions, skills and routes. Creating the first group keeps their existing access. You can then edit individual grants.");
+    if (Owner && supportsAccounts) element("p", panel, "Admins can edit settings granted directly or through any of their groups. Changing a group leaves direct access unchanged.");
   } else {
     element("p", panel, "Assign skills to agents and mark which queues require each skill. The preview uses every requirement for a queue. Live matching remains unchanged.", "hint");
     const actions = element("div", panel, undefined, "actions");
@@ -146,25 +125,23 @@ function renderPeople(section, root, ui) {
     });
   } else element("p", panel, group ? "No groups yet." : "No skills yet.", "empty");
   const side = element("div", cols, undefined, "stack");
-  function review(form, next, current, item) {
-    const proposed = accessFor(next);
+  function review(form, {next, current, item, account}) {
+    const proposed = account ? accessFor(groups, {...accounts, [account.UserID]: account.Permissions}) : accessFor(next);
     form.hidden = true;
     const panel = element("section", side, undefined, "panel stack");
-    const heading = element("h2", panel, "Review group changes");
+    const heading = element("h2", panel, account ? "Review direct access" : "Review group changes");
     heading.tabIndex = -1;
-    element("p", panel, item ? (current ? "Update " + current.Name + " to " : "Create ") + item.Name
-      : "Delete " + current.Name);
-    function describe(record) {
-      element("p", panel, "Admins: " + (record.Members.map(userName).join(", ") || "None"));
-      element("p", panel, "Can edit: " + (record.Permissions.map(key => capabilityLabels.get(key)).join(", ") || "None"));
-    }
-    if (item) describe(item);
-    if (!groups.length && next.length > 1) {
-      element("p", panel, "These additional groups keep existing access in place. You can edit them after saving.");
-      for (const extra of next.slice(1)) {
-        element("h3", panel, extra.Name);
-        describe(extra);
-      }
+    if (account) {
+      element("p", panel, userName(account.UserID));
+      const labels = keys => keys.map(key => capabilityLabels.get(key)).join(", ") || "None";
+      element("p", panel, "Current direct access: " + labels(accounts[account.UserID] || []));
+      element("p", panel, "New direct access: " + labels(account.Permissions));
+    } else if (item) {
+      element("p", panel, (current ? "Update " + current.Name + " to " : "Create ") + item.Name);
+      element("p", panel, "Admins: " + (item.Members.map(userName).join(", ") || "None"));
+      element("p", panel, "Can edit: " + (item.Permissions.map(key => capabilityLabels.get(key)).join(", ") || "None"));
+    } else {
+      element("p", panel, "Delete " + current.Name);
     }
     element("p", panel, "Based on active admins at the last refresh.", "hint");
     const changes = [];
@@ -186,8 +163,28 @@ function renderPeople(section, root, ui) {
       form.hidden = false;
       form.querySelector("input").focus();
     });
-    button(actions, item ? "Save group" : "Delete group", () => assign(key, next)).className = "";
+    button(actions, account ? "Save access" : item ? "Save group" : "Delete group",
+      () => account ? ui.run(() => ui.save("accounts", account)) : assign(key, next)).className = "";
     heading.focus();
+  }
+  function editAccount(user, trigger) {
+    side.replaceChildren();
+    const form = element("form", side, undefined, "panel form-stack");
+    element("h2", form, "Edit direct access");
+    element("p", form, adminLabel(user));
+    element("p", form, "Clear all selections to remove direct access. Group permissions still apply.", "hint");
+    options(form, "Direct access", "Permissions", [...capabilityLabels], accounts[user.ID] || []);
+    element("button", form, "Review access").type = "submit";
+    form.onsubmit = event => {
+      event.preventDefault();
+      if (!form.hidden) review(form, {account: {UserID: user.ID, Permissions: new FormData(form).getAll("Permissions")}});
+    };
+    button(form, "Cancel", () => {
+      if (writable) editor();
+      else side.replaceChildren();
+      trigger.focus();
+    });
+    form.querySelector("input").focus();
   }
   function editor(index = -1, focus = false) {
     side.replaceChildren();
@@ -198,6 +195,7 @@ function renderPeople(section, root, ui) {
     name.value = current?.Name || "";
     name.required = true;
     name.maxLength = 80;
+    name.oninput = () => name.setCustomValidity("");
     options(form, group ? "Tenant admins" : "Agents", "Members", candidates.map(u => [u.ID, group ? adminLabel(u) : userName(u.ID) + " · " + u.Email]),
       current?.Members || [], group ? "No active tenant admins." : "Create agents to assign this skill.");
     options(form, group ? "Settings they can edit" : "Queues requiring this skill", linksKey, [...choices],
@@ -206,21 +204,25 @@ function renderPeople(section, root, ui) {
     form.onsubmit = event => {
       event.preventDefault();
       if (form.hidden) return;
+      const title = name.value.trim();
+      if (!title || /\p{Cc}/u.test(title) || records.some((r,i) => i !== index && r.Name.toLowerCase() === title.toLowerCase())) {
+        name.setCustomValidity("Enter a unique " + label + " name without control characters.");
+        name.reportValidity();
+        return;
+      }
       const data = new FormData(form);
-      const item = { Name: name.value.trim(), Members: data.getAll("Members"), [linksKey]: data.getAll(linksKey) };
+      const item = { Name: title, Members: data.getAll("Members"), [linksKey]: data.getAll(linksKey) };
       const next = records.slice();
       next[current ? index : next.length] = item;
-      if (group) review(form, groups.length ? next : preserveDefaults(item), current, item);
+      if (group) review(form, {next, current, item});
       else assign(key, next);
     };
     if (current) {
       const actions = element("div", form, undefined, "actions");
       button(actions, "Cancel", () => editor());
-      if (group && records.length === 1) {
-        element("p", form, "Create another group before deleting this one.", "hint");
-      } else button(actions, group ? "Review deletion" : "Delete", () => {
+      button(actions, group ? "Review deletion" : "Delete", () => {
         const next = records.filter((_, i) => i !== index);
-        if (group) review(form, next, current);
+        if (group) review(form, {next, current});
         else if (window.confirm("Delete " + current.Name + "? This removes the requirement from every linked queue.")) assign(key, next);
       });
     }
@@ -231,10 +233,17 @@ function renderPeople(section, root, ui) {
     const access = element("section", page, undefined, "panel stack");
     element("h2", access, "Setup access");
     element("p", access, "Saved edit access by area at the last refresh. Only the settings owner can manage groups and change staff display names.", "hint");
-    const add = table(access, "Setup access", ["Admin", ...capabilityLabels.values()]);
+    const add = table(access, "Setup access", ["Admin", ...capabilityLabels.values(), ...(direct ? ["Action"] : [])]);
     for (const u of candidates) {
       const grants = saved.get(u.ID);
-      add([adminLabel(u), ...Array.from(capabilityLabels.keys(), key => grants.get(key)?.join(", ") || "Read only")]);
+      const row = add([adminLabel(u), ...Array.from(capabilityLabels.keys(), key => grants.get(key)?.join(", ") || "Read only")]);
+      if (direct) {
+        const cell = row.insertCell();
+        if (u.ID !== Owner) {
+          const trigger = button(cell, "Edit direct access", () => editAccount(u, trigger));
+          trigger.setAttribute("aria-label", "Edit direct access for " + adminLabel(u));
+        }
+      }
     }
   } else {
     const preview = element("section", page, undefined, "panel stack");

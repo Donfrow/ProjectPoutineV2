@@ -177,7 +177,13 @@ window.renderDirectory = function(root, ui) {
       line("Queues",memberships.get(user.ID).map(q=>q.Name));
       line("Skills",(people.Skills||[]).filter(s=>s.Members?.includes(user.ID)).map(s=>s.Name));
     }
-    if(user.Role==="admin")line("Permission groups",(people.Groups||[]).filter(g=>g.Members?.includes(user.ID)).map(g=>g.Name));
+    if(user.Role==="admin"){
+      if (Config.Accounts && Owner) {
+        const labels = {people:"Extension assignments", skills:"Skills and queue requirements", routing:"Inbound routes and business hours"};
+        line("Direct access", user.ID === Owner ? ["Settings owner"] : (Config.Accounts[user.ID] || []).map(key => labels[key]));
+      }
+      line("Permission groups",(people.Groups||[]).filter(g=>g.Members?.includes(user.ID)).map(g=>g.Name));
+    }
     if(!writable) add(detail,"p","Your access to extension assignments is read only.","hint");
     else if(!extensions.length) add(detail,"p","Ask System Admin to provision extensions for this tenant.","hint");
     else if(!stale) assign(user);

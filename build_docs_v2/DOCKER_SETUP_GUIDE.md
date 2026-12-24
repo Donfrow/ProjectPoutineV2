@@ -1,5 +1,7 @@
 # ProjectPoutine V2 Docker setup guide
 
+**Docker is the local production model.** Follow the [production implementation standard](SYSTEM_BUILD_SPEC.md#production-implementation-standard). Use the same versioned application images, service boundaries, durable storage contracts and operational procedures intended for hosted deployment. Keep local sizing and test endpoints in configuration. Record gaps such as single-node failover limits, missing TLS or unavailable provider connectivity.
+
 The local V2 runtime is a dedicated k3d/K3s cluster on Windows Docker Desktop. Start with the [V2 handoff](V2_HANDOFF.md) for the current deployment, the [local runbook](../deploy/local/README.md) for install and test commands, and the [implementation plan](V2_IMPLEMENTATION_PLAN.md) for the product and hosted release gates.
 
 ## Mandatory voice-provider restriction
@@ -15,13 +17,15 @@ The restriction applies equally to retries, startup and failover recovery. Fail 
 
 ## 1. Local topology and isolation
 
+Use the [standalone infrastructure inventory and acceptance checks](INFRASTRUCTURE_REQUIREMENTS.md) when planning a new installation, upgrade or recovery drill.
+
 Use Docker context `desktop-linux`, cluster `projectpoutine-v2-dev`, kube context `k3d-projectpoutine-v2-dev`, and namespace `projectpoutine-v2`. The cluster owns its Docker network, node and storage volume. Use `bin/projectpoutine-v2/kubeconfig.yaml` and the loopback API at `https://127.0.0.1:26472`. Docker Desktop and the workstation host both installations. V2 uses its own application images, containers, networks, storage, configuration and credentials. Keep disposable integration and restore environments scoped to their own state.
 
 | Component | Initial Docker arrangement |
 |---|---|
 | PostgreSQL, Redis, NATS JetStream | Private services with readiness checks and separate persistent claims. PostgreSQL owns durable routing state, Redis indexes matching candidates, and JetStream retains published history and consumer positions. |
 | Backend services | Use pinned V2 images, Kubernetes service DNS, and private service ports. Keep migrations and grants under a separate credential. Give each data owner a least-privilege, non-superuser runtime role. Allow workload traffic only along declared network paths. |
-| Ingress and workspaces | Expose System Admin and tenant workspaces on separate loopback HTTPS origins through scoped port-forwards. Use the V2 lab CA. See the local runbook for origins, ports and browser verification. |
+| Ingress and workspaces | Expose System Admin and tenant workspaces on separate loopback HTTPS origins through the [Docker web gateway](../deploy/local/README.md#docker-web-access). Use the V2 lab CA. See the local runbook for origins, ports and browser verification. |
 | Telephony and media | The current FreeSWITCH fixture keeps SIP, RTP and authenticated ESL on pod loopback. A separate claim holds local observation data. When Agent media arrives, verify two-way audio across the selected local network boundary and put recordings and prompt assets on explicitly owned storage. |
 | Operator console and test providers | The operator API and UI use separate authorization. Use synthetic tenants and local fixtures for enabled channels, with mail and TTS fixtures introduced alongside their features. Leave external provider credentials and routes absent in the lab. |
 
@@ -41,7 +45,7 @@ $config = '.\bin\projectpoutine-v2\kubeconfig.yaml'
 For a fresh install, confirm the Docker endpoint, reserved port, ownership of V2 networks and volumes, and mandatory provider settings. Use the following repository installers in order and check readiness after each step.
 
 1. Run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\deploy\local\Start-V2.ps1` for the cluster and PostgreSQL, Redis and JetStream.
-2. Run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\deploy\local\Start-Platform.ps1` for service-owned schemas and separate System Admin and tenant services. Bootstrap two synthetic tenants and verify scoped access and the enqueue, offer, accept, wrap-up and completion flow.
+2. Run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\deploy\local\Start-Platform.ps1` for service-owned schemas and separate System Admin and tenant services. Run `node deploy/local/Install-WebAccess.cjs install` to deploy tenant setup and web access. Bootstrap two synthetic tenants and verify scoped access and the enqueue, offer, accept, wrap-up and completion flow.
 3. Run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\deploy\local\Start-History.ps1` for the relay and projector. For an existing lab upgrading from before chat abandonment, deploy and verify updated history consumers before starting a platform version that emits abandonment events.
 4. Run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\deploy\local\Start-Workflow.ps1` for the private workflow preview service.
 5. Run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\deploy\voice\Start-Voice.ps1` for the source-locked loopback switch and observer. Follow the runbook's matched-digest SIP verification. Queue admission, Agent media, IVR, recordings, callbacks and monitoring each have their own acceptance gates in the implementation plan.

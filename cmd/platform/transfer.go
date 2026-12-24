@@ -60,6 +60,7 @@ func (app *application) transferAction(action string) func(http.ResponseWriter, 
 func (app *application) writeAgentTransferSnapshot(w http.ResponseWriter, r *http.Request, s identity.Session, snapshot routing.AgentSnapshot) {
 	out := struct {
 		routing.AgentSnapshot
+		Tools        bool                      `json:"tools,omitempty"`
 		CanTransfer  bool                      `json:"voiceCanTransfer,omitempty"`
 		Transfer     *voice.TransferStatus     `json:"voiceTransfer,omitempty"`
 		Hold         *voice.HoldStatus         `json:"voiceHold,omitempty"`
@@ -71,10 +72,14 @@ func (app *application) writeAgentTransferSnapshot(w http.ResponseWriter, r *htt
 			writeError(w, err)
 			return
 		}
+		if wrap != nil && app.callbackCallLaterEnabled {
+			wrap.CallLater = app.readCallbackCallLaterOptions(r, s, wrap)
+		}
 		out.CallbackWrap = wrap
 		w.Header().Set("Cache-Control", "no-store")
 	}
 	item := snapshot.Work
+	out.Tools = app.hasTools(s.TenantID) && item != nil && (item.State == "active" || item.State == "wrap_up") && item.Channel == ""
 	if app.voice != nil && item != nil && item.Channel == "voice" && item.State == "active" && !item.VoiceEndPending {
 		status, err := app.voice.TransferStatus(r.Context(), s.TenantID, s.UserID, item.ID)
 		if err == nil {
@@ -86,6 +91,7 @@ func (app *application) writeAgentTransferSnapshot(w http.ResponseWriter, r *htt
 		if hold, err := app.voice.HoldStatus(r.Context(), s.TenantID, s.UserID, item.ID, item.Revision); err == nil {
 			out.Hold = &hold
 		}
+		item.VoiceSurvey = app.voice.SurveyAvailable(r.Context(), s.TenantID, s.UserID, item.ID)
 	}
 	write(w, http.StatusOK, out)
 }

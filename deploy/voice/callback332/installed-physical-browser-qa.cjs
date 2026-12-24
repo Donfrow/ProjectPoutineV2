@@ -3,7 +3,8 @@ const { createHash } = require("node:crypto");
 const { connect } = require("node:tls");
 const { browser, publicKeyPin, sampleJoinedAudio, until } = require("./browser-station-qa.cjs");
 
-const origin = "https://localhost:28443";
+const installedOrigin = "https://localhost:28443";
+const disposableOrigin = "https://localhost:29343";
 const originalTenantId = "f5bbc6f9-e004-477e-8953-0788632f00cc";
 const originalQueueId = "8583d7d5-420e-4197-bc1e-b9dedc099f26";
 const uuid = /^(?!00000000-0000-0000-0000-000000000000$)[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
@@ -14,6 +15,7 @@ const startPath = "/api/agent/voice/callback/browser/start";
 const pollPath = "/api/agent/voice/callback/browser/poll";
 const endPath = "/api/agent/voice/callback/end";
 const completePath = "/api/agent/complete";
+const callLaterPath = "/api/agent/voice/callback/call-later";
 const nextControl = '[data-action="next"]';
 const reserveControl = "#agent-callback-reserve";
 const connectControl = "#agent-callback-connect";
@@ -61,9 +63,9 @@ function sha256(value) {
   return createHash("sha256").update(value).digest("hex");
 }
 
-function checkInstalledPin(pin) {
+function checkInstalledPin(pin, origin) {
   return new Promise((resolve, reject) => {
-    const socket = connect({ host: "127.0.0.1", port: 28443, servername: "localhost", rejectUnauthorized: false });
+    const socket = connect({ host: "127.0.0.1", port: Number(new URL(origin).port), servername: "localhost", rejectUnauthorized: false });
     socket.setTimeout(2500, () => socket.destroy(new Error("Installed Tenant HTTPS preflight timed out")));
     socket.once("error", reject);
     socket.once("secureConnect", () => {
@@ -91,7 +93,10 @@ function validateConfig(config) {
     "Expected an absolute local Chrome executable path");
   assert.ok(config.withSibling === undefined || typeof config.withSibling === "boolean");
   const { replacementScope, tenantId = originalTenantId, queueId = originalQueueId } = config;
-  if (replacementScope === undefined) {
+  if (config.disposable === true) {
+    assert.ok(replacementScope === undefined && exactId(tenantId) && tenantId !== originalTenantId &&
+      exactId(queueId) && queueId !== originalQueueId, "Disposable Call Later requires an independent synthetic tenant and queue");
+  } else if (replacementScope === undefined) {
     assert.ok(tenantId === originalTenantId && queueId === originalQueueId, "Expected the original installed acceptance scope");
   } else {
     assert.ok(typeof replacementScope === "string" && replacementScope.length === 10 &&
@@ -104,11 +109,19 @@ function validateConfig(config) {
 
 async function openInstalledPhysicalBrowser(config) {
   const { tenantId, queueId } = validateConfig(config);
-  await checkInstalledPin(config.certPin);
+  const origin = config.disposable === true ? disposableOrigin : installedOrigin;
+  await checkInstalledPin(config.certPin, origin);
   const sessions = [];
   let closed;
   const close = () => {
-    closed ??= Promise.allSettled(sessions.map(session => session.close())).then(results => {
+    closed ??= Promise.allSettled(sessions.map(async session => {
+      try {
+        const response = await session.api('/api/logout', {});
+        assert.ok(response.code === 200 || response.code === 401, 'The exact synthetic Chrome session signed out');
+      } finally {
+        await session.close();
+      }
+    })).then(results => {
       assert.ok(results.every(result => result.status === "fulfilled"), "Installed Chrome session cleanup completed");
     });
     return closed;
@@ -478,13 +491,87 @@ async function openInstalledPhysicalBrowser(config) {
       return { state: after.work ? "offered" : "idle", interactionId: after.work?.id ?? null };
     }
 
+    async function callLater({ onStored } = {}) {
+      begin("ended", "deferring");
+      assert.ok(sibling, "Call Later qualification needs two independent signed-in Agent sessions");
+      const wrap = await until(async () => {
+        const snapshot = await owner.api("/api/agent");
+        const value = snapshot.body?.callbackWrap;
+        return snapshot.code === 200 && snapshot.body.callbackReserved === true && !snapshot.body.work &&
+          value?.attemptId === held.attemptId && value.interactionId === held.interactionId && value.queueId === queueId &&
+          value.state === "callback_wrap_up" && exactRevision(value.revision) && value.callLater && value;
+      }, "Exact physical Wrap-up offers Call Later", 12000);
+      const delay = wrap.callLater.delayMinutes;
+      assert.ok(Number.isSafeInteger(delay) && delay >= 1 && delay <= 10080, "Call Later supplied the configured delay");
+      await owner.evaluate("refreshAgent()");
+      if (!config.disposable) {
+        await until(() => owner.evaluate('callbackIntentPeer.connectionState === "closed" && callbackIntentProbe.peers === 1'),
+          "Original Chrome peer is closed before Call Later", 3500);
+      }
+      const control = '[data-action="call-later"]:enabled';
+      const retry = '#work-call-later-retry:enabled';
+      await until(() => owner.visible(control), "Keyboard Call Later is available", 3500);
+      assert.equal(await owner.evaluate(`document.querySelector(${JSON.stringify(control)})?.textContent`),
+        `Call later (${delay} ${delay === 1 ? "minute" : "minutes"})`);
+      assert.equal((await actions(callLaterPath)).length, 0, "No earlier Call Later entered this Chrome session");
+      await owner.evaluate("callbackIntentProbe.dropCallLaterReply = true");
+      await owner.press(control);
+      const stored = await firstAction(callLaterPath, 0, "Original keyboard Call Later committed", 4500);
+      const input = stored.payload;
+      assert.ok(input.interactionId === held.interactionId && input.attemptId === held.attemptId &&
+        input.wrapRevision === wrap.revision && exactId(input.requestId) && input.requestId !== endReceipt?.requestId &&
+        stored.code === 200 && stored.outcome === "stored" && stored.revision === wrap.revision + 1 &&
+        stored.interactionId === input.interactionId && Date.parse(stored.dueAt) - Date.parse(stored.deferredAt) === delay * 60000,
+      "Original Call Later returned the exact attempt, a new revision and the full policy delay");
+      await onStored?.({ requestId: input.requestId, revision: stored.revision, dueAt: stored.dueAt });
+      assert.equal((await sibling.api(callLaterPath, input)).code, 404, "A sibling session cannot replay the original action");
+      assert.equal(await owner.rejectWrongOrigin(callLaterPath, input), 403, "Wrong Origin cannot replay the original action");
+      await owner.evaluate("refreshAgent()");
+      await until(() => owner.evaluate('!agentSnapshot?.callbackReserved && !agentSnapshot?.work?.callbackAttemptId'),
+        "Refresh reads released callback capacity", 3500);
+      await until(() => owner.visible(retry), "Original lost acknowledgment remains retryable after refresh", 3500);
+      await owner.press(retry);
+      const replay = await firstAction(callLaterPath, 1, "Original keyboard Call Later replay returned", 4500);
+      assert.deepEqual(replay.payload, input, "Keyboard retry reused the entire original Call Later request");
+      assert.ok(replay.code === 200 && replay.outcome === "replayed" && replay.interactionId === stored.interactionId &&
+        replay.revision === stored.revision && replay.dueAt === stored.dueAt && replay.deferredAt === stored.deferredAt,
+      "Keyboard retry returned the original revision and timestamps");
+      await scoped();
+      phase = "deferred";
+      return { requestId: input.requestId, revision: stored.revision, dueAt: stored.dueAt, replay: "replayed" };
+    }
+
+    async function callLaterFromDisposableWrap({ attemptId, onStored }) {
+      assert.ok(config.disposable === true && phase === "signed-in" && exactId(attemptId),
+        "Fixture Wrap-up can only be attached on the disposable HTTPS origin");
+      held = { attemptId, interactionId: config.interactionId };
+      phase = "ended";
+      return callLater({ onStored });
+    }
+
+    async function unavailableAfterNoAnswer() {
+      assert.ok(config.replacementScope === '333dec1611' && phase === 'bound');
+      await scoped();
+      await owner.evaluate('refreshAgent()');
+      await until(() => owner.evaluate('!agentSnapshot?.callbackReserved && !agentSnapshot?.work?.callbackAttemptId'),
+        'The original no-answer reservation released Agent capacity', 4000);
+      const toggle = '#toggle-availability';
+      const availability = () => owner.evaluate('document.querySelector("#availability-status")?.textContent');
+      if (await availability() === 'Available') {
+        await until(() => owner.visible(`${toggle}:enabled`), 'The exact Agent availability control is enabled', 3000);
+        await owner.press(toggle);
+      }
+      await until(async () => await availability() === 'Unavailable', 'The original Agent is unavailable before the callback is due', 3000);
+      phase = 'no-answer-closed';
+    }
+
     const completeAndNext = async (options = {}) => {
       const completion = await complete(options);
       const expectedNextInteractionId = await options.expectedNextInteractionId;
       return { ...completion, next: await next({ expectedNextInteractionId }) };
     };
     return { pauseReserve, releaseReserve, connectAfterPromotion, prepareIceOwner, readIceDiagnostic,
-      verifyMedia, end, complete, next, completeAndNext, close };
+      verifyMedia, end, complete, next, completeAndNext, callLater, callLaterFromDisposableWrap, unavailableAfterNoAnswer, close };
   } catch (error) {
     await close();
     throw error;

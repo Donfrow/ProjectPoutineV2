@@ -1,0 +1,76 @@
+{
+  "native": {
+    "at": "2026-12-23T16:53:05.380Z",
+    "mode": "native",
+    "image": "docker.io/projectpoutine-v2/voice@sha256:dbe3d8312690e73c5a8acc8d9fc777fb4ef34e54ff8de226604cb3dbac5ba236",
+    "isolated": true,
+    "uid": "0216dc7f-c2cb-40bd-9430-b882ddcca387",
+    "drill": false,
+    "checks": [
+      "private 9358 rejected 404",
+      "admission 1 <nil>",
+      "admission 2 <nil>",
+      "admission 3 <nil>",
+      "admission 4 <nil>",
+      "admission 5 <nil>",
+      "admission 6 <nil>",
+      "admission 7 <nil>",
+      "seven independent PCMU echoes",
+      "eighth rejected 503",
+      "confirmed BYE 1",
+      "confirmed BYE 2",
+      "confirmed BYE 3",
+      "confirmed BYE 4",
+      "confirmed BYE 5",
+      "confirmed BYE 6",
+      "confirmed BYE 7",
+      "recovery echo verified",
+      "zero channels"
+    ],
+    "fixture": {
+      "image": "docker.io/projectpoutine-v2/voice@sha256:dbe3d8312690e73c5a8acc8d9fc777fb4ef34e54ff8de226604cb3dbac5ba236",
+      "pod": "0216dc7f-c2cb-40bd-9430-b882ddcca387",
+      "probe": "57af26e0dd3ace0e3efa5820c4c58900ff8b8f7fd34f3091450f890658a14098",
+      "tests": [
+        "TestNativeCallbackStationBridgeQualification",
+        "TestNativeCallbackStationEndQualification",
+        "TestNativeCallbackStationNoAnswerQualification",
+        "TestCallbackReceiptSpool",
+        "TestNativeCallbackStationRingingCancelQualification"
+      ],
+      "channels": 0,
+      "passedSubtests": 50
+    }
+  },
+  "restart": {
+    "at": "2026-12-23T16:54:26.684Z",
+    "mode": "restart",
+    "image": "docker.io/projectpoutine-v2/voice@sha256:dbe3d8312690e73c5a8acc8d9fc777fb4ef34e54ff8de226604cb3dbac5ba236",
+    "isolated": true,
+    "uid": "a91bd46b-2b0c-4582-82d6-0fb0c54682a0",
+    "drill": true,
+    "checks": [
+      "private 9358 rejected 404",
+      "admission 1 <nil>",
+      "admission 2 <nil>",
+      "admission 3 <nil>",
+      "admission 4 <nil>",
+      "admission 5 <nil>",
+      "admission 6 <nil>",
+      "admission 7 <nil>",
+      "seven independent PCMU echoes",
+      "eighth rejected 503",
+      "confirmed BYE 1",
+      "confirmed BYE 2",
+      "confirmed BYE 3",
+      "confirmed BYE 4",
+      "confirmed BYE 5",
+      "confirmed BYE 6",
+      "confirmed BYE 7",
+      "recovery echo verified",
+      "zero channels"
+    ]
+  },
+  "isolatedTLS": "TestCallbackStationEnrollmentRotation passed. Same issuer with new client and server leaves. Old pins denied.",
+  "scope": "Separate protected switch trials. The switch restarted without an active call. No installed credential or deployment changes."
+}

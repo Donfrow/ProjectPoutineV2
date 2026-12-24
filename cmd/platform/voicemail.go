@@ -13,6 +13,7 @@ import (
 )
 
 func (app *application) voicemailRoutes(mux *http.ServeMux) {
+	app.returnRoutes(mux)
 	for _, role := range []string{"agent", "quality"} {
 		mux.HandleFunc("GET /api/"+role+"/voicemail/{id}/audio", app.authorized(role, app.voicemailAudio))
 	}

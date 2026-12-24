@@ -25,19 +25,21 @@ const (
 )
 
 type Event struct {
-	Version     int       `json:"version"`
-	Kind        string    `json:"kind"`
-	Binding     string    `json:"binding"`
-	Observation string    `json:"observation"`
-	Core        string    `json:"core,omitempty"`
-	Leg         string    `json:"leg,omitempty"`
-	At          time.Time `json:"at"`
-	Reason      string    `json:"reason,omitempty"`
-	Peer        string    `json:"peer,omitempty"`
-	TokenDigest string    `json:"tokenDigest,omitempty"`
-	Transfer    string    `json:"transfer,omitempty"`
-	Hold        string    `json:"hold,omitempty"`
-	Workflow    string    `json:"workflow,omitempty"`
+	ReturnIdentity string    `json:"returnIdentity,omitempty"`
+	Survey         string    `json:"survey,omitempty"`
+	Version        int       `json:"version"`
+	Kind           string    `json:"kind"`
+	Binding        string    `json:"binding"`
+	Observation    string    `json:"observation"`
+	Core           string    `json:"core,omitempty"`
+	Leg            string    `json:"leg,omitempty"`
+	At             time.Time `json:"at"`
+	Reason         string    `json:"reason,omitempty"`
+	Peer           string    `json:"peer,omitempty"`
+	TokenDigest    string    `json:"tokenDigest,omitempty"`
+	Transfer       string    `json:"transfer,omitempty"`
+	Hold           string    `json:"hold,omitempty"`
+	Workflow       string    `json:"workflow,omitempty"`
 }
 
 type Claim struct {
@@ -63,6 +65,7 @@ type BridgeCommand struct {
 }
 
 type EndCommand struct {
+	Survey        bool `json:"survey,omitempty"`
 	BridgeCommand `json:"bridge"`
 	Request       string `json:"request"`
 }
@@ -109,6 +112,12 @@ func IsUUID(id string) bool {
 }
 
 func (e Event) Valid() bool {
+	if e.ReturnIdentity != "" && (e.Kind != "park" || !IsUUID(e.ReturnIdentity)) {
+		return false
+	}
+	if e.Survey != "" && (e.Kind != "end" || (e.Survey != "1" && e.Survey != "2" && e.Survey != "timeout" && e.Survey != "abandoned" && e.Survey != "failed")) {
+		return false
+	}
 	if e.Version != Version || !IsUUID(e.Binding) || !IsUUID(e.Observation) || e.At.IsZero() {
 		return false
 	}

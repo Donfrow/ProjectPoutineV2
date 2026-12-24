@@ -57,8 +57,9 @@ function readPreflight(reply) {
     requireValue(typeof reply === 'string' && reply.length <= 16384 && /^\S.*\r?\n$/.test(reply),
         'Station registration preflight must return one bounded JSON line.');
     const fields = canonicalJSON(reply.replace(/\r?\n$/, ''), 16384, 'Invalid Station registration preflight.');
-    requireValue(exactFields(fields, ['plan', 'pins', 'nativePublicKey', 'postgresUID', 'system', 'oid',
-        'kubectl', 'kubeconfig', 'context', 'namespace']) && exactFields(fields.pins, leafKeys) &&
+    const names = ['plan', 'pins', 'nativePublicKey', 'postgresUID', 'system', 'oid', 'kubectl', 'kubeconfig', 'context', 'namespace'];
+    requireValue(exactFields(fields, names) || exactFields(fields, [...names, 'planDigest']), 'Invalid Station registration proof fields.');
+    requireValue(exactFields(fields.pins, leafKeys) &&
         leafKeys.every(key => match(fields.pins[key], digest)) && new Set(Object.values(fields.pins)).size === leafKeys.length &&
         match(fields.nativePublicKey, digest) && match(fields.postgresUID, uuid) &&
         match(fields.system, /^[1-9][0-9]{0,19}$/) && match(fields.oid, /^[1-9][0-9]{0,9}$/) &&
@@ -68,6 +69,12 @@ function readPreflight(reply) {
     const plan = canonicalJSON(fields.plan, 4096, 'The Station registration plan is invalid.');
     requireValue(plan && ['tenant', 'binding', 'queue', 'generation', 'voicePod', 'switchCore', 'adapterBoot', 'runtime']
         .every(key => match(plan[key], uuid)), 'The Station registration plan has an invalid scope.');
+    const candidate = require('./Callback333NoAnswerProfile.cjs').profileFor('tenant', plan.tenant);
+    const noAnswer = Boolean(candidate);
+    requireValue(noAnswer ? match(fields.planDigest, digest) && fields.postgresUID === candidate.postgresPod &&
+        plan.binding === candidate.binding && plan.queue === candidate.queue && plan.runtime === candidate.runtime &&
+        plan.generation === candidate.generation && plan.voicePod === candidate.podUID && plan.switchCore === candidate.acceptanceVoiceCore :
+        !Object.hasOwn(fields, 'planDigest'), 'The no-answer Station registration proof does not match its commissioned scope.');
     return { ...fields, scope: plan };
 }
 
@@ -138,7 +145,13 @@ SELECT '${prefix}|ready' WHERE SESSION_USER = 'v2_bootstrap' AND CURRENT_USER = 
 }
 
 function fastTransferRegistration(target) {
+    const noAnswer = require('./Callback333NoAnswerProfile.cjs').profileFor('tenant', target.scope?.tenant);
     return match(target.scope?.tenant, uuid) && (
+        (noAnswer && target.scope.tenant === noAnswer.tenant &&
+            target.scope.queue === noAnswer.queue && target.scope.binding === noAnswer.binding &&
+            target.scope.runtime === noAnswer.runtime && target.scope.voicePod === noAnswer.podUID && target.scope.switchCore === noAnswer.acceptanceVoiceCore) ||
+        [diagnosticImages.manual333, diagnosticImages.manual333Retry, diagnosticImages.manual333Next].some(profile =>
+            target.scope.tenant === profile.tenant && target.scope.queue === profile.queue && target.scope.binding === profile.binding) ||
         (diagnosticImages.thirteenthReplacement === '332dec13f9' && target.scope.tenant === diagnosticImages.thirteenthTenant) ||
         (diagnosticImages.fourteenthReplacement === '332dec13fa' && target.scope.tenant === diagnosticImages.fourteenthTenant) ||
         (diagnosticImages.fifteenthReplacement === '332dec13fb' && target.scope.tenant === diagnosticImages.fifteenthTenant) ||

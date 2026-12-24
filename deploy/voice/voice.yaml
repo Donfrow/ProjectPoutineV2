@@ -116,6 +116,20 @@ data:
             </condition>
           </extension>
         </context>
+        <context name="poutine-survey">
+          <extension name="private-resolution-survey">
+            <condition field="${poutine_voice_observer}" expression="^(v2-admission|v2-transfer-park)$" break="on-false"/>
+            <condition field="destination_number" expression="^9358$">
+              <action application="set" data="poutine_voice_observer=v2-survey"/>
+              <action application="sched_hangup" data="+15 ALLOTTED_TIMEOUT"/>
+              <action application="flush_dtmf"/>
+              <!-- PCMU, 8 kHz. Was your issue resolved? Press one for yes, or two for no. -->
+              <action application="play_and_get_digits" data="1 1 1 5000 # /opt/freeswitch/resolved.PCMU silence_stream://250 poutine_survey_answer ^[12]$"/>
+              <action application="set" data="poutine_survey_finished=true"/>
+              <action application="hangup" data="NORMAL_CLEARING"/>
+            </condition>
+          </extension>
+        </context>
       </section>
     </document>
 ---

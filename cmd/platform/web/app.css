@@ -298,6 +298,22 @@ tbody tr:last-child td { border-bottom: 0; }
   border-radius: .55rem;
 }
 .queue-grants legend { padding-inline: .2rem; font-weight: 650; }
+#callback-policy-editor details, #callback-choices, #agent-pauses {
+  min-width: 0;
+  padding: .6rem;
+  border: 1px solid var(--line);
+  border-radius: .5rem;
+}
+#admin-callbacks summary, #callback-choices summary, #agent-pauses summary, #supervisor-pauses summary {
+  cursor: pointer;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+#admin-callbacks details[open] summary, #callback-choices[open] summary,
+#agent-pauses[open] summary, #supervisor-pauses[open] summary { margin-bottom: .65rem; }
+#agent-pauses article, #supervisor-pauses article { overflow-wrap: anywhere; white-space: pre-wrap; }
+#callback-policy-editor .actions { align-items: center; margin: .3rem 0; }
+#callback-policy-editor .queue-option { margin-right: auto; }
 .queue-option {
   display: flex;
   min-height: 2.35rem;

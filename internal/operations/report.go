@@ -26,6 +26,9 @@ type QueueReport struct {
 }
 
 type Report struct {
+	AcceptedLegs       int64         `json:"acceptedLegs"`
+	Reviews            *ReviewCohort `json:"reviews"`
+	Version            string        `json:"metricVersion"`
 	From               time.Time     `json:"from"`
 	To                 time.Time     `json:"to"`
 	AsOf               time.Time     `json:"asOf"`
@@ -63,8 +66,20 @@ func (s *Store) Report(ctx context.Context, tenant string, from, to time.Time) (
 	if from.IsZero() || !to.After(from) || to.Sub(from) > 31*24*time.Hour {
 		return Report{}, ErrInput
 	}
+	return s.report(ctx, tenant, from, to)
+}
+
+func (s *Store) ReportDates(ctx context.Context, tenant, first, last, zone string) (Report, error) {
+	from, to, err := CivilRange(first, last, zone)
+	if err != nil {
+		return Report{}, err
+	}
+	return s.report(ctx, tenant, from, to)
+}
+
+func (s *Store) report(ctx context.Context, tenant string, from, to time.Time) (Report, error) {
 	return tenantTx(ctx, s.reportingDB, tenant, true, func(tx *sql.Tx) (Report, error) {
-		out := Report{From: from.UTC(), To: to.UTC()}
+		out := Report{From: from.UTC(), To: to.UTC(), Version: "3.44.1"}
 		var received sql.NullTime
 		start, end := ceilingMicrosecond(from), ceilingMicrosecond(to)
 		err := tx.QueryRowContext(ctx, reportQuery, tenant, start, end).Scan(
@@ -87,6 +102,20 @@ func (s *Store) Report(ctx context.Context, tenant string, from, to time.Time) (
 			return Report{}, err
 		}
 		out.QueueVisits = out.Entered + out.TransferArrivals
+		// Count pickup events by their immutable task/revision key independently
+		// of optional review multiplicity and the queue display cap.
+		var available bool
+		if err = tx.QueryRowContext(ctx, `SELECT count(*),to_regclass('v2_history.review_facts') IS NOT NULL
+		 FROM v2_history.events WHERE tenant_id=$1 AND occurred_at>=$2 AND occurred_at<$3
+		 AND kind IN ('offer.accepted','interaction.voice_bridged')`, tenant, start, end).Scan(&out.AcceptedLegs, &available); err != nil {
+			return Report{}, err
+		}
+		if available {
+			out.Reviews = &ReviewCohort{}
+			if err = tx.QueryRowContext(ctx, reviewQuery, tenant, start, end).Scan(&out.Reviews.Segments, &out.Reviews.Submitted, &out.Reviews.Average); err != nil {
+				return Report{}, err
+			}
+		}
 		out.AsOf = out.AsOf.UTC()
 		if received.Valid {
 			instant := received.Time.UTC()

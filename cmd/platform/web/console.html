@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>System Admin · Project Poutine</title>
+<link rel="stylesheet" href="/assets/app.css">
+<link rel="stylesheet" href="/assets/console.css">
+<script defer src="/assets/consoletenants.js"></script>
+<script defer src="/assets/consoleswitch.js"></script>
+<script defer src="/assets/consoletelecom.js"></script>
+<script defer src="/assets/consoleusers.js"></script>
+<script defer src="/assets/console.js"></script>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+<div class="shell">
+<aside class="rail">
+<div class="brand"><span class="brand-mark">P</span><div><strong>Project Poutine</strong><span>System Admin</span></div></div>
+<button id="menu-toggle" aria-expanded="false" aria-controls="navigation" hidden>Menu</button>
+<div id="scope" hidden></div>
+<nav id="navigation" aria-label="System Admin"></nav>
+<button id="signout" hidden>Sign out</button>
+</aside>
+<main id="main" tabindex="-1">
+<header class="topbar"><span id="context-label">System Admin</span><span class="account" id="account-label">Local installation</span></header>
+<div class="content">
+<div id="notice" role="status" aria-live="polite" hidden></div>
+<section class="welcome" id="welcome" hidden>
+<div class="intro"><h1>System Admin sign-in</h1><p>Sign in with your platform administrator account.</p></div>
+<form class="panel form-stack" id="operator-login" method="post">
+<label>Username<input name="username" autocomplete="username" autocapitalize="none" required></label>
+<label>Password<input type="password" name="password" autocomplete="current-password" required></label>
+<button type="submit">Sign in</button>
+</form>
+</section>
+<section id="system" hidden>
+<div class="page-heading"><div><h1 id="title"></h1><p id="subtitle"></p></div><button type="button" id="system-refresh" class="secondary">Refresh</button></div>
+<div id="workspace"></div>
+</section>
+</div>
+</main>
+</div>
+<template id="provision-template">
+<form id="provision" class="panel form-stack" method="post">
+<h2>Tenant details</h2>
+<div class="columns"><label>Tenant name<input name="name" maxlength="120" required></label>
+<label>Login slug<input name="slug" minlength="3" maxlength="40" placeholder="acme" required autocomplete="off"><span class="hint">Use lowercase letters, numbers and internal hyphens.</span></label></div>
+<h2>First tenant administrator</h2>
+<div class="columns"><label>Administrator name<input name="displayName" required></label>
+<label>Email<input type="email" name="email" required></label></div>
+<label>Temporary credentials for tenant access<input name="password" type="password" minlength="12" autocomplete="new-password" required><span class="hint">At least 12 characters. Share privately.</span></label>
+<div class="actions"><button type="submit">Create tenant</button><button type="button" class="secondary" id="cancel-create">Cancel</button></div>
+</form>
+</template>
+<template id="password-template">
+<form class="panel form-stack" id="system-change-password" method="post">
+<label>Current password<input name="currentPassword" type="password" autocomplete="current-password" required></label>
+<label>New password<input name="newPassword" type="password" autocomplete="new-password" minlength="12" required></label>
+<label>Confirm password<input name="confirm" type="password" autocomplete="new-password" required></label>
+<button type="submit">Change password</button>
+</form>
+</template>
+<dialog id="tenant-picker" aria-labelledby="picker-title">
+<div class="page-heading"><h2 id="picker-title">Choose a tenant</h2><button type="button" class="secondary" id="picker-close">Close</button></div>
+<label>Search by name or login slug<input type="search" id="picker-search" autocomplete="off" placeholder="Find a tenant"></label>
+<p class="hint" id="picker-count" role="status"></p>
+<div id="picker-list"></div>
+</dialog>
+</body></html>

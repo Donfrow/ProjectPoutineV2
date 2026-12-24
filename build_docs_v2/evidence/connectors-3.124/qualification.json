@@ -1,0 +1,390 @@
+{
+    "scope":  "Local synthetic service process replacement, Docker desktop-linux, network none",
+    "before":  {
+                   "at":  "2026-12-22T23:42:54.458Z",
+                   "context":  "k3d-projectpoutine-v2-dev",
+                   "host":  {
+                                "deployments":  {
+                                                    "count":  7,
+                                                    "sha256":  "2e3e61db773dddad3367f1f640d830075c2be6a5754e12b88400ab5171afec21"
+                                                },
+                                "statefulSets":  {
+                                                     "count":  3,
+                                                     "sha256":  "47b4db3afdf94e4b6c8d06e32bdf28904d7bfdb6dfd31e74d7f580c3aab57f4b"
+                                                 },
+                                "readyPods":  10,
+                                "containers":  {
+                                                   "count":  42,
+                                                   "sha256":  "e8339ec208d7f7bcc686f9512abf2f8c3efc81f3d35d07d67d914e86590fb801"
+                                               },
+                                "restarts":  1,
+                                "claims":  {
+                                               "count":  227,
+                                               "sha256":  "df7a5ca9888ef1c30d046180828137c53e4dc205c951e0e601b7c9843f74414d"
+                                           },
+                                "otherContainers":  {
+                                                        "count":  19,
+                                                        "sha256":  "da2a171ad1c1a7443c54dfc913552f5c1674b5cfb198fc9ef763b6972d25cb67"
+                                                    },
+                                "voice":  {
+                                              "healthy":  true,
+                                              "enabled":  false,
+                                              "mediaEnabled":  false,
+                                              "observing":  false,
+                                              "pending":  0,
+                                              "channels":  0
+                                          }
+                            },
+                   "archive":  "83|1ec9c8ddc2bda81406d046bd8bbff6034ae2759164f68a02a53fbc0480c58d0d",
+                   "counts":  "1|0|0|0|4|0|0|2",
+                   "jointRelease":  "ee9e06510eef889d5e0ec2e7bf699929c6b446e156ad566dfd7592961fbc8762",
+                   "backup":  "5629f49412fbe1c31569e9ada44f2e8162d123516fbe6b76d6eee0b9d8eaa130",
+                   "image":  "docker.io/projectpoutine-v2/platform@sha256:050221177eaaaaf2903e4f2e4a26d5e69a7c4f0bb437c6c63a7d5180e2d2726b",
+                   "pod":  "060e551e-4b86-476e-b954-e4dbf40ce354",
+                   "claim":  "6f6d78a3-218a-402d-a583-fd367fadea15",
+                   "health":  [
+                                  204,
+                                  204
+                              ],
+                   "providers":  0,
+                   "hostedApproval":  false
+               },
+    "release":  {
+                    "release":  "3c9e520164454f958d7b3555c7ea50983df1db87d8ecd38bfc30b873d70c7fc8",
+                    "schema":  "a4d49e7637410c400752d22b94caaf61fd9c5daec94d0dcd569b78068dd71c13",
+                    "launcher":  "c792c7042a8b9d5ca84790d3a1e3999d10637c62bc0ec72d5f45e35110b814fa",
+                    "container":  "2ec79738f3f3a469b50ca0135363944b1d5d88e743ab0bdfb59ce1a17bfd1082",
+                    "candidate":  {
+                                      "start":  {
+                                                    "connectors":  [
+                                                                       "ready",
+                                                                       "ready",
+                                                                       "ready"
+                                                                   ],
+                                                    "instance":  "b9ac7baf0dfddb5fb85c3057c28e08d0",
+                                                    "ready":  true
+                                                },
+                                      "negativeProbes":  true,
+                                      "before":  [
+                                                     {
+                                                         "tenant":  "alpha",
+                                                         "task":  "f47b7f23-02a9-448d-a725-fec464621133",
+                                                         "state":  "active"
+                                                     },
+                                                     {
+                                                         "tenant":  "beta",
+                                                         "task":  "481d181f-1f2c-43db-a808-06e26b6c9788",
+                                                         "state":  "active"
+                                                     },
+                                                     {
+                                                         "tenant":  "mail",
+                                                         "task":  "fa70bb57-b0b9-44c1-be14-695642b54e25",
+                                                         "state":  "active"
+                                                     }
+                                                 ],
+                                      "mail":  {
+                                                   "messageHash":  "aa8d33d052d8f60769d1e9d232e651928caaa3025e5e24ed3bc4c5a945c7a287",
+                                                   "status":  "unknown",
+                                                   "task":  "fa70bb57-b0b9-44c1-be14-695642b54e25"
+                                               },
+                                      "replacement":  {
+                                                          "previous":  "b9ac7baf0dfddb5fb85c3057c28e08d0",
+                                                          "instance":  "465a03da0ecb719f6ba6b7057fe82b9f",
+                                                          "ready":  true
+                                                      },
+                                      "replayPreserved":  true,
+                                      "sent":  {
+                                                   "messageHash":  "aa8d33d052d8f60769d1e9d232e651928caaa3025e5e24ed3bc4c5a945c7a287",
+                                                   "status":  "sent",
+                                                   "task":  "fa70bb57-b0b9-44c1-be14-695642b54e25"
+                                               },
+                                      "effects":  {
+                                                      "fetched":  1,
+                                                      "sent":  1
+                                                  },
+                                      "end":  [
+                                                  {
+                                                      "tenant":  "alpha",
+                                                      "task":  "f47b7f23-02a9-448d-a725-fec464621133",
+                                                      "state":  "completed"
+                                                  },
+                                                  {
+                                                      "tenant":  "beta",
+                                                      "task":  "481d181f-1f2c-43db-a808-06e26b6c9788",
+                                                      "state":  "completed"
+                                                  },
+                                                  {
+                                                      "tenant":  "mail",
+                                                      "task":  "fa70bb57-b0b9-44c1-be14-695642b54e25",
+                                                      "state":  "active"
+                                                  }
+                                              ],
+                                      "at":  "2026-12-22T23:48:15.139Z"
+                                  },
+                    "installed":  {
+                                      "start":  {
+                                                    "connectors":  [
+                                                                       "ready",
+                                                                       "ready",
+                                                                       "ready"
+                                                                   ],
+                                                    "instance":  "a70b7c8c1de96c0049b3bb41fa7146c1",
+                                                    "ready":  true
+                                                },
+                                      "negativeProbes":  true,
+                                      "before":  [
+                                                     {
+                                                         "tenant":  "alpha",
+                                                         "task":  "f77523cc-c859-4691-94af-68bfea48e3a1",
+                                                         "state":  "active"
+                                                     },
+                                                     {
+                                                         "tenant":  "beta",
+                                                         "task":  "47068502-27a5-4bca-94ad-47e1e622e26c",
+                                                         "state":  "active"
+                                                     },
+                                                     {
+                                                         "tenant":  "mail",
+                                                         "task":  "bebbbf05-837a-43ad-8edb-e0f83f588a89",
+                                                         "state":  "active"
+                                                     }
+                                                 ],
+                                      "mail":  {
+                                                   "messageHash":  "3487f15e6bb3f5a7aaa5f45e7efab2738d41b9880a02eeaa181a5bcc1289a0a6",
+                                                   "status":  "unknown",
+                                                   "task":  "bebbbf05-837a-43ad-8edb-e0f83f588a89"
+                                               },
+                                      "replacement":  {
+                                                          "previous":  "a70b7c8c1de96c0049b3bb41fa7146c1",
+                                                          "instance":  "0ad5e4308b0fbd099d7c780bacc67e75",
+                                                          "ready":  true
+                                                      },
+                                      "replayPreserved":  true,
+                                      "sent":  {
+                                                   "messageHash":  "3487f15e6bb3f5a7aaa5f45e7efab2738d41b9880a02eeaa181a5bcc1289a0a6",
+                                                   "status":  "sent",
+                                                   "task":  "bebbbf05-837a-43ad-8edb-e0f83f588a89"
+                                               },
+                                      "effects":  {
+                                                      "fetched":  1,
+                                                      "sent":  1
+                                                  },
+                                      "end":  [
+                                                  {
+                                                      "tenant":  "alpha",
+                                                      "task":  "f77523cc-c859-4691-94af-68bfea48e3a1",
+                                                      "state":  "completed"
+                                                  },
+                                                  {
+                                                      "tenant":  "beta",
+                                                      "task":  "47068502-27a5-4bca-94ad-47e1e622e26c",
+                                                      "state":  "completed"
+                                                  },
+                                                  {
+                                                      "tenant":  "mail",
+                                                      "task":  "bebbbf05-837a-43ad-8edb-e0f83f588a89",
+                                                      "state":  "active"
+                                                  }
+                                              ],
+                                      "at":  "2026-12-22T23:48:35.853Z"
+                                  }
+                },
+    "independent":  {
+                        "start":  {
+                                      "connectors":  [
+                                                         "ready",
+                                                         "ready",
+                                                         "ready"
+                                                     ],
+                                      "instance":  "0ad5e4308b0fbd099d7c780bacc67e75",
+                                      "ready":  true
+                                  },
+                        "initial":  {
+                                        "fetched":  1,
+                                        "sent":  1
+                                    },
+                        "before":  [
+                                       {
+                                           "tenant":  "alpha",
+                                           "task":  "f77523cc-c859-4691-94af-68bfea48e3a1",
+                                           "state":  "completed"
+                                       },
+                                       {
+                                           "tenant":  "beta",
+                                           "task":  "47068502-27a5-4bca-94ad-47e1e622e26c",
+                                           "state":  "completed"
+                                       },
+                                       {
+                                           "tenant":  "mail",
+                                           "task":  "bebbbf05-837a-43ad-8edb-e0f83f588a89",
+                                           "state":  "active"
+                                       }
+                                   ],
+                        "reject":  {
+                                       "id":  "qa124",
+                                       "rejected":  true
+                                   },
+                        "submit":  {
+                                       "id":  "qa124",
+                                       "replay":  false
+                                   },
+                        "accept":  {
+                                       "finished":  false,
+                                       "tasks":  [
+                                                     "c4eb63d6-f8f3-4046-b5a0-69067e580f9d",
+                                                     "5893867c-cf19-4629-b3f4-26050030ce64"
+                                                 ]
+                                   },
+                        "unknown":  {
+                                        "messageHash":  "34802f2efb3ec19e9e167227dc15e486b9a15efdce062dc488e668d81b9889cd",
+                                        "status":  "unknown",
+                                        "task":  "bebbbf05-837a-43ad-8edb-e0f83f588a89"
+                                    },
+                        "replacement":  {
+                                            "previous":  "0ad5e4308b0fbd099d7c780bacc67e75",
+                                            "instance":  "51c7fb2648ceb030d80323505ab062cc",
+                                            "ready":  true
+                                        },
+                        "replay":  {
+                                       "id":  "qa124",
+                                       "replay":  true
+                                   },
+                        "resume":  {
+                                       "finished":  false,
+                                       "tasks":  [
+                                                     "c4eb63d6-f8f3-4046-b5a0-69067e580f9d",
+                                                     "5893867c-cf19-4629-b3f4-26050030ce64"
+                                                 ]
+                                   },
+                        "pending":  {
+                                        "messageHash":  "34802f2efb3ec19e9e167227dc15e486b9a15efdce062dc488e668d81b9889cd",
+                                        "status":  "unknown",
+                                        "task":  "bebbbf05-837a-43ad-8edb-e0f83f588a89"
+                                    },
+                        "invalidReceiptRefused":  true,
+                        "reconciled":  {
+                                           "messageHash":  "34802f2efb3ec19e9e167227dc15e486b9a15efdce062dc488e668d81b9889cd",
+                                           "status":  "sent",
+                                           "task":  "bebbbf05-837a-43ad-8edb-e0f83f588a89"
+                                       },
+                        "confirmation":  {
+                                             "messageHash":  "34802f2efb3ec19e9e167227dc15e486b9a15efdce062dc488e668d81b9889cd",
+                                             "status":  "sent",
+                                             "task":  "bebbbf05-837a-43ad-8edb-e0f83f588a89"
+                                         },
+                        "final":  {
+                                      "fetched":  1,
+                                      "sent":  2
+                                  },
+                        "finish":  {
+                                       "finished":  true,
+                                       "tasks":  [
+                                                     "c4eb63d6-f8f3-4046-b5a0-69067e580f9d",
+                                                     "5893867c-cf19-4629-b3f4-26050030ce64"
+                                                 ]
+                                   },
+                        "after":  [
+                                      {
+                                          "tenant":  "alpha",
+                                          "task":  "c4eb63d6-f8f3-4046-b5a0-69067e580f9d",
+                                          "state":  "completed"
+                                      },
+                                      {
+                                          "tenant":  "alpha",
+                                          "task":  "f77523cc-c859-4691-94af-68bfea48e3a1",
+                                          "state":  "completed"
+                                      },
+                                      {
+                                          "tenant":  "beta",
+                                          "task":  "47068502-27a5-4bca-94ad-47e1e622e26c",
+                                          "state":  "completed"
+                                      },
+                                      {
+                                          "tenant":  "beta",
+                                          "task":  "5893867c-cf19-4629-b3f4-26050030ce64",
+                                          "state":  "completed"
+                                      },
+                                      {
+                                          "tenant":  "mail",
+                                          "task":  "bebbbf05-837a-43ad-8edb-e0f83f588a89",
+                                          "state":  "active"
+                                      }
+                                  ],
+                        "status":  {
+                                       "connectors":  [
+                                                          "ready",
+                                                          "ready",
+                                                          "ready"
+                                                      ],
+                                       "instance":  "51c7fb2648ceb030d80323505ab062cc",
+                                       "ready":  true
+                                   },
+                        "verified":  true,
+                        "at":  "2026-12-22T23:49:28.113Z"
+                    },
+    "after":  {
+                  "at":  "2026-12-22T23:49:46.378Z",
+                  "context":  "k3d-projectpoutine-v2-dev",
+                  "host":  {
+                               "deployments":  {
+                                                   "count":  7,
+                                                   "sha256":  "2e3e61db773dddad3367f1f640d830075c2be6a5754e12b88400ab5171afec21"
+                                               },
+                               "statefulSets":  {
+                                                    "count":  3,
+                                                    "sha256":  "47b4db3afdf94e4b6c8d06e32bdf28904d7bfdb6dfd31e74d7f580c3aab57f4b"
+                                                },
+                               "readyPods":  10,
+                               "containers":  {
+                                                  "count":  42,
+                                                  "sha256":  "e8339ec208d7f7bcc686f9512abf2f8c3efc81f3d35d07d67d914e86590fb801"
+                                              },
+                               "restarts":  1,
+                               "claims":  {
+                                              "count":  227,
+                                              "sha256":  "df7a5ca9888ef1c30d046180828137c53e4dc205c951e0e601b7c9843f74414d"
+                                          },
+                               "otherContainers":  {
+                                                       "count":  20,
+                                                       "sha256":  "fd1720f7a38dbc0f0c62d09f085e5e2f6d7988a70e218847b6508929ec484cfe"
+                                                   },
+                               "voice":  {
+                                             "healthy":  true,
+                                             "enabled":  false,
+                                             "mediaEnabled":  false,
+                                             "observing":  false,
+                                             "pending":  0,
+                                             "channels":  0
+                                         }
+                           },
+                  "archive":  "83|1ec9c8ddc2bda81406d046bd8bbff6034ae2759164f68a02a53fbc0480c58d0d",
+                  "counts":  "1|0|0|0|4|0|0|2",
+                  "jointRelease":  "ee9e06510eef889d5e0ec2e7bf699929c6b446e156ad566dfd7592961fbc8762",
+                  "backup":  "5629f49412fbe1c31569e9ada44f2e8162d123516fbe6b76d6eee0b9d8eaa130",
+                  "image":  "docker.io/projectpoutine-v2/platform@sha256:050221177eaaaaf2903e4f2e4a26d5e69a7c4f0bb437c6c63a7d5180e2d2726b",
+                  "pod":  "060e551e-4b86-476e-b954-e4dbf40ce354",
+                  "claim":  "6f6d78a3-218a-402d-a583-fd367fadea15",
+                  "health":  [
+                                 204,
+                                 204
+                             ],
+                  "providers":  0,
+                  "hostedApproval":  false
+              },
+    "otherContainersExcludingInstalledLab":  {
+                                                 "count":  19,
+                                                 "sha256":  "da2a171ad1c1a7443c54dfc913552f5c1674b5cfb198fc9ef763b6972d25cb67"
+                                             },
+    "automated":  {
+                      "taggedGoVet":  "passed",
+                      "goTestPassed":  [
+                                           "cmd/platform",
+                                           "internal/mailbox",
+                                           "internal/customapi",
+                                           "internal/identity",
+                                           "internal/routing"
+                                       ],
+                      "linuxProductionBuild":  "passed",
+                      "nodeTestsPassed":  2
+                  }
+}

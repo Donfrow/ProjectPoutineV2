@@ -45,6 +45,7 @@ type callbackStationPlan struct {
 	TokenDigest    string    `json:"tokenDigest"`
 	Deadline       time.Time `json:"deadline"`
 	ConnectedLease bool      `json:"connectedLease,omitempty"`
+	SwitchCore     string    `json:"switchCore,omitempty"`
 }
 
 func (plan callbackStationPlan) scope() voicewire.CallbackBrowserLinkScope {
@@ -68,29 +69,94 @@ func runCallbackStation(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	noAnswerClose, err := callbackStationNoAnswerMode(os.Getenv("V2_CALLBACK_STATION_NO_ANSWER_CLOSE"), plan)
+	if err != nil {
+		return err
+	}
+	return runStationMedia(ctx, plan, noAnswerClose, false)
+}
+
+func runPrivateStation(ctx context.Context) error {
+	scope := voicewire.PrivatePlanRequest{Tenant: os.Getenv("V2_CALLBACK_PRIVATE_TENANT"), Runtime: os.Getenv("V2_CALLBACK_PRIVATE_RUNTIME")}
+	if os.Geteuid() != callbackStationActorUID || !voicewire.IsUUID(scope.Tenant) || !voicewire.IsUUID(scope.Runtime) || os.Getenv("V2_CALLBACK_STATION_NO_ANSWER_CLOSE") != "" {
+		return errors.New("private browser station scope is invalid")
+	}
+	client, err := stationClient(true)
+	if err != nil {
+		return err
+	}
+	defer client.CloseIdleConnections()
+	failures := 0
+	tick := time.NewTicker(voicewire.PlanPollDelay(0))
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-tick.C:
+		}
+		var result voicewire.PrivateBrowserPlan
+		status, e := postCallbackStationLink(ctx, client, voicewire.PrivateBrowserPlanPath, scope, &result)
+		if errors.Is(e, voicewire.ErrPlanUnavailable) || voicewire.PlanUnavailable(status) {
+			failures = min(failures+1, 5)
+			tick.Reset(voicewire.PlanPollDelay(failures))
+			continue
+		}
+		if failures > 0 {
+			failures = 0
+			tick.Reset(voicewire.PlanPollDelay(0))
+		}
+		if e == nil && status == http.StatusNoContent {
+			continue
+		}
+		s := result.Browser
+		if e != nil || status != http.StatusOK || !s.Valid() || s.Tenant != scope.Tenant || s.Runtime != scope.Runtime || !callbackStationToken(result.Digest) || !callbackStationClock(result.Deadline) {
+			return errors.New("private browser station poll failed")
+		}
+		plan := callbackStationPlan{Tenant: s.Tenant, Attempt: s.Attempt, Runtime: s.Runtime, Request: s.Request, Grant: s.Grant, AdapterBoot: s.AdapterBoot, Revision: s.Revision, Nonce: s.Grant, TokenDigest: result.Digest, Deadline: result.Deadline, ConnectedLease: true}
+		if runStationMedia(ctx, plan, false, true) != nil {
+			return errors.New("private browser station stopped")
+		}
+	}
+}
+
+func runStationMedia(ctx context.Context, plan callbackStationPlan, noAnswerClose, private bool) error {
 	now := time.Now()
 	remaining := plan.Deadline.Sub(now)
 	if remaining <= 0 || remaining > 30*time.Second {
 		return errors.New("protected callback browser media setup window is invalid")
 	}
-	ctx, stop := context.WithDeadline(ctx, now.Add(remaining))
+	extended := private && plan.ConnectedLease && os.Getenv("V2_CALLBACK_CONNECTED_V2") == "true"
+	horizon := now.Add(remaining)
+	if extended {
+		horizon = horizon.Add(15 * time.Minute)
+	}
+	lifetime, stop := context.WithDeadline(ctx, horizon)
 	defer stop()
+	// Setup, including peer negotiation and the SIP ACK, never borrows connected time.
+	ctx, stopAdmission := context.WithDeadline(lifetime, now.Add(remaining))
+	defer stopAdmission()
 	client, err := callbackStationLinkClient()
 	if err != nil {
 		return err
 	}
 	defer client.CloseIdleConnections()
-	mediaReporter, err := stationrelay.NewPhysicalPickupMediaReporter(stationrelay.PhysicalPickupStationMedia, os.Stdout)
-	if err != nil {
-		return err
+	var mediaReporter *stationrelay.PhysicalPickupMediaReporter
+	if !noAnswerClose && !private {
+		mediaReporter, err = stationrelay.NewPhysicalPickupMediaReporter(stationrelay.PhysicalPickupStationMedia, os.Stdout)
+		if err != nil {
+			return err
+		}
 	}
-	api, closeListener, err := newPeerAPI()
+	api, closeListener, err := peerAPI(private)
 	if err != nil {
 		return err
 	}
 	defer closeListener()
-	if _, err := fmt.Printf("STATION_BROWSER_ADAPTER_LISTENING %s\n", plan.Nonce); err != nil {
-		return err
+	if !private {
+		if _, err := fmt.Printf("STATION_BROWSER_ADAPTER_LISTENING %s\n", plan.Nonce); err != nil {
+			return err
+		}
 	}
 	scope := plan.scope()
 	offer, err := checkoutCallbackBrowser(ctx, client, scope, plan.Deadline)
@@ -98,11 +164,12 @@ func runCallbackStation(ctx context.Context) error {
 		return err
 	}
 	media := new(stationMedia)
-	peer, err := newBrowserPeer(ctx, api, media)
+	peer, err := newBrowserPeer(lifetime, api, media)
 	if err != nil {
 		return errors.New("protected callback browser peer could not be created")
 	}
 	defer peer.close()
+	peer.private = private
 	peer.pc.OnConnectionStateChange(func(state webrtc.PeerConnectionState) {
 		if mediaReporter != nil {
 			fmt.Printf("STATION_BROWSER_ADAPTER_PEER %s %s\n", plan.Nonce, state)
@@ -112,7 +179,7 @@ func runCallbackStation(ctx context.Context) error {
 			stop()
 		}
 	})
-	answer := negotiate(ctx, peer.pc, offer.Offer)
+	answer := negotiateStation(ctx, peer.pc, offer.Offer, private)
 	if answer == "" {
 		return errors.New("protected callback browser answer was not negotiated")
 	}
@@ -120,7 +187,7 @@ func runCallbackStation(ctx context.Context) error {
 	if status, err := postCallbackStationLink(ctx, client, voicewire.CallbackBrowserLinkAnswer, answerRequest, nil); err != nil || status != http.StatusNoContent {
 		return errors.New("protected callback browser answer was not acknowledged")
 	}
-	if !waitReady(ctx, peer.pc, peer.sender) || !peer.ready() || ctx.Err() != nil {
+	if !waitForBrowserPeer(ctx, peer.ready, func() bool { return peerStopped(peer.pc) }, nil) || !peer.ready() || ctx.Err() != nil {
 		return errors.New("protected callback browser did not select its exact ICE TCP pair")
 	}
 	rtp, err := net.ListenUDP("udp4", localAddress(protectedCallbackRTPPort))
@@ -139,9 +206,11 @@ func runCallbackStation(ctx context.Context) error {
 	if !peer.ready() || setup.Err() != nil {
 		return errors.New("protected callback browser lost ICE before handoff")
 	}
-	if _, err := fmt.Printf("STATION_BROWSER_ADAPTER_READY %s %s %s %d %d\n", plan.Nonce, plan.Attempt, plan.AdapterBoot,
-		plan.Deadline.UnixMicro(), ready.ReadyUntil.UnixMicro()); err != nil {
-		return err
+	if !private {
+		if _, err := fmt.Printf("STATION_BROWSER_ADAPTER_READY %s %s %s %d %d\n", plan.Nonce, plan.Attempt, plan.AdapterBoot,
+			plan.Deadline.UnixMicro(), ready.ReadyUntil.UnixMicro()); err != nil {
+			return err
+		}
 	}
 	capability, err := stationrelay.ReadHandoff(setup, plan.handoff())
 	if err != nil {
@@ -162,7 +231,9 @@ func runCallbackStation(ctx context.Context) error {
 		return errors.New("protected callback browser could not open its fixed SIP dialog")
 	}
 	defer dialog.CloseProtectedStation()
-	defer dialog.Cleanup(ctx)
+	if !noAnswerClose {
+		defer dialog.Cleanup(lifetime)
+	}
 	if !peer.ready() || setup.Err() != nil || !ready.ReadyUntil.After(time.Now()) {
 		return errors.New("protected callback browser setup closed before SIP INVITE")
 	}
@@ -171,8 +242,13 @@ func runCallbackStation(ctx context.Context) error {
 	if err != nil || !peer.ready() || ctx.Err() != nil {
 		return errors.New("protected callback browser did not verify its exact SIP INVITE and ACK")
 	}
-	if _, err := fmt.Printf("STATION_BROWSER_ADAPTER_ESTABLISHED %s\n", plan.Nonce); err != nil {
-		return err
+	if !private {
+		if _, err := fmt.Printf("STATION_BROWSER_ADAPTER_ESTABLISHED %s\n", plan.Nonce); err != nil {
+			return err
+		}
+	}
+	if noAnswerClose {
+		return runCallbackStationNoAnswerClose(ctx, dialog, os.Stdin, os.Stdout, plan, peer.ready)
 	}
 	var heartbeat *callbackStationOwnerLease
 	if mediaReporter != nil || plan.ConnectedLease {
@@ -180,8 +256,19 @@ func runCallbackStation(ctx context.Context) error {
 			phase:   newCallbackStationMediaPhase(time.Now(), plan.Deadline, ready.ReadyUntil, plan.ConnectedLease),
 			pending: make(chan struct{}, 1)}
 	}
-	if err := runProtectedCallbackAudio(ctx, dialog, rtp, port, peer, media, plan, ready.ReadyUntil, mediaReporter, heartbeat); err != nil {
+	if private {
+		plan.Nonce = "private"
+		heartbeat.nonce = "private"
+		heartbeat.phase.allowExtended = extended
+		if extended {
+			heartbeat.phase.sampled = now
+		}
+	}
+	if err := runProtectedCallbackAudio(lifetime, dialog, rtp, port, peer, media, plan, ready.ReadyUntil, mediaReporter, heartbeat); err != nil {
 		return err
+	}
+	if private {
+		return nil
 	}
 	_, err = fmt.Printf("STATION_BROWSER_ADAPTER_CLOSED %s\n", plan.Nonce)
 	return err
@@ -193,13 +280,17 @@ func runProtectedCallbackAudio(ctx context.Context, dialog *localsip.Dialog, rtp
 	if plan.ConnectedLease {
 		sipDeadline = plan.Deadline
 	}
+	extended := heartbeat != nil && heartbeat.phase != nil && heartbeat.phase.allowExtended
+	if extended {
+		sipDeadline = heartbeat.phase.ceiling()
+	}
 	callDeadline := sipDeadline
 	sip := ctx
 	if heartbeat != nil && !plan.ConnectedLease && readyUntil.Before(callDeadline) {
 		callDeadline = readyUntil
 	}
 	if heartbeat != nil {
-		if plan.Deadline.Before(sipDeadline) {
+		if !extended && plan.Deadline.Before(sipDeadline) {
 			sipDeadline = plan.Deadline
 		}
 		// Exact switch BYE can arrive after media authority closes. Keep only
@@ -267,10 +358,14 @@ func runProtectedCallbackAudio(ctx context.Context, dialog *localsip.Dialog, rtp
 		<-sent
 		<-received
 	}()
-	if heartbeat == nil {
+	if heartbeat == nil || extended {
 		sip = call
 	}
-	err := dialog.AwaitRemoteBye(sip)
+	await := dialog.AwaitRemoteBye
+	if extended {
+		await = dialog.AwaitPrivateConnectedBye
+	}
+	err := await(sip)
 	stop()
 	closed := err == nil
 	if err != nil {
@@ -436,9 +531,15 @@ func postCallbackStationLink(ctx context.Context, client *http.Client, path stri
 	req.Header.Set("Content-Type", "application/json")
 	res, err := client.Do(req)
 	if err != nil {
+		if path == voicewire.PrivateBrowserPlanPath {
+			return 0, voicewire.ErrPlanUnavailable
+		}
 		return 0, errors.New("private callback browser request was not acknowledged")
 	}
 	defer res.Body.Close()
+	if path == voicewire.PrivateBrowserPlanPath && voicewire.PlanUnavailable(res.StatusCode) {
+		return res.StatusCode, voicewire.ErrPlanUnavailable
+	}
 	data, err := io.ReadAll(io.LimitReader(res.Body, maxSignalBytes+1))
 	if err != nil || len(data) > maxSignalBytes || ctx.Err() != nil || res.TLS == nil ||
 		res.TLS.Version != tls.VersionTLS13 || res.TLS.ServerName != voicewire.ServerName || len(res.TLS.VerifiedChains) == 0 ||
@@ -486,6 +587,10 @@ func readCallbackStationPlan() (callbackStationPlan, error) {
 }
 
 func callbackStationLinkClient() (*http.Client, error) {
+	return stationClient(false)
+}
+
+func stationClient(planOnly bool) (*http.Client, error) {
 	dir, err := openCallbackStationConfig(callbackStationTLSDir)
 	if err != nil {
 		return nil, err
@@ -506,6 +611,9 @@ func callbackStationLinkClient() (*http.Client, error) {
 	if err != nil || len(leaf.DNSNames) != 1 || leaf.DNSNames[0] != voicewire.CallbackBrowserLinkAdapterName ||
 		len(leaf.IPAddresses) != 0 || len(leaf.EmailAddresses) != 0 || len(leaf.URIs) != 0 {
 		return nil, errors.New("private callback browser adapter certificate has the wrong purpose")
+	}
+	if planOnly {
+		return voicewire.PrivatePlanClient(identity, roots, voicewire.CallbackBrowserLinkAdapterName)
 	}
 	return voicewire.ConfiguredCallbackWorkerClient(identity, roots, voicewire.CallbackBrowserLinkAdapterName)
 }

@@ -18,6 +18,7 @@ const (
 	BrowserRecoveryLimit      = 8 * time.Second
 	BrowserName               = "voice-browser.projectpoutine-v2.internal"
 	BrowserPort               = 28572
+	PrivateBrowserPort        = 28573
 	MaxBrowserSDP             = 8192
 )
 
@@ -57,6 +58,14 @@ var browserFingerprint = regexp.MustCompile(`^a=fingerprint:sha-256 [0-9a-fA-F]{
 // BrowserSDP limits this single-audio lab protocol before any peer is made.
 // Chrome can discover its active TCP candidate from the passive answer.
 func BrowserSDP(sdp string, answer bool) bool {
+	return browserSDP(sdp, answer, BrowserPort)
+}
+
+func PrivateBrowserAnswer(sdp string) bool {
+	return browserSDP(sdp, true, PrivateBrowserPort)
+}
+
+func browserSDP(sdp string, answer bool, port int) bool {
 	if len(sdp) > MaxBrowserSDP || !strings.HasPrefix(sdp, "v=0\r\n") {
 		return false
 	}
@@ -87,7 +96,7 @@ func BrowserSDP(sdp string, answer bool) bool {
 			candidates++
 			f := strings.Fields(line)
 			if !answer || len(f) < 10 || f[1] != "1" || !strings.EqualFold(f[2], "tcp") ||
-				f[4] != "127.0.0.1" || f[5] != "28572" || f[6] != "typ" || f[7] != "host" ||
+				f[4] != "127.0.0.1" || f[5] != strconv.Itoa(port) || f[6] != "typ" || f[7] != "host" ||
 				f[8] != "tcptype" || f[9] != "passive" {
 				return false
 			}

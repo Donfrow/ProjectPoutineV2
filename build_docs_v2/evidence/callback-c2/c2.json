@@ -1,0 +1,51 @@
+{
+  "at": "2026-12-23T16:55:14.022Z",
+  "image": "postgres@sha256:f1c3376c26f2609ab9f29f71f824103fe2fcd8ee0346485cb6122a4f93df6f94",
+  "network": "none",
+  "schema": "53a37963ed8b9493e7754f3c8e4edc029275ecfb9af28fef374bdae2548fc852",
+  "enrollmentSchema": "82def9cfc6941aa72ba0d8c20f33d882b286551c0259d41ddbb614c2196c2923",
+  "cases": [
+    {
+      "name": "TestCallbackStationEnrollmentTLSHandshake",
+      "passed": true,
+      "logHash": "8792112e62f336f79b560c5aec911e0d92e30e15aeb2aabac979b2f6d4d1c694"
+    },
+    {
+      "name": "TestCallbackStationEnrollmentTransportScope",
+      "passed": true,
+      "logHash": "f6e9cb5dd4a83b1605493d38508a80373f06f17dcd6af3351c8c70257e40693a"
+    },
+    {
+      "name": "TestCallbackStationClientDedicatedTrustConfiguration",
+      "passed": true,
+      "logHash": "1558524719419e2bc08b067a82393e508c80948ed651f772885a54cd31210c31"
+    },
+    {
+      "name": "TestCallbackStationClientDedicatedTLSAndRoutes",
+      "passed": true,
+      "logHash": "dd75911d688ff74958dd4e024d4431d91b4059c50cd9ac3e41693db8afc29b04"
+    },
+    {
+      "name": "TestCallbackReservationHTTPPostgres",
+      "passed": true,
+      "logHash": "43ffb04ea7d13636e61f1e025efd82a750a7164f1571481d674548dadb2a6301"
+    },
+    {
+      "name": "TestCallbackStationServiceHTTPPostgres",
+      "passed": true,
+      "logHash": "8dc924a075f0d39db60df22a9e574694a9209e2b35f4166d8a47b1b4593c28f0"
+    },
+    {
+      "name": "TestCallbackBrowserLinkPrivateHTTPPostgres",
+      "passed": true,
+      "logHash": "140a2fab5005dfc8dac2dc3f6df277b9f34fc8d4a2c0aefa577c79653292b5f3"
+    },
+    {
+      "name": "TestCallbackC2EnrollmentHTTPPostgres",
+      "passed": true,
+      "logHash": "76c3476c90f835d3dc46fdeb08f93e07255e981ef20b569343a7215da423e173"
+    }
+  ],
+  "binary": "960be79b7176afdda7afb9e977d1d2d45684c523f60b9034d264532ce5fdd334",
+  "cleaned": true
+}

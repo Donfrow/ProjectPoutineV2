@@ -75,8 +75,11 @@ GRANT SELECT (tenant_id,attempt_id,grant_id,runtime_id,switch_core,adapter_boot,
     ON v2_voice.callback_physical_bridge_grants TO v2_callback_physical_completion_definer;
 GRANT SELECT (tenant_id,attempt_id,runtime_id,station_leg,recipient_leg,granted_at)
     ON v2_voice.callback_custody_execution_grants TO v2_callback_physical_completion_definer;
-GRANT SELECT (tenant_id,attempt_id,runtime_id,switch_core,adapter_boot,binding,queue_id,deadline,settled_at)
+GRANT SELECT (tenant_id,attempt_id,runtime_id,switch_core,adapter_boot,binding,queue_id,deadline,settled_at,
+    settlement_kind,station_leg,evidence_at)
     ON v2_voice.callback_station_claims TO v2_callback_physical_completion_definer;
+GRANT SELECT (tenant_id,runtime_id,retired_at,drained_at)
+    ON v2_voice.callback_station_runtimes TO v2_callback_physical_completion_definer;
 GRANT SELECT (tenant_id,attempt_id,station_leg,recipient_leg,claimed_at,bridge_claimed_at,bridge_seq,bridge_at,
     station_terminal_seq,station_terminal_at,recipient_terminal_seq,recipient_terminal_at,final_outcome,finalized_at)
     ON v2_voice.callback_joined_attempts TO v2_callback_physical_completion_definer;
@@ -101,7 +104,8 @@ BEGIN
         'v2_voice.callback_physical_terminal_pilot_wraps'::regclass,'v2_voice.callback_physical_terminal_pilot_receipts'::regclass,
         'v2_voice.callback_physical_terminal_pilot_sequences'::regclass,'v2_voice.callback_physical_pickups'::regclass,
         'v2_voice.callback_physical_bridge_grants'::regclass,'v2_voice.callback_custody_execution_grants'::regclass,
-        'v2_voice.callback_station_claims'::regclass,'v2_voice.callback_joined_attempts'::regclass,'v2_voice.callback_reservations'::regclass] LOOP
+        'v2_voice.callback_station_claims'::regclass,'v2_voice.callback_station_runtimes'::regclass,
+        'v2_voice.callback_joined_attempts'::regclass,'v2_voice.callback_reservations'::regclass] LOOP
         EXECUTE format('DROP POLICY IF EXISTS physical_completion_read ON %s',relation);
         EXECUTE format('CREATE POLICY physical_completion_read ON %s FOR SELECT TO v2_callback_physical_completion_definer USING (%s)',
             relation,tenant_scope);
@@ -200,7 +204,16 @@ BEGIN
     IF NOT EXISTS (SELECT FROM v2_voice.callback_station_claims AS c
         WHERE (c.tenant_id,c.attempt_id,c.runtime_id,c.switch_core,c.adapter_boot,c.binding,c.queue_id,c.deadline)
             =(p_tenant,p_attempt,evidence.runtime_id,evidence.switch_core,bridge.adapter_boot,work.binding,work.queue_id,work.deadline)
-          AND c.settled_at IS NULL) OR NOT EXISTS (
+          AND (c.settled_at IS NULL OR (
+              work.state='callback_completed' AND work.reservation_state='completed'
+              AND c.settlement_kind='station-terminal'
+              AND (c.station_leg,c.evidence_at)=(evidence.station_leg,evidence.station_raw_at)
+              AND EXISTS (SELECT FROM v2_voice.callback_station_runtimes AS v
+                  WHERE (v.tenant_id,v.runtime_id,v.retired_at,v.drained_at)=(p_tenant,evidence.runtime_id,c.settled_at,c.settled_at))
+              AND EXISTS (SELECT FROM v2_voice.callback_physical_completion_receipt(p_tenant,p_agent,p_attempt,
+                  work.interaction_id,work.queue_id,wrap_record.revision,pickup.event_id,wrap_record.event_id,wrap_record.receipt_digest) AS h
+                  WHERE h.revision=work.revision AND h.completed_at>=evidence.recorded_at AND h.completed_at<=c.settled_at)
+          ))) OR NOT EXISTS (
         SELECT FROM v2_voice.callback_joined_attempts AS j
         JOIN v2_voice.callback_custody_execution_grants AS v ON (v.tenant_id,v.attempt_id,v.station_leg,v.recipient_leg,v.granted_at)
             =(j.tenant_id,j.attempt_id,j.station_leg,j.recipient_leg,j.claimed_at)

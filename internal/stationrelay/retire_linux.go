@@ -124,6 +124,11 @@ func retireFixedStation(ctx context.Context, source nativeSource, key [32]byte, 
 }
 
 func retireStation(ctx context.Context, source nativeSource, key [32]byte, terminal, terminalLeg string, checkOnly bool, admittedStatus string, recipientLeg ...string) error {
+	return retireStationWithProof(ctx, source, key, terminal, terminalLeg, checkOnly, admittedStatus, nil, recipientLeg...)
+}
+
+func retireStationWithProof(ctx context.Context, source nativeSource, key [32]byte, terminal, terminalLeg string,
+	checkOnly bool, admittedStatus string, verify func(context.Context) bool, recipientLeg ...string) error {
 	scope := source.scope
 	checkIdle := func() bool {
 		boot, bootErr := source.api(ctx, "global_getvar core_uuid")
@@ -159,7 +164,7 @@ func retireStation(ctx context.Context, source nativeSource, key [32]byte, termi
 				}
 			}
 		}
-		return true
+		return verify == nil || verify(ctx)
 	}
 	if !checkIdle() {
 		return errors.New("station retirement could not confirm the original idle switch")

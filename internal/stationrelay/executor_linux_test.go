@@ -267,6 +267,10 @@ func (f *executorNativeTest) dial(context.Context) (net.Conn, error) {
 }
 
 func (in executorTestInputs) nativeSteps() []executorNativeTestStep {
+	return in.nativeArmSteps("ready")
+}
+
+func (in executorTestInputs) nativeArmSteps(mode string) []executorNativeTestStep {
 	fields := func(verb, attempt, digest, cutoff, mode string) string {
 		s := in.scope
 		payload := strings.Join([]string{verb, s.SwitchCore, s.Runtime, s.AdapterBoot, attempt, digest, cutoff, mode}, " ")
@@ -277,7 +281,35 @@ func (in executorTestInputs) nativeSteps() []executorNativeTestStep {
 	return []executorNativeTestStep{
 		{command: "api global_getvar core_uuid", reply: in.scope.SwitchCore},
 		{command: fields("open", "-", "-", "0", "-"), reply: "+OK station-ok"},
-		{command: fields("arm", in.scope.Attempt, in.scope.TokenDigest, strconv.FormatInt(in.scope.Deadline.UnixMicro(), 10), "ready"), reply: "+OK station-ok"},
+		{command: fields("arm", in.scope.Attempt, in.scope.TokenDigest, strconv.FormatInt(in.scope.Deadline.UnixMicro(), 10), mode), reply: "+OK station-ok"},
+	}
+}
+
+func TestStationExecutorSignsPhysicalRingingOnOriginalReadyWindow(t *testing.T) {
+	in := newExecutorTestInputs()
+	in.scope.BrowserLinked = true
+	in.scope.WindowedRecipient = true
+	in.scope.RecipientParkReceipt = true
+	in.scope.PhysicalBridgeMode = "live"
+	in.scope.ProvePhysicalNoAnswer = true
+	readyUntil := in.now.Add(3 * time.Second)
+	in.grant.BrowserReadyUntil = &readyUntil
+	https := startExecutorClaimTestServer(t, in, executorClaimTestReply{value: in.grant})
+	mode := "ready-windowed-receipt-park-bridge-ringing-" + strconv.FormatInt(readyUntil.UnixMicro(), 10)
+	native := newExecutorNativeTest(t, in.creds.ESLPassword, in.nativeArmSteps(mode)...)
+	ready := func(_ context.Context, grant voicewire.CallbackStationClaimV2Response) error {
+		// Mutating the observer's copy must not affect the native signature.
+		*grant.BrowserReadyUntil = grant.BrowserReadyUntil.Add(time.Minute)
+		return nil
+	}
+	if err := execute(t.Context(), in.scope, in.creds, ready, https.claim(), native.dial,
+		func() (time.Time, time.Duration) { return in.now, 0 }); err != nil {
+		t.Fatal(err)
+	}
+	checkExecutorTestCounts(t, https, native, 1, 3)
+	in.scope.PhysicalBridgeMode = "hold"
+	if in.scope.valid() {
+		t.Fatal("test-only bridge hold unexpectedly permits native physical ringing")
 	}
 }
 

@@ -1,0 +1,9 @@
+FROM pinned AS protocoltest
+RUN --network=none --mount=type=bind,from=digitdeps,source=/deps/runtime,target=/deps,ro \
+    set -eu; dpkg -i /deps/*.deb; install -d -o 65532 -g 65532 -m 0700 /run/protected-digits
+COPY --from=protected --chmod=0555 collect.lua /opt/freeswitch/scripts/collect.lua
+COPY --from=protected --chmod=0444 test.lua /test.lua
+COPY --from=probe --chmod=0555 receiver.test /receiver.test
+USER 65532:65532
+RUN --network=none V2_TEST_LUA=1 /receiver.test -test.run '^TestProtectedLoopback$' -test.v
+

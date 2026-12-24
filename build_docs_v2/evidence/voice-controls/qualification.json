@@ -1,0 +1,125 @@
+{
+  "candidate": {
+    "image": "docker.io/projectpoutine-v2/platform@sha256:43443a2615ea95305193d624071ab1b7d5e0b7ba3980b6c2e6c2e839ab71273e",
+    "hashes": {
+      "platform": "f8f394a1a54d26d6995fd9da6cec915a511b1b1a09053767db0e6dda3e08547b",
+      "statebackup": "5629f49412fbe1c31569e9ada44f2e8162d123516fbe6b76d6eee0b9d8eaa130"
+    },
+    "qa": "e001fef0-bed0-41da-9b3b-7a08555ae287",
+    "others": "da53492ee901ab9e4d955adcf7b91277231ccc7a760609bc2c890aa02e7a0538",
+    "inv": {
+      "voice": {
+        "healthy": true,
+        "enabled": false,
+        "mediaEnabled": false,
+        "observing": false,
+        "pending": 0,
+        "channels": 0
+      },
+      "sts": {
+        "count": 3,
+        "sha256": "47b4db3afdf94e4b6c8d06e32bdf28904d7bfdb6dfd31e74d7f580c3aab57f4b"
+      },
+      "v1": "0863c182d7d84fd6a2e9af0069f678bf2ac17ada119111cca4ba752b6c67435d"
+    },
+    "ddl": "29a0faf3f543a9c1269ad0ceeeacc8be0e6bb4705a5aeaca6d1ebc86b5e4d038",
+    "prior": "docker.io/projectpoutine-v2/platform@sha256:34bc5a6c21346abcf227e5adfbf1736c846b3070d7d09503d094664edfa0a73d",
+    "js": "78d6b632ef59f5f505db83c8f3495892d18b670015fb6df3fe67865b39c54223"
+  },
+  "installed": {
+    "image": "docker.io/projectpoutine-v2/platform@sha256:43443a2615ea95305193d624071ab1b7d5e0b7ba3980b6c2e6c2e839ab71273e",
+    "pod": "6fb443c6-a7a0-4005-a0b5-f3f9113634e7",
+    "health": 204,
+    "others": "da53492ee901ab9e4d955adcf7b91277231ccc7a760609bc2c890aa02e7a0538",
+    "stationBase": "1e3ab5a2090a50b88d123d2cba602e2b493974f0fb5fc3072dedc33bc7b1228d",
+    "at": "2026-12-23T14:10:10.879Z",
+    "dump": "e6e2aa5597bda044170003425aab97235468eae38ba56b398d9e3704858f87b2",
+    "id": "f8f394a1a54d26d6995fd9da6cec915a511b1b1a09053767db0e6dda3e08547b"
+  },
+  "after": {
+    "at": "2026-12-23T14:12:21.145Z",
+    "context": "k3d-projectpoutine-v2-dev",
+    "host": {
+      "stationBase": "1e3ab5a2090a50b88d123d2cba602e2b493974f0fb5fc3072dedc33bc7b1228d",
+      "stationActors": "e5232e6129c5327488d5e05484ee8ab52bd774f9f064973959b1645b44e036be",
+      "deployments": {
+        "count": 7,
+        "sha256": "9b6d81988f89a213a533cefd2eea5eb095b2f35457eb4f149ae30736c432262b"
+      },
+      "statefulSets": {
+        "count": 3,
+        "sha256": "47b4db3afdf94e4b6c8d06e32bdf28904d7bfdb6dfd31e74d7f580c3aab57f4b"
+      },
+      "readyPods": 15,
+      "containers": {
+        "count": 57,
+        "sha256": "1e963874c0db2333f3b5b9d9f2ec79cb6be056407133c9832f237beaac289268"
+      },
+      "restarts": 1,
+      "claims": {
+        "count": 227,
+        "sha256": "df7a5ca9888ef1c30d046180828137c53e4dc205c951e0e601b7c9843f74414d"
+      },
+      "otherContainers": {
+        "count": 22,
+        "sha256": "bf5edecce3afe80a3aed27e550655724dc9462063951f1cc40f931ea13d8450f"
+      },
+      "voice": {
+        "healthy": true,
+        "enabled": false,
+        "mediaEnabled": false,
+        "observing": false,
+        "pending": 0,
+        "channels": 0
+      }
+    },
+    "archive": "83|1ec9c8ddc2bda81406d046bd8bbff6034ae2759164f68a02a53fbc0480c58d0d",
+    "counts": "1|0|0|0|4|0|0|2",
+    "jointRelease": "ee9e06510eef889d5e0ec2e7bf699929c6b446e156ad566dfd7592961fbc8762",
+    "backup": "5629f49412fbe1c31569e9ada44f2e8162d123516fbe6b76d6eee0b9d8eaa130",
+    "image": "docker.io/projectpoutine-v2/platform@sha256:43443a2615ea95305193d624071ab1b7d5e0b7ba3980b6c2e6c2e839ab71273e",
+    "pod": "6fb443c6-a7a0-4005-a0b5-f3f9113634e7",
+    "claim": "6f6d78a3-218a-402d-a583-fd367fadea15",
+    "health": [
+      204,
+      204
+    ],
+    "providers": 0,
+    "hostedApproval": false
+  },
+  "tests": {
+    "packages": "go test -count=1 ./cmd/... ./internal/... ./deploy/...",
+    "passedPackages": 29,
+    "vet": true,
+    "extended": [
+      "TestNativeVoiceControlsPostgres",
+      "TestRecordingPostgres",
+      "TestReturnPostgres"
+    ],
+    "installedAcceptance": {
+      "command": "node deploy/local/Accept-Platform.cjs --voice-controls",
+      "checks": 13,
+      "keyboardJourneys": 6,
+      "tenant": {
+        "slug": "qa-7070e45504bd5ea81a36",
+        "id": "344e564a-4955-48d0-a471-953542314657",
+        "state": "disabled",
+        "revision": 3
+      }
+    },
+    "survey": {
+      "isolated": true,
+      "testBinary": "9c71f2b6a94455a9be7731b400afceac867c4a768fbc072ca29d95cb474f0260",
+      "distinctFrames": 12,
+      "digit": 1,
+      "releaseMS": 488,
+      "noInputMS": 10577
+    },
+    "digits": {
+      "isolated": true,
+      "image": "sha256:84b6a5c2e29db826c4d29bfa87c8a4fc79ab6efeae9dc1b9295766c93a989d7b",
+      "independentRunSeconds": 6.21
+    }
+  },
+  "servingCallVerified": false
+}

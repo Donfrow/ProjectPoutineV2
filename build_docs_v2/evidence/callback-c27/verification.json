@@ -1,0 +1,225 @@
+{
+  "scope": "C27 private callback engineering. No live calls or application rollout.",
+  "schema": {
+    "sha256": "a6a93b0968fe4159e9dc226609e194711759f8fd10ec4a5d15715dc3bc5a5893",
+    "rehearsed": "2026-12-24T02:01:55.348Z",
+    "installed": "2026-12-24T02:02:58.713Z",
+    "verified": "2026-12-24T02:05:06.488Z"
+  },
+  "release": {
+    "strictInventory": "passed",
+    "at": "2026-12-24T02:05:15.956Z",
+    "pods": 16,
+    "containers": 58
+  },
+  "monitor": {
+    "schema": 1,
+    "scope": "local sealed callback observation",
+    "started": "2026-12-24T02:05:16.058Z",
+    "at": "2026-12-24T02:05:33.673Z",
+    "status": "warning",
+    "checks": {
+      "environment": "ok",
+      "deployment": "ok",
+      "database": "ok",
+      "channels": "ok",
+      "certificates": "warning",
+      "neighbors": "warning",
+      "consistent": "ok",
+      "fresh": "ok"
+    },
+    "data": {
+      "counts": {
+        "databaseTLSOff": 0,
+        "commissioned": 0,
+        "dispatchPending": 0,
+        "dispatchUnknown": 0,
+        "bindings": 0,
+        "waiting": 0,
+        "overdueBookings": 0,
+        "overdueDeferrals": 0,
+        "reservations": 0,
+        "runtimes": 0,
+        "liveArms": 0,
+        "qaAuthority": 0,
+        "pendingAlerts": 0,
+        "lateWatches": 0,
+        "expiredLeases": 0,
+        "connections": 0,
+        "sealedRoles": 10
+      },
+      "channels": 0,
+      "earliestExpiry": "2026-12-28T21:02:03.000Z",
+      "expiredInactive": 0
+    },
+    "activationApproved": false
+  },
+  "images": {
+    "at": "2026-12-24T02:01:21.934Z",
+    "platform": "linux/amd64",
+    "worker": {
+      "tag": "docker.io/projectpoutine-v2/callback-service:private-284aad34341087accb65",
+      "id": "sha256:cf390213fe04d2b2e43bfa754bbd29556ea3a8231e39d22dcbe72fecd1f26c01",
+      "hashes": {
+        "callbackservice": "e0b8711fb989796e490720e15ed68c73fc988c4e886b4e24d91c0ac343826ed2"
+      }
+    },
+    "receiver": {
+      "tag": "docker.io/projectpoutine-v2/callback-native:private-5494e6e3d3ad6bd961c7",
+      "id": "sha256:433cba6c31259c73a231349a4198c0861af367996e0d9f95c91b8fd405290782",
+      "hashes": {
+        "voicewatch": "c20444a8c69c9a5621563e14a179865f6af6efed8088f36e6b4621d5e5e4030a"
+      }
+    },
+    "media": {
+      "tag": "docker.io/projectpoutine-v2/callback-media:private-d421674c9c0fca6f80a0",
+      "id": "sha256:a8b5d494dec87163844cef2c72ed2acd58dd6318c696ccd6448b4d934b596b53",
+      "hashes": {
+        "browsermedia": "af3b7b316055adb1fb345e5764339a21a43465cf23556745a06753ac0fc50a3d"
+      }
+    },
+    "tenant": {
+      "tag": "docker.io/projectpoutine-v2/platform:private-741a84a0578dd0ad1673",
+      "id": "sha256:2f52abf76af821be4d7a3a21290d296d01810f845e20f2708b2dfac16f3de747",
+      "hashes": {
+        "platform": "7a7c3a468f9920332b6736b2c900dceea8ba67c277c1549d1e7a926b87c289d0",
+        "statebackup": "5629f49412fbe1c31569e9ada44f2e8162d123516fbe6b76d6eee0b9d8eaa130"
+      }
+    },
+    "events": {
+      "tag": "docker.io/projectpoutine-v2/events:private-b512762b7f397cd43322",
+      "id": "sha256:b8d44f999650f402243b51f1048bf1d9c09a702fef6f4227dd0ced4420eb536d",
+      "hashes": {
+        "events": "26206836934be1d4e6cc50660dac4f9d7711e026b8b29c5c55e38fc288bd9ac4"
+      }
+    },
+    "installed": false
+  },
+  "admission": {
+    "at": "2026-12-24T02:03:09.270Z",
+    "schema": "a6a93b0968fe4159e9dc226609e194711759f8fd10ec4a5d15715dc3bc5a5893",
+    "mode": "server dry run",
+    "applied": false,
+    "images": {
+      "eventsImage": "docker.io/projectpoutine-v2/events@sha256:b8d44f999650f402243b51f1048bf1d9c09a702fef6f4227dd0ced4420eb536d",
+      "tenantImage": "docker.io/projectpoutine-v2/platform@sha256:2f52abf76af821be4d7a3a21290d296d01810f845e20f2708b2dfac16f3de747",
+      "nativeImage": "docker.io/projectpoutine-v2/callback-native@sha256:433cba6c31259c73a231349a4198c0861af367996e0d9f95c91b8fd405290782",
+      "workerImage": "docker.io/projectpoutine-v2/callback-service@sha256:cf390213fe04d2b2e43bfa754bbd29556ea3a8231e39d22dcbe72fecd1f26c01",
+      "mediaImage": "docker.io/projectpoutine-v2/callback-media@sha256:a8b5d494dec87163844cef2c72ed2acd58dd6318c696ccd6448b4d934b596b53"
+    },
+    "additions": 6,
+    "controllers": [
+      {
+        "name": "history-projector",
+        "uid": "53a892ec-0e8a-43c3-b968-bf398451713e",
+        "predecessor": "8b1590c294a02ecb49d6dbf621bc9497bd91e8424cff91ed4273c114034cc722",
+        "admitted": "7299a5b19022ac51f3032a24e2e0822ad9a1b8ae1c9d0d20fb78ffb75942d2e6"
+      },
+      {
+        "name": "history-relay",
+        "uid": "88d674bc-7761-4af1-9d44-8d41b870e524",
+        "predecessor": "2493ed4db03b96450beaca012fe016e47c6f788216c13b91f976a8690135b4b1",
+        "admitted": "86fe7c4a7ea382e181de39f2bbb0b976930ac6204ff1e2da563a7294d04b1bee"
+      },
+      {
+        "name": "voice-switch",
+        "uid": "4a0a8333-d8c8-4ca5-8475-36fb6679e559",
+        "predecessor": "84ecf07f06c3361b3e2cf662f1638cbc881b9fba7b919c054da28c20e36bf852",
+        "admitted": "58e42fd77f614106c22ce290281e6f605cd088f14b8aff7f9ff43cd430e359a6"
+      },
+      {
+        "name": "platform-tenant",
+        "uid": "53183434-8527-418d-b7d5-0410d96e5c8b",
+        "predecessor": "cbf2e02af96ef9e3c9e12ee37528a196deff0c1665a4c9a3b6a7ba7bfb528065",
+        "admitted": "2ac0730499f3eab0d077fdfaf89ffb8b33a66a8cdda12d77f28cdad34e555e41"
+      }
+    ],
+    "restoration": "predecessor admitted",
+    "simulatedFailurePoints": 11,
+    "sample": true
+  },
+  "suites": {
+    "CallbackCapacity.pg": [
+      "PASS isolated boot drain, sealed roles, blocked unknown, new core, replay, preserved budget and reservation"
+    ],
+    "Test-CallbackWorkflow": [
+      "PASS recurring hours, overnight margin, holidays, DST, firing margin, callback variable security, tenant isolation, reference fence, overrides, defaults, TTL, purge and failed-store cleanup"
+    ],
+    "Test-CallbackHistory": [
+      "--- PASS: TestCallbackHistoryHTTPS (0.05s)",
+      "--- PASS: TestCallbackHistoryReplay (15.06s)",
+      "--- PASS: TestCallbackHistoryHTTPS (0.05s)",
+      "--- PASS: TestCallbackHistoryHTTPS (0.06s)",
+      "PASS JetStream lost publish acknowledgement, redelivery after commit, supervisor scope and revocation"
+    ],
+    "Test-CallbackNext": [
+      "--- PASS: TestCallbackNextAlertsPostgres (2.25s)",
+      "--- PASS: TestCallbackNextBookingsPostgres (0.21s)",
+      "--- PASS: TestCallbackOffersPostgres (0.33s)",
+      "--- PASS: TestCallbackNextPositionPostgres (0.07s)",
+      "--- PASS: TestCallbackNextBookingVoicePostgres (0.14s)",
+      "--- PASS: TestCallbackNextSurveyPostgres (0.10s)",
+      "--- PASS: TestCallbackNextBookingAdminHTTP (0.11s)",
+      "--- PASS: TestInstalledCallbackAlertRules (0.13s)",
+      "--- PASS: TestCallbackNextPositionHTTP (0.05s)",
+      "--- PASS: TestCallbackNextAlertCLI (0.02s)"
+    ],
+    "Test-CallbackPolicyChrome": [
+      "Passed synthetic 390px Chrome callback policy, reason order, custom choice, safe note rendering and revocation."
+    ],
+    "Test-CallbackLifecycle": [
+      "PASS private callback lifecycle"
+    ],
+    "soak": [
+      "--- PASS: TestSustainedPrivateLoopback (35.01s)"
+    ]
+  },
+  "goPackages": [
+    "projectpoutinev2/cmd/callbackalerts",
+    "projectpoutinev2/cmd/callbackdeferral",
+    "projectpoutinev2/cmd/callbackservice",
+    "projectpoutinev2/cmd/callbackstationpki",
+    "projectpoutinev2/cmd/platform",
+    "projectpoutinev2/cmd/tenantadmin",
+    "projectpoutinev2/cmd/tenantportal",
+    "projectpoutinev2/cmd/voicewatch",
+    "projectpoutinev2/internal/callbacknative",
+    "projectpoutinev2/internal/callbacknotification",
+    "projectpoutinev2/internal/callbacksignal",
+    "projectpoutinev2/internal/callmedia",
+    "projectpoutinev2/internal/customapi",
+    "projectpoutinev2/internal/guardedweb",
+    "projectpoutinev2/internal/history",
+    "projectpoutinev2/internal/identity",
+    "projectpoutinev2/internal/interactiontools",
+    "projectpoutinev2/internal/localsip",
+    "projectpoutinev2/internal/mailbox",
+    "projectpoutinev2/internal/operations",
+    "projectpoutinev2/internal/privatepeer",
+    "projectpoutinev2/internal/protecteddigits",
+    "projectpoutinev2/internal/quality",
+    "projectpoutinev2/internal/queueposition",
+    "projectpoutinev2/internal/recordingevidence",
+    "projectpoutinev2/internal/routing",
+    "projectpoutinev2/internal/sms",
+    "projectpoutinev2/internal/stationrelay",
+    "projectpoutinev2/internal/voice",
+    "projectpoutinev2/internal/voicemailreturn",
+    "projectpoutinev2/internal/voicewire",
+    "projectpoutinev2/internal/whatsapp",
+    "projectpoutinev2/internal/workflow",
+    "projectpoutinev2/deploy/voice/mediaqa"
+  ],
+  "vet": "focused checks passed",
+  "browserMedia": "passed",
+  "node": [
+    "tests 125",
+    "suites 0",
+    "pass 125",
+    "fail 0",
+    "cancelled 0",
+    "skipped 0",
+    "todo 0",
+    "duration_ms 16468.0891"
+  ]
+}

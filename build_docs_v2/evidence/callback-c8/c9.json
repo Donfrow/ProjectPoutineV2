@@ -1,0 +1,71 @@
+{
+  "at": "2026-12-23T17:50:41.091Z",
+  "image": "docker.io/projectpoutine-v2/voice@sha256:dbe3d8312690e73c5a8acc8d9fc777fb4ef34e54ff8de226604cb3dbac5ba236",
+  "runner": "deploy/local/CallbackC3.ps1",
+  "sha256": {
+    "deploy/local/CallbackC3.ps1": "5847b3d57309718f413318ffe202f81a5e38e027228b0e89875b368bfd1096a5",
+    "deploy/voice/Test-Voice.ps1": "149f0e661a6160409d35f970e53e44d821de04854f4a6f7eb715d479064538f2",
+    "deploy/voice/callback332/Test-BrowserStation.ps1": "3d4a1f82cbb13a01fde845e575af327da74664f0a98e899bcec0b0ed3646235e",
+    "deploy/voice/callback332/browser-station-qa.cjs": "5fd98404d954ef0c3a99ada57ddd0a3778846b32ec63144081a570146ab6b327",
+    "cmd/platform/callbackstation_browser_fixture_linux_test.go": "f595754cb158f3919ac31bfdced5c3162eb8770a338017fc620f96c43ec24fe9",
+    "cmd/platform/callbackc9_linux_test.go": "87b16c77ce479671735896278e3ec07106323a91ae0c83ec335812ce0109902e",
+    "internal/history/schema.sql": "798ecc3558bf8bf6f65fb54f09aaddf8db4d0996ac1f0fcdafe5cee62aba2896",
+    "internal/history/history.go": "57685783a49111e8a55c2e5d388e2d648f57b5bbb4034f96f9fedd0682ac7716"
+  },
+  "cases": [
+    {
+      "args": "-CurrentC1 -C9History",
+      "passed": true,
+      "exitCode": 0,
+      "logSHA256": {
+        "controller": "e11f9564a75643c0e7eee55778be97ba7b014c21e13af3256a48151271784d9a",
+        "adapter": "e3c279249e467fe2ee7eef55be905c262df1539171b51e6cf4f8d9f79c3a46d3",
+        "no-dispatch": "f055a51a7df4972c80c0bbc9c7bbc801251b0cb9157410c134f8b6f1e902a623"
+      },
+      "attemptDigest": "a4c02632fc0945814100c806da48fa851792ed41b0c9237bbea75e91dd3cba01",
+      "state": "settled",
+      "chronology": [
+        "interaction.callback_bridged",
+        "interaction.callback_wrap_up",
+        "interaction.callback_completed"
+      ],
+      "advancingInboundRtpPackets": 38,
+      "tone880Over440dB": 66,
+      "capacity": "released",
+      "terminalReceipts": 2,
+      "completionReceipts": 1,
+      "adminHistory": 200,
+      "agentHistory": 403,
+      "quarantined": 0,
+      "duplicatePickupRedelivered": true,
+      "cleaned": true
+    },
+    {
+      "args": "-CurrentC1 -C9History -ProofLoss",
+      "passed": true,
+      "exitCode": 0,
+      "logSHA256": {
+        "controller": "3aa5c21172897b37a6c6fd0f770cab39daec87ebc2b92d15dfed2846a7699a4f",
+        "adapter": "cdc9af796afcae3edd41af1eb03f4b473f0a8a4c8ebdae7a0e46e4406be66217",
+        "no-dispatch": "9ccea3a92a3134670b9672abf38f312b60e45151aa1078c3b92c784a27ebfc23"
+      },
+      "attemptDigest": "4a25c67d661da5635903e1ed3d89a8a13f9536c83d45ad4fad442ec2061754d2",
+      "state": "proof_lost",
+      "chronology": [
+        "interaction.callback_bridged"
+      ],
+      "advancingInboundRtpPackets": 38,
+      "tone880Over440dB": 62.4,
+      "capacity": "retained",
+      "terminalReceipts": 0,
+      "completionReceipts": 0,
+      "adminHistory": 200,
+      "agentHistory": 403,
+      "quarantined": 0,
+      "duplicatePickupRedelivered": true,
+      "cleaned": true
+    }
+  ],
+  "scope": "Separate disposable C1 pods with ephemeral PostgreSQL and signed-in 390px Chrome. Each case reconciled its own original callback source, reservation request, offer revision, attempt, session, runtime, bridge, terminal proof and disposition state. Signed Admin History matched the outbox after duplicate pickup delivery. The Agent could not read Admin History.",
+  "limits": "Synthetic preconverted source and tagged browser fixture. In-process relay to projector with simulated broker delivery. Owner End used the fixture channel. No deployed delivery activation, production broker, physical native End worker or Supervisor and Reporting lifecycle projection tested."
+}

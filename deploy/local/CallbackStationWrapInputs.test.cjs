@@ -57,3 +57,18 @@ test('rejects another attempt, wrong receipt, unavailable cutoff, or substituted
     assert.equal(privateVoiceEndpoint('192.168.1.1:9443'),true);
     assert.equal(privateVoiceEndpoint('10.043.44.85:9443'),false);
 });
+
+test('an independently verified receipt can publish only the exact original pair before its authority cutoff', () => {
+    const { input, custody, digest, grant } = fixture();
+    const current = Date.parse('2026-12-13T19:08:25Z');
+    const deadline = current + 1800;
+    const terminalProof = { kind: 'verified-installed-terminal', ready: true, tenant: custody.tenant,
+        attempt: custody.attempt, runtime: custody.runtime, grantId: grant, digest, deadline };
+    const verified = { ...input, terminalAck: undefined, terminalProof };
+    const wrap = buildWrapInput(verified, current);
+    assert.equal(wrap.deadline, deadline);
+    assert.equal(JSON.parse(wrap.wire).digest, digest);
+    assert.throws(() => buildWrapInput(verified, deadline));
+    assert.throws(() => buildWrapInput({ ...verified, terminalAck: input.terminalAck }, current));
+    assert.throws(() => buildWrapInput({ ...verified, terminalProof: { ...terminalProof, grantId: custody.recipient } }, current));
+});

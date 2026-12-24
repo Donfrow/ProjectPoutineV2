@@ -1,0 +1,56 @@
+{
+  "controlledEarlyExitBeforeSetupDeployment": {
+    "at": "2026-12-23T17:45:35.235Z",
+    "scope": "temporary installed unbound station bootstrap",
+    "previous": "1041efbc-a854-404a-b9a1-9743ab9c8e6f",
+    "restored": "1041efbc-a854-404a-b9a1-9743ab9c8e6f",
+    "voice": "c76df302-1e22-4cd1-9684-be72a8cbe8fc",
+    "profile": "fd040026be5abbf397b71acf8cd5946ba3c6202b175cf31fb65498ca97cb48ae",
+    "launcher": "e5a4566c-ed16-44a3-8d14-38dab715fea2",
+    "interruption": "after role provisioning",
+    "health": [
+      204,
+      204
+    ],
+    "readyPods": 15,
+    "stationBase": "206365832dd827fc90aa553521f90b92faf272ba2cf6037e99a60d4fbd0f7743",
+    "cleaned": true,
+    "armed": false
+  },
+  "installedTrial": {
+    "at": "2026-12-23T17:55:22.971Z",
+    "scope": "temporary installed unbound station bootstrap",
+    "previous": "1041efbc-a854-404a-b9a1-9743ab9c8e6f",
+    "restored": "e9ccfe63-d388-47f2-bfed-ce951effa677",
+    "voice": "c76df302-1e22-4cd1-9684-be72a8cbe8fc",
+    "profile": "fac3152a0a9c0c878d89706368ad2d25b7364ac5fdf199c4345a38b0750de9ae",
+    "serving": "6ec192fd-40ed-4306-a7f0-d9c68bd5465c",
+    "launcher": "45cf93ab-f485-44cf-8cfd-e14f04fdfc4c",
+    "probe": {
+      "mutualTLS": true,
+      "unbound": 404,
+      "foreignTenant": 404,
+      "wrongPurpose": 403
+    },
+    "checks": "passed",
+    "health": [
+      204,
+      204
+    ],
+    "readyPods": 16,
+    "stationBase": "4c12cd32cd9004a12d124f575243f413c9f0c36568f0c4c7849c2b75788ade8e",
+    "cleaned": true,
+    "armed": false
+  },
+  "postflightSourceSHA256": {
+    "deploy/local/CallbackC8.cjs": "45794ef0290a0f03c19f8fc1bc23fba4f1b8ba6c39bf88d1ebb6eaeee3490afa",
+    "deploy/local/CallbackC8Roles.cjs": "d0405fa36f04987c8b77b0fa8cace32e4f0affab74f25f526e79acbcdd77c542",
+    "deploy/local/CallbackC8Probe.cjs": "3291caf00c07ccc1e4ae78c64f06d54e8c2e688b750ca596ce88af1aa2141d4a",
+    "deploy/local/CallbackC8Launcher.cjs": "cf6517e44dd5040d07e350fb5c764c6b76b9a100953ff61e5f03e6e5d62eb589",
+    "deploy/local/CallbackC7.cjs": "7d333d4ed0c8be74526c550dd6d8fe00a0be73222082b08e68bc89816b9ef717",
+    "deploy/local/CallbackC7Profile.cjs": "99448d9bd251ef3e200645bcdda07bb680f8e22edabb4a4fa17b1d3e399e95c2",
+    "deploy/local/FreeSwitchTopology.cjs": "f0ed69c8af937b888335c148bc321b255a87af23d383e0ea134e7c7003f96445",
+    "deploy/local/Check-RecoveryHost.cjs": "27937547f93e08b813cabada568097cd28a80d5aea0438d9f56326cb357902df",
+    "deploy/local/CallbackMonitor.cjs": "0065ff96f9141e4621f3bbe7ee9ae7b6bb7e6fcaf8c98c7347fda1086beba398"
+  }
+}

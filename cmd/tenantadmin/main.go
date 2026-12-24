@@ -1,0 +1,270 @@
+// Tenant setup is independent of the voice and callback workers.
+package main
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"slices"
+	"strconv"
+	"time"
+
+	_ "github.com/jackc/pgx/v5/stdlib"
+	"projectpoutinev2/internal/identity"
+	"projectpoutinev2/internal/wirejson"
+)
+
+type service struct{ db *sql.DB }
+type change struct {
+	Section  string          `json:"Section"`
+	Revision string          `json:"Revision"`
+	Value    json.RawMessage `json:"Value"`
+}
+type entry struct {
+	At                       time.Time
+	Actor, Section, Revision string
+}
+type snapshot struct {
+	CanRename              bool
+	Catalog                Catalog
+	Config                 Config
+	Revision, Actor, Owner string
+	Permissions            []string
+	Audit                  []entry
+}
+
+const catalogSQL = `
+SELECT json_build_object(
+ 'Users',coalesce((SELECT json_agg(json_build_object('ID',u.id,'Name',display_name,'Email',email,'Role',role,
+ 'ProfileRevision',coalesce((SELECT max(h.revision) FROM v2_tenantadmin.profile_history h
+ WHERE h.tenant_id=u.tenant_id AND h.staff_id=u.id),0)::text) ORDER BY u.id)
+ FROM v2_identity.users u JOIN v2_identity.tenants t ON t.id=u.tenant_id WHERE u.tenant_id=$1 AND u.active AND t.active),'[]'),
+ 'Queues',coalesce((SELECT json_agg(json_build_object('ID',q.id,'Name',q.name,'Members',
+ ARRAY(SELECT m.agent_id FROM v2_routing.queue_members m WHERE m.tenant_id=q.tenant_id AND m.queue_id=q.id ORDER BY m.agent_id)) ORDER BY q.name)
+ FROM v2_routing.queues q WHERE q.tenant_id=$1),'[]'),
+ 'Resources',coalesce((SELECT json_agg(json_build_object('ID',id,'Kind',kind,'Name',name,'Number',number,'Domain',domain,'Revision',revision::text) ORDER BY kind,number)
+ FROM v2_tenantadmin.resources),'[]'),
+ 'Workflows',coalesce((SELECT json_agg(json_build_object('ID',id,'Name',name,'Channel',channel,'Role',role,'Revision',active::text) ORDER BY name)
+ FROM v2_workflow.workflows WHERE tenant_id=$1 AND active>0),'[]'))`
+
+func (s service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "application/json")
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	if r.URL.Path == "/healthz" && r.Method == "GET" {
+		if s.db.PingContext(ctx) != nil {
+			w.WriteHeader(503)
+		} else {
+			w.WriteHeader(204)
+		}
+		return
+	}
+	fail := func(status int, msg string) {
+		w.WriteHeader(status)
+		json.NewEncoder(w).Encode(map[string]string{"error": msg})
+	}
+	unavailable := func(err error) {
+		log.Printf("setup unavailable (%T)", err)
+		fail(503, "Tenant settings unavailable. Refresh and retry.")
+	}
+	simulate := r.URL.Path == "/api/admin/setup/preview"
+	post := r.Method == "POST"
+	if r.Host != "localhost:28446" || r.URL.RawQuery != "" || (!simulate && r.URL.Path != "/api/admin/setup") || (!post && (simulate || r.Method != "GET")) ||
+		(post && (len(r.Header.Values("Origin")) != 1 || r.Header.Get("Origin") != "https://localhost:28446" || r.Header.Get("Content-Type") != "application/json")) {
+		fail(403, "Invalid setup request.")
+		return
+	}
+	cookies := r.CookiesNamed("__Host-poutinev2")
+	if len(cookies) != 1 {
+		fail(401, "Sign in again.")
+		return
+	}
+	actor, err := identity.New(s.db).Session(ctx, cookies[0].Value)
+	if errors.Is(err, identity.ErrSession) {
+		fail(401, "Sign in again.")
+		return
+	}
+	if err != nil {
+		unavailable(err)
+		return
+	}
+	if actor.Role != "admin" {
+		fail(403, "Tenant administrator required.")
+		return
+	}
+	var in change
+	if post {
+		raw, e := io.ReadAll(http.MaxBytesReader(w, r.Body, 2<<20))
+		if e != nil || !wirejson.Decode(raw, &in) || !bytes.HasPrefix(bytes.TrimSpace(in.Value), []byte("{")) || simulate != (in.Section == "") {
+			fail(400, "Invalid settings.")
+			return
+		}
+	}
+	tenant := actor.TenantID
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		unavailable(err)
+		return
+	}
+	defer tx.Rollback()
+	if _, err = tx.ExecContext(ctx, `SELECT set_config('app.current_tenant',$1,true),pg_advisory_xact_lock(hashtextextended($1,963634))`, tenant); err != nil {
+		unavailable(err)
+		return
+	}
+	out := snapshot{Actor: actor.UserID, Audit: []entry{}}
+	var b []byte
+	if err = tx.QueryRowContext(ctx, catalogSQL, tenant).Scan(&b); err != nil {
+		unavailable(err)
+		return
+	}
+	if err = json.Unmarshal(b, &out.Catalog); err != nil {
+		unavailable(err)
+		return
+	}
+	var rev int64
+	err = tx.QueryRowContext(ctx, `SELECT owner_id,revision,config FROM v2_tenantadmin.setup WHERE tenant_id=$1`, tenant).Scan(&out.Owner, &rev, &b)
+	if err == nil {
+		err = json.Unmarshal(b, &out.Config)
+	}
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		unavailable(err)
+		return
+	}
+	admins := []string{}
+	for _, u := range out.Catalog.Users {
+		if u.Role == "admin" {
+			admins = append(admins, u.ID)
+		}
+	}
+	if !slices.Contains(admins, out.Actor) {
+		fail(403, "Inactive administrator.")
+		return
+	}
+	out.Owner = activeOwner(admins, out.Owner)
+	out.CanRename = out.Actor == out.Owner
+	if post && in.Section == "profile" {
+		if !out.CanRename {
+			fail(403, "Only the settings owner may edit staff display names.")
+			return
+		}
+		status, msg, e := renameStaff(ctx, tx, tenant, &out, in)
+		if e != nil {
+			unavailable(e)
+			return
+		}
+		if status != 0 {
+			fail(status, msg)
+			return
+		}
+	} else if post {
+		if in.Revision != strconv.FormatInt(rev, 10) {
+			fail(409, "Settings changed. Refresh before trying again.")
+			return
+		}
+		if simulate {
+			result, e := preview(out.Catalog, out.Config, in.Value)
+			if e != nil {
+				fail(400, e.Error())
+				return
+			}
+			json.NewEncoder(w).Encode(result)
+			return
+		}
+		if out.Owner == "" {
+			fail(409, "Resolve the tenant settings owner before saving.")
+			return
+		}
+		if !slices.Contains(permissions(out.Config.People, out.Actor, out.Owner), in.Section) {
+			fail(403, "You cannot change this section.")
+			return
+		}
+		if err = applyChange(out.Catalog, &out.Config, in); err != nil {
+			fail(400, err.Error())
+			return
+		}
+		rev++
+		b, err = json.Marshal(out.Config)
+		if err != nil {
+			unavailable(err)
+			return
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO v2_tenantadmin.setup(tenant_id,owner_id,revision,config) VALUES($1,$2,$3,$4)
+ ON CONFLICT(tenant_id) DO UPDATE SET owner_id=excluded.owner_id,revision=excluded.revision,config=excluded.config`, tenant, out.Owner, rev, b)
+		if err != nil {
+			unavailable(err)
+			return
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO v2_tenantadmin.audit(tenant_id,revision,actor,section) VALUES($1,$2,$3,$4)`, tenant, rev, out.Actor, in.Section)
+		if err != nil {
+			unavailable(err)
+			return
+		}
+	}
+	out.Revision = strconv.FormatInt(rev, 10)
+	out.Permissions = permissions(out.Config.People, out.Actor, out.Owner)
+	if out.Owner == "" {
+		out.Permissions = []string{}
+	}
+	rows, err := tx.QueryContext(ctx, historySQL, tenant)
+	if err != nil {
+		unavailable(err)
+		return
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var e entry
+		if err = rows.Scan(&e.At, &e.Actor, &e.Section, &e.Revision); err != nil {
+			unavailable(err)
+			return
+		}
+		out.Audit = append(out.Audit, e)
+	}
+	if err = rows.Err(); err != nil {
+		unavailable(err)
+		return
+	}
+	if err = tx.Commit(); err != nil {
+		unavailable(err)
+		return
+	}
+	json.NewEncoder(w).Encode(out)
+}
+
+func applyChange(c Catalog, cfg *Config, in change) error {
+	invalid := errors.New("Unrecognized settings.")
+	if in.Section == "routing" {
+		var v Routing
+		if !wirejson.Decode(in.Value, &v) {
+			return invalid
+		}
+		cfg.Routing = v
+		return validateRouting(c, *cfg)
+	}
+	var p People
+	if !wirejson.Decode(in.Value, &p) {
+		return invalid
+	}
+	merged, e := mergePeople(cfg.People, p, in.Section)
+	if e != nil {
+		return e
+	}
+	cfg.People = merged
+	return validatePeople(c, merged)
+}
+
+func main() {
+	db, err := sql.Open("pgx", os.Getenv("SETUP_DB"))
+	if err != nil {
+		log.Fatal("Invalid setup database")
+	}
+	db.SetMaxOpenConns(8)
+	srv := http.Server{Handler: service{db}, Addr: ":8443", ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 20 * time.Second, IdleTimeout: 45 * time.Second}
+	log.Fatal(srv.ListenAndServeTLS("/tls/tls.crt", "/tls/tls.key"))
+}

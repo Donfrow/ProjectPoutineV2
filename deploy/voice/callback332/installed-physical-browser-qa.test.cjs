@@ -17,12 +17,69 @@ const tenantSlug = 'callback332-0123456789abcdefabcd';
 const id = digit => '01234567-89ab-cdef-8123-' + String(digit).padStart(12, '0');
 const reservationPath = '/api/agent/voice/callback/reservation';
 
-test('fE waits for a clean Pickup commit before Connected authority and queues ordinary work only after End', async () => {
+test('Call Later retains the original keyboard request after a committed reply is discarded and the Wrap-up disappears', async () => {
+  const held = { interactionId: id(1), attemptId: id(2) };
+  const queueId = id(3);
+  const payload = { ...held, wrapRevision: 5, requestId: id(4) };
+  const dueAt = '2026-12-16T15:01:00.000Z';
+  const stored = { code: 200, outcome: 'stored', payload, revision: 6, interactionId: held.interactionId,
+    deferredAt: '2026-12-16T15:00:00.000Z', dueAt };
+  const events = [];
+  const callLaterPath = '/api/agent/voice/callback/call-later';
+  const context = vm.createContext({
+    assert, held, queueId, callLaterPath, config: {}, exactRevision: Number.isSafeInteger, exactId: value => value === payload.requestId,
+    endReceipt: { requestId: id(5) }, phase: 'ended',
+    begin(from, to) { assert.equal(from, 'ended'); assert.equal(to, 'deferring'); },
+    async until(check, label) { const value = await check(); assert.ok(value, label); return value; },
+    async actions() { return []; },
+    async firstAction(path, position) {
+      assert.equal(path, callLaterPath);
+      if (position === 0) return stored;
+      assert.equal(position, 1);
+      assert.ok(events.includes('#work-call-later-retry:enabled'));
+      return { ...stored, outcome: 'replayed' };
+    },
+    async scoped() { events.push('owner scope unchanged'); },
+    owner: {
+      async api(path) {
+        assert.equal(path, '/api/agent');
+        return { code: 200, body: { callbackReserved: true, callbackWrap: {
+          ...held, queueId, state: 'callback_wrap_up', revision: 5, callLater: { delayMinutes: 1 },
+        } } };
+      },
+      async evaluate(expression) {
+        if (expression.includes('querySelector')) return 'Call later (1 minute)';
+        if (expression === 'refreshAgent()' || expression.includes('dropCallLaterReply')) events.push(expression);
+        return true;
+      },
+      async visible() { return true; },
+      async press(selector) { events.push(selector); },
+      async rejectWrongOrigin(path, actual) { assert.equal(path, callLaterPath); assert.deepEqual(actual, payload); return 403; },
+    },
+    sibling: { async api(path, actual) { assert.equal(path, callLaterPath); assert.deepEqual(actual, payload); return { code: 404 }; } },
+  });
+  const start = helper.indexOf('    async function callLater(');
+  const end = helper.indexOf('    const completeAndNext', start);
+  vm.runInContext(helper.slice(start, end), context);
+  const result = await context.callLater({ onStored(receipt) {
+    assert.equal(receipt.requestId, payload.requestId);
+    assert.equal(receipt.dueAt, dueAt);
+    events.push('independent durable confirmation');
+  } });
+  assert.deepEqual(events, ['refreshAgent()', 'callbackIntentProbe.dropCallLaterReply = true', '[data-action="call-later"]:enabled',
+    'independent durable confirmation', 'refreshAgent()', '#work-call-later-retry:enabled', 'owner scope unchanged']);
+  assert.equal(result.requestId, payload.requestId);
+  assert.equal(result.replay, 'replayed');
+});
+
+for (const scenario of ['complete', 'call-later', 'call-later after terminal output loss']) test(`Native Wrap-up gates ${scenario}`, async () => {
+  const lostOutput = scenario !== 'complete' && scenario !== 'call-later';
+  const mode = lostOutput ? 'call-later' : scenario;
   const calls = [];
   const now = Date.now();
   const cutoff = now + 4000;
   const worker = { attempt: id(3), deadline: new Date(now + 8000).toISOString() };
-  const target = { scope: { tenant: id(1), runtime: id(2) } };
+  const target = { scope: { tenant: id(1), runtime: id(2) }, pins: { endLeaf: 'end', terminalReportLeaf: 'report', terminalWrapLeaf: 'wrap' } };
   const signerDigest = 'a'.repeat(64);
   const endRequest = id(4);
   const projected = '{"authorized":"pickup"}';
@@ -52,9 +109,31 @@ test('fE waits for a clean Pickup commit before Connected authority and queues o
     terminal: ['STATION_PHYSICAL_TERMINAL_PAIR_REPORTER_ACK ' + worker.attempt + ' stored ' + signerDigest],
   };
   const ctx = vm.createContext({ check: value => assert.ok(value), Date,
-    async marker(actor, pattern) { calls.push(actor.name); return pattern.exec(markers[actor.name].shift()) ?? assert.fail('unexpected actor checkpoint'); },
+    async marker(actor, pattern) {
+      calls.push(actor.name);
+      if (lostOutput && actor.name === 'terminal') throw new Error('Original worker output unavailable');
+      return pattern.exec(markers[actor.name].shift()) ?? assert.fail('unexpected actor checkpoint');
+    },
     async kubectl() { calls.push('grant read'); return 'grant'; },
     async sleep() {},
+    sql() { assert.fail('Expected independent readback to own the database query'); },
+    async readInstalledPhysicalWrapProof(read, input) {
+      assert.ok(lostOutput && typeof read === 'function');
+      assert.equal(input.endRequestId, endRequest);
+      assert.equal(input.pickup, projected);
+      assert.equal(input.terminalWrapLeaf, target.pins.terminalWrapLeaf);
+      calls.push('independent terminal proof');
+      return { kind: 'verified-installed-terminal', ready: true, digest: signerDigest };
+    },
+    async waitForInstalledCallLaterResume(read, scope, receipt) {
+      assert.equal(typeof read, 'function');
+      assert.equal(scope.attempt, worker.attempt);
+      assert.equal(scope.tenant, target.scope.tenant);
+      assert.equal(scope.runtime, target.scope.runtime);
+      assert.equal(scope.terminalDigest, signerDigest);
+      assert.equal(receipt.requestId, id(8));
+      calls.push('worker resume confirmed');
+    },
   });
   const implementation = installed.slice(installed.indexOf('async function finishNative('), installed.indexOf('async function runInstalled('));
   vm.runInContext('let stage;\n' + implementation, ctx);
@@ -67,12 +146,32 @@ test('fE waits for a clean Pickup commit before Connected authority and queues o
     },
     audit: { async read(anchor) { assert.equal(anchor, 'anchor'); calls.push('pickup audit'); enterAudit(); return projected; } },
     completeWriter: async () => calls.push('terminal authorization'),
-    wrapWriter: async () => ({ deadline: Date.now() + 2000 }),
+    async wrapWriter({ terminalAck, terminalProof }) {
+      if (lostOutput) assert.ok(!terminalAck && terminalProof.digest === signerDigest);
+      else assert.match(terminalAck, new RegExp(signerDigest + '$'));
+      return { deadline: Date.now() + 2000 };
+    },
     browser: { verifyMedia: async () => 'media',
       async end() { calls.push('keyboard End'); return { requestId: endRequest }; },
       async completeAndNext(value) { assert.equal(value.expectedNextInteractionId, id(7)); calls.push('Complete and Next'); },
+      async callLater({ onStored }) {
+        calls.push('Call Later');
+        await onStored({ requestId: id(8) });
+        calls.push('Call Later replay');
+        return { requestId: id(8) };
+      },
     },
-    async enqueue() { calls.push('ordinary enqueue'); return id(7); },
+    ...(mode === 'complete' ? {
+      async enqueue() { calls.push('ordinary enqueue'); return id(7); },
+    } : {
+      async onDeferred(receipt, digest) {
+        assert.equal(receipt.requestId, id(8));
+        assert.equal(digest, signerDigest);
+        calls.push('deferred receipt captured');
+      },
+      resumeScope: { source: id(9) },
+    }),
+    terminal: mode,
     keepPickupLaneFree: true,
   });
   await auditing;
@@ -84,8 +183,16 @@ test('fE waits for a clean Pickup commit before Connected authority and queues o
   assert.ok(calls.indexOf('pickup audit') < calls.indexOf('connected publication'));
   assert.ok(calls.lastIndexOf('connected') < calls.indexOf('end launch'));
   assert.ok(calls.indexOf('end') < calls.indexOf('keyboard End'));
-  assert.ok(calls.indexOf('keyboard End') < calls.indexOf('ordinary enqueue'));
-  assert.ok(calls.indexOf('ordinary enqueue') < calls.indexOf('Complete and Next'));
+  if (lostOutput) assert.ok(calls.indexOf('independent terminal proof') < calls.indexOf('wrap launch'));
+  if (mode === 'complete') {
+    assert.ok(calls.indexOf('keyboard End') < calls.indexOf('ordinary enqueue'));
+    assert.ok(calls.indexOf('ordinary enqueue') < calls.indexOf('Complete and Next'));
+    assert.ok(!calls.includes('Call Later'));
+  } else {
+    assert.ok(!calls.includes('ordinary enqueue') && !calls.includes('Complete and Next'));
+    assert.ok(calls.indexOf('wrap launch') < calls.indexOf('Call Later'));
+    assert.deepEqual(calls.slice(-4), ['Call Later', 'deferred receipt captured', 'Call Later replay', 'worker resume confirmed']);
+  }
 });
 
 test('installed ICE diagnostics retain only the bounded peer, answer and transport facts', () => {
@@ -234,6 +341,7 @@ async function scenario(options = {}) {
           return vm.runInContext(expression, pc);
         },
         async api(path) {
+          if (path === '/api/logout') return { code: 200 };
           if (path === '/api/session') return { code: 200, body: {
             tenantId: tenant, tenantSlug, email: 'agent@example.invalid', role: 'agent', userId: id(9),
           } };

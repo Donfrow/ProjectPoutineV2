@@ -292,6 +292,14 @@ func (s *Store) PublishVoice(ctx context.Context, tenant, actor, id string, expe
 	return s.publish(ctx, tenant, actor, id, expectedHead, expectedActive, workflow.ValidateVoiceGraph)
 }
 
+func (s *Store) PublishBookedVoice(ctx context.Context, tenant, actor, id string, expectedHead, expectedActive int64) (Detail, error) {
+	return s.publish(ctx, tenant, actor, id, expectedHead, expectedActive, workflow.ValidateBookedVoiceGraph)
+}
+
+func (s *Store) PublishCallbackAlert(ctx context.Context, tenant, actor, id string, expectedHead, expectedActive int64) (Detail, error) {
+	return s.publish(ctx, tenant, actor, id, expectedHead, expectedActive, workflow.ValidateCallbackAlert)
+}
+
 func (s *Store) publish(ctx context.Context, tenant, actor, id string, expectedHead, expectedActive int64,
 	validate func(workflow.Graph) []workflow.Issue) (Detail, error) {
 	return tenantTx(ctx, s.db, tenant, false, func(tx *sql.Tx) (Detail, error) {

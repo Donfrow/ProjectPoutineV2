@@ -44,7 +44,7 @@ func (event Event) valid() bool {
 	switch event.Kind {
 	case "interaction.enqueued", "interaction.voice_transfer_arrived", "interaction.callback_queued":
 		return event.Revision == 1
-	case "interaction.callback_resumed", "interaction.callback_deferred_cancelled",
+	case "interaction.callback_resumed", "interaction.callback_deferred_cancelled", "interaction.callback_cancelled",
 		"interaction.callback_platform_fault_deferred", "interaction.callback_platform_exhausted":
 		return event.Revision > 2
 	case "offer.created", "offer.expired", "offer.declined", "offer.accepted", "interaction.wrap_up", "interaction.completed", "interaction.abandoned",

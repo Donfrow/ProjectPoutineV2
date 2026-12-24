@@ -355,9 +355,403 @@ function Get-CallbackStationReplacementTransition([string] $Scope) {
             deliveryRootUID='c35e68b4-f230-4f68-886c-fa28ae5a3e5e'
         }
     }
+    if ($Scope -ceq '333dec1601') {
+        $previous = Get-CallbackStationReplacementTransition '332dec13ff'
+        return [pscustomobject]@{
+            priorScope='332dec13ff'
+            readyAction='manual-333-platform-ready'
+            tenant='f11a134e-a45b-4e7c-b30e-dd50bade68f1'
+            retiredTenants=$previous.retiredTenants + 'f11a134e-a45b-4e7c-b30e-dd50bade68f1'
+            historyFiles=$previous.historyFiles + 'Read-Callback333ManualPredecessor.sql'
+            queue='cda53601-c658-4b06-a338-09e974c021f0'
+            binding='bb9729d1-90c0-41cf-9f73-5001611a58ae'
+            platformSHA='3066ec7ffa0c810034b893466a9796b6ee7ebbfad2d58a191ac163de41e9c265'
+            bootstrap='callback-station-bootstrap-ec8238f4ae'
+            delivery='callback-station-delivery-c3f479490f'
+            bootstrapSecretUID='715f0531-28e2-4b8b-9468-025bd836ca2a'
+            deliverySecretUID='67820f9b-5444-4c30-8874-2f1379524a90'
+            bootstrapRootUID='9a9e9fd1-3223-49d8-b47c-270c409774e4'
+            deliveryRootUID='5af73efa-6da9-4205-9a9f-e72042447f76'
+        }
+    }
+    if ($Scope -ceq '333dec1602') {
+        $previous = Get-CallbackStationReplacementTransition '333dec1601'
+        return [pscustomobject]@{
+            priorScope='333dec1601'
+            readyAction='manual-333-retry-platform-ready'
+            tenant='4a2495a6-a6a1-4d3d-9015-582e245dfd47'
+            retiredTenants=$previous.retiredTenants + '4a2495a6-a6a1-4d3d-9015-582e245dfd47'
+            historyFiles=$previous.historyFiles + 'Read-Callback333ManualFailedPredecessor.sql'
+            queue='77b1273a-89be-4ecc-91a3-1bc90167a058'
+            binding='8e80eb1d-e619-45e3-951e-ddcef2c8cd35'
+            platformSHA='55c5a9f82ab2c928443edb91433b79e1ff4f866da95119198207696df2cb67eb'
+            bootstrap='callback-station-bootstrap-c3f151d356'
+            delivery='callback-station-delivery-0b884427df'
+            bootstrapSecretUID='0055e04a-cb37-4205-a400-82b560baa159'
+            deliverySecretUID='e16ed616-b58d-4c42-af56-43336365febd'
+            bootstrapRootUID='3cf95bcf-25e8-4d21-bffc-1880dca29079'
+            deliveryRootUID='b63c600f-6fec-4f2d-87cb-bb2d3f3755f9'
+            acceptanceSecretUID='17ac5e8c-4a53-4545-bb16-03875e52ca6f'
+        }
+    }
+    if ($Scope -ceq '333dec1603') {
+        $previous = Get-CallbackStationReplacementTransition '333dec1602'
+        return [pscustomobject]@{
+            priorScope='333dec1602'
+            readyAction='manual-333-next-platform-ready'
+            tenant='1248ef6c-2b59-4a36-b496-772549d4ac45'
+            queue='2657b2fa-2ca7-47d3-89a5-8284f88a9b9b'
+            binding='29a3e4f4-f570-469b-a58c-9297babc6184'
+            retiredTenants=$previous.retiredTenants + '1248ef6c-2b59-4a36-b496-772549d4ac45'
+            historyFiles=$previous.historyFiles + 'Read-Callback333RecoveredPhysicalPair.sql'
+            platformSHA='a574b4cbe98697b2278d3ed7e32d9503b7c9c0db50a7613b77ef787e186efe0c'
+            acceptanceSecretUID='af11c1b4-d977-452b-8fef-f4ed184c444a'
+        }
+    }
+    if ($Scope -ceq '333dec1604') {
+        $previous = Get-CallbackStationReplacementTransition '333dec1603'
+        $identity = Get-Callback333PlatformPreflightIdentity
+        return [pscustomobject]@{
+            priorScope='333dec1603'
+            readyAction='platform-333-preflight-bootstrap-ready'
+            tenant='3a02c610-cf7d-4d2e-b376-aef696e5f9fd'
+            queue='1a4d1b34-a65d-46dd-a297-8ec7ba6c9ea4'
+            binding='4d0c3643-2e38-4eb6-aa4d-c51140e3f5ed'
+            retiredTenants=$previous.retiredTenants + '3a02c610-cf7d-4d2e-b376-aef696e5f9fd'
+            historyFiles=$previous.historyFiles + 'Read-Callback333CompletedManual.sql'
+            platformSHA='6089e5e3c66c2944ad34f0739632da68b6ac28f1209611d2b51d44a94e71e374'
+            bootstrap='callback-station-bootstrap-970d87e439'
+            delivery='callback-station-delivery-c76116beaf'
+            bootstrapSecretUID='d962600f-280a-4d5d-89d5-3c8da425efa5'
+            deliverySecretUID='835820d2-42f7-44e6-b0ba-4f96b66f9f80'
+            bootstrapRootUID='cf147e60-134c-4fde-b725-368560850229'
+            deliveryRootUID='a0ba41cf-ae10-4bcb-97f9-2dda5251de5d'
+            acceptanceSecretUID=$identity.loginSecretUID
+        }
+    }
+    if ($Scope -ceq '333dec1605') {
+        $previous = Get-CallbackStationReplacementTransition '333dec1604'
+        $identity = Get-Callback333PlatformPreflightIdentity $Scope
+        $prior = Get-Callback333PlatformPreflightIdentity '333dec1604'
+        return [pscustomobject]@{
+            priorScope='333dec1604'
+            readyAction='platform-333-preflight-retry-bootstrap-ready'
+            tenant='ca715421-25df-4076-9a3e-359b29984e04'
+            queue='21a34ac9-6c4a-42a7-aa71-b940e20beb0c'
+            binding='1b4eee28-0d0d-4ea7-ad15-1e3462f3de46'
+            retiredTenants=$previous.retiredTenants + 'ca715421-25df-4076-9a3e-359b29984e04'
+            historyFiles=$previous.historyFiles
+            failedReadyPredecessor=$true
+            platformSHA=$prior.closedPlatformTemplateSHA256
+            bootstrap=$prior.bootstrap
+            delivery=$prior.delivery
+            bootstrapSecretUID=$prior.bootstrapCredentialUID
+            deliverySecretUID=$prior.deliveryCredentialUID
+            bootstrapRootUID=$prior.bootstrapTrustUID
+            deliveryRootUID=$prior.deliveryTrustUID
+            acceptanceSecretUID=$identity.loginSecretUID
+        }
+    }
+    if ($Scope -cin @('333dec1608','333dec1609','333dec1610','333dec1611')) {
+        $prior = if ($Scope -ceq '333dec1611') { Get-Callback333TenthIdentity } elseif ($Scope -ceq '333dec1610') { Get-Callback333NinthIdentity } elseif ($Scope -ceq '333dec1609') { Get-Callback333RetryIdentity } else { Get-Callback333SuccessorIdentity }
+        $identity = if ($Scope -ceq '333dec1611') { Get-Callback333EleventhIdentity } elseif ($Scope -ceq '333dec1610') { Get-Callback333TenthIdentity } elseif ($Scope -ceq '333dec1609') { Get-Callback333NinthIdentity } else { Get-Callback333RetryIdentity }
+        $transition = Get-CallbackStationReplacementTransition $prior.replacementScope
+        $transition.priorScope = $prior.replacementScope
+        $transition.readyAction = 'no-answer-333-retry-bootstrap-ready'
+        foreach ($key in 'tenant','queue','binding','bootstrap','delivery') { $transition.$key = $prior.$key }
+        $transition.retiredTenants += $prior.tenant
+        $transition.platformSHA = $prior.closedPlatformTemplateSHA256
+        $transition.platformPod = $prior.closedPlatformPod
+        $transition.platformReplicaSet = $prior.closedPlatformReplicaSet
+        $transition.bootstrapSecretUID = $prior.bootstrapCredentialUID
+        $transition.deliverySecretUID = $prior.deliveryCredentialUID
+        $transition.bootstrapRootUID = $prior.bootstrapTrustUID
+        $transition.deliveryRootUID = $prior.deliveryTrustUID
+        $transition.acceptanceSecretUID = $identity.loginSecretUID
+        return $transition
+    }
+    if ($Scope -ceq '333dec1607') {
+        $previous = Get-CallbackStationReplacementTransition '333dec1606'
+        $prior = Get-Callback333NoAnswerIdentity
+        $identity = Get-Callback333SuccessorIdentity
+        return [pscustomobject]@{
+            priorScope=$prior.replacementScope
+            readyAction='no-answer-333-successor-bootstrap-ready'
+            tenant=$prior.tenant
+            queue=$prior.queue
+            binding=$prior.binding
+            retiredTenants=$previous.retiredTenants + $prior.tenant
+            historyFiles=$previous.historyFiles
+            platformSHA='7a8ba36e3ca39b5acd63bd8643c40e5dcc83c5a65879d7eb35ab2976bc4cb8a6'
+            platformPod='eb7cd933-95a8-4ba7-8d58-82abe150a431'
+            platformReplicaSet='a3557e74-2d2c-4261-9122-c8a64b8f6590'
+            bootstrap=$prior.bootstrap
+            delivery=$prior.delivery
+            bootstrapSecretUID=$prior.bootstrapCredentialUID
+            deliverySecretUID=$prior.deliveryCredentialUID
+            bootstrapRootUID=$prior.bootstrapTrustUID
+            deliveryRootUID=$prior.deliveryTrustUID
+            acceptanceSecretUID=$identity.loginSecretUID
+        }
+    }
+    if ($Scope -ceq '333dec1606') {
+        $previous = Get-CallbackStationReplacementTransition '333dec1605'
+        $prior = Get-Callback333PlatformPreflightIdentity '333dec1605'
+        $identity = Get-Callback333NoAnswerIdentity
+        return [pscustomobject]@{
+            priorScope=$prior.scope
+            readyAction='no-answer-333-bootstrap-ready'
+            tenant=$prior.tenant
+            queue=$prior.queue
+            binding=$prior.binding
+            retiredTenants=$previous.retiredTenants + $prior.tenant
+            historyFiles=$previous.historyFiles
+            completedPlatformPredecessor=$true
+            platformSHA=$prior.standbyPlatformTemplateSHA256
+            platformPod=$prior.standbyPlatformPod
+            platformReplicaSet=$prior.standbyPlatformReplicaSet
+            bootstrap=$prior.bootstrap
+            delivery=$prior.delivery
+            bootstrapSecretUID=$prior.bootstrapCredentialUID
+            deliverySecretUID=$prior.deliveryCredentialUID
+            bootstrapRootUID=$prior.bootstrapTrustUID
+            deliveryRootUID=$prior.deliveryTrustUID
+            acceptanceSecretUID=$identity.loginSecretUID
+        }
+    }
+}
+
+function Get-Callback333EleventhIdentity {
+    $identity = (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'CallbackStationDiagnosticImages.json') -Raw | ConvertFrom-Json).installedNoAnswer333Eleventh
+    $previous = Get-Callback333TenthIdentity
+    if ($identity.replacementScope -cne '333dec1611' -or
+        $identity.candidateScope -cne '333dec1611' -or
+        $identity.scope -cne '333dec1611' -or
+        $identity.tenant -cne 'a5de83dc-eb7d-436d-afa0-ffff366c56c3' -or
+        $identity.agent -cne '610e9210-3832-4603-9592-51150e4e3da5' -or
+        $identity.queue -cne '7a03ed62-a05d-41c1-9162-4f1022b5f968' -or
+        $identity.workflow -cne '54def6bd-cc52-4667-9dad-c7b2e61c007c' -or
+        $identity.workflowDigest -cne '60079a2cf5526d8aef4619cd3ffab5db404b47240260f07bd70fd7d3527a2ecc' -or
+        $identity.loginSecretUID -cne '127d7439-5345-423d-be5b-f47a4a55f530' -or
+        $identity.binding -cne '18c9a5a5-8728-4131-939e-10062edd3ba7' -or
+        $identity.generation -cne '2a0dfd82-f866-4cdd-b793-8b9cc9c85d54' -or
+        $identity.runtime -cne 'a16590e0-d0a2-412b-bdd0-5fddfa3dda13' -or
+        $identity.nativeSecret -cne 'callback-station-native-a16590e0d0a2' -or
+        $identity.predecessorSipUID -cne '0734a396-576a-4567-ace2-f1330437487b' -or
+        $identity.workflowRevision -cne '1' -or
+        $identity.postgresPod -cne $previous.postgresPod -or $identity.voice -cne $previous.voice -or $identity.platform -cne $previous.platform) {
+        throw 'The commissioned 11 no-answer fixture identity changed.'
+    }
+    $identity
+}
+
+function Get-Callback333EleventhProof {
+    $evidence = Join-Path $PSScriptRoot '../../.cache/ppv2-333-installed-candidate'
+    $proof = & (Join-Path $PSScriptRoot 'Close-Callback333NoAnswerRoute.ps1') -Tenth -ProofOnly `
+        -EvidencePath (Join-Path $evidence 'no-answer-tenth-installed.json') `
+        -NativeEvidencePath (Join-Path $evidence 'no-answer-tenth-native.json')
+    if ($proof -isnot [string] -or !$proof.StartsWith('SELECT (')) { throw 'Missing 10 predecessor proof.' }
+    $proof.Trim().TrimEnd(';')
+}
+
+function Get-Callback333TenthIdentity {
+    $identity = (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'CallbackStationDiagnosticImages.json') -Raw | ConvertFrom-Json).installedNoAnswer333Tenth
+    $previous = Get-Callback333NinthIdentity
+    if ($identity.replacementScope -cne '333dec1610' -or
+        $identity.candidateScope -cne '333dec1610' -or
+        $identity.scope -cne '333dec1610' -or
+        $identity.tenant -cne '50026b51-5001-4a3b-a9db-000a928e09f6' -or
+        $identity.agent -cne '10bb5967-2ea1-4b2b-81bf-bc0daaa2c82e' -or
+        $identity.queue -cne '4c7a8791-f720-4a1c-b3a5-0ab2101b9081' -or
+        $identity.workflow -cne '68d0e22d-36ee-4fa6-b3e4-6574d5eb6832' -or
+        $identity.workflowDigest -cne '51cf60d25b25853867186195ab486d3c92b56c547c385209f02b5601306d9047' -or
+        $identity.loginSecretUID -cne '3ad2e521-d36d-4110-b937-bfd50d12f9a6' -or
+        $identity.binding -cne 'e9fcec79-d48b-4b37-9041-e611cfaf35be' -or
+        $identity.generation -cne 'df6cb345-251a-4ceb-a40c-6051e2d7c7f2' -or
+        $identity.runtime -cne 'f1974792-7431-457b-b944-8ae40d493f79' -or
+        $identity.nativeSecret -cne 'callback-station-native-f19747927431' -or
+        $identity.predecessorSipUID -cne 'd43d7945-34c0-4deb-9f23-8576e377395e' -or
+        $identity.workflowRevision -cne '1' -or
+        $identity.postgresPod -cne $previous.postgresPod -or $identity.voice -cne $previous.voice -or $identity.platform -cne $previous.platform) {
+        throw 'The commissioned 10 no-answer fixture identity changed.'
+    }
+    $identity
+}
+
+function Get-Callback333TenthProof {
+    $sql = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '../voice/callback332/recoverpark/closed09.sql')).Trim().TrimEnd(';')
+    if (!$sql) { throw 'Missing 09 predecessor proof.' }
+    $earlier = Get-Callback333NinthProof
+    "SELECT ($earlier) AND ($sql)"
+}
+
+function Get-Callback333NinthIdentity {
+    $identity = (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'CallbackStationDiagnosticImages.json') -Raw | ConvertFrom-Json).installedNoAnswer333Ninth
+    $previous = Get-Callback333RetryIdentity
+    if ($identity.replacementScope -cne '333dec1609' -or
+        $identity.candidateScope -cne '333dec1609' -or
+        $identity.scope -cne '333dec1609' -or
+        $identity.tenant -cne 'c0992620-b20f-491d-9cc2-783e89778a4e' -or
+        $identity.agent -cne 'ed0a09ad-4820-436a-95b0-0b3265501a17' -or
+        $identity.queue -cne '446848b8-4fa9-44d0-88de-c6f945d8b5c9' -or
+        $identity.workflow -cne '208aec88-ea47-4c16-8fd8-ce57147e3ddd' -or
+        $identity.workflowDigest -cne 'a30404ccd68a68d274480db3c269c4133877c2378a7a48c54dcefdcf2aef4059' -or
+        $identity.loginSecretUID -cne 'c9693865-cc28-4c97-bdf0-96a270df6119' -or
+        $identity.binding -cne 'ec8c27bf-52c0-4590-8e41-adec7863d9de' -or
+        $identity.generation -cne '3fc38c69-3c81-4426-b0eb-425757be0a1a' -or
+        $identity.runtime -cne '8f309fc0-c0c8-4d42-821d-10e6a987d5da' -or
+        $identity.nativeSecret -cne 'callback-station-native-8f309fc0c0c8' -or
+        $identity.predecessorSipUID -cne 'c9b3b9f7-b7ed-447f-a25d-cc2500f6a45b' -or
+        $identity.workflowRevision -cne '1' -or
+        $identity.postgresPod -cne $previous.postgresPod -or $identity.voice -cne $previous.voice -or $identity.platform -cne $previous.platform) {
+        throw 'The commissioned 09 no-answer fixture identity changed.'
+    }
+    $identity
+}
+
+function Get-Callback333NinthProof {
+    $sql = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '../voice/callback332/recoverpark/closed.sql')).Trim().TrimEnd(';')
+    if (!$sql) { throw 'Missing 08 post-Park predecessor proof.' }
+    $earlier = Get-Callback333RetryProof
+    "SELECT ($earlier) AND ($sql)"
+}
+
+function Get-Callback333RetryIdentity {
+    $identity = (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'CallbackStationDiagnosticImages.json') -Raw | ConvertFrom-Json).installedNoAnswer333Retry
+    $previous = Get-Callback333SuccessorIdentity
+    if ($identity.replacementScope -cne '333dec1608' -or $identity.candidateScope -cne '333dec1608' -or
+        $identity.tenant -cne 'f4a62238-19d4-418c-9228-cf6876564821' -or $identity.queue -cne 'a31a7ca1-3388-4ce6-8338-e5cd8051c950' -or
+        $identity.agent -cne '8350342c-a80a-4ebf-a6c1-202862851bd1' -or $identity.workflow -cne '2985eca2-1b44-4214-a0ba-d8bd4ba6e58a' -or
+        $identity.workflowRevision -ne 1 -or $identity.workflowDigest -cne '167377dc023f22ea5e4967d7b6ce69ba3a0a0479733a2d0af08cf7702ca200af' -or
+        $identity.loginSecretUID -cne 'd9524056-5f9d-4f22-8d45-e6a2bc75b3df' -or $identity.binding -cne '5c95ea84-b614-4802-b672-6ebec4425a4a' -or
+        $identity.runtime -cne '0975fa9e-4ad2-4131-b470-39b14d312fb9' -or $identity.nativeSecret -cne 'callback-station-native-0975fa9e4ad2' -or
+        $identity.generation -cne '10081de2-341f-44bf-af87-98d468a00fea' -or $identity.postgresPod -cne $previous.postgresPod -or
+        $identity.voice -cne $previous.voice -or $identity.platform -cne $previous.platform) {
+        throw 'The commissioned 08 no-answer fixture identity changed.'
+    }
+    $identity
+}
+
+function Get-Callback333RetryProof {
+    . (Join-Path $PSScriptRoot 'Get-Callback333ClaimedFailureProof.ps1')
+    $proof = Get-Callback333ClaimedFailureProof
+    if (!$proof) { throw 'Missing the claimed 07 predecessor proof.' }
+    $cold = Get-Callback333SuccessorProof
+    "SELECT ($cold) AND ($($proof.Trim().TrimEnd(';')))"
+}
+
+function Get-Callback333SuccessorIdentity {
+    $identity = (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'CallbackStationDiagnosticImages.json') -Raw | ConvertFrom-Json).installedNoAnswer333Successor
+    $previous = Get-Callback333NoAnswerIdentity
+    if ($identity.replacementScope -cne '333dec1607' -or $identity.candidateScope -cne '333dec1607' -or
+        $identity.tenant -cne 'c7f6483a-b1a1-42fe-8e0e-823160274055' -or $identity.queue -cne '2e5912fb-116a-46bc-8fd6-a2b9cab1ac8c' -or
+        $identity.agent -cne '6e0722ea-bbcc-4315-a163-0fec9c35ce69' -or $identity.workflow -cne '5ae133d4-84d2-4900-851f-6187cdea9b70' -or
+        $identity.workflowRevision -ne 1 -or $identity.workflowDigest -cne 'bfe3f7e0779c637ed06329dcb40fd9f9bffbcd16de0e9d05ee5f2e4eadfa988b' -or
+        $identity.loginSecretUID -cne '57b5589b-131c-437c-b3f2-d74edf155dd2' -or $identity.binding -cne 'eb0d3651-d71c-4101-ab23-3977f0b31e73' -or
+        $identity.runtime -cne '96fc19eb-f513-4bf6-af0b-70aa1b6ee287' -or $identity.nativeSecret -cne 'callback-station-native-96fc19ebf513' -or
+        $identity.generation -cne '08210b17-c387-46cc-8911-736508e47c68' -or $identity.postgresPod -cne '86ef0fae-7166-41d5-9391-5ddd881b969b' -or
+        $identity.voice -cne $previous.voice -or $identity.platform -cne $previous.platform) {
+        throw 'The commissioned 07 no-answer fixture identity changed.'
+    }
+    $identity
+}
+
+function Get-Callback333SuccessorProof {
+    . (Join-Path $PSScriptRoot 'Get-Callback333ColdFailureProof.ps1')
+    $proof = Get-Callback333ColdFailureProof
+    if (!$proof) { throw 'Missing the cold 06 predecessor proof.' }
+    "$proof AND EXISTS (SELECT FROM v2_voice.callback_station_runtimes WHERE runtime_id='d62fd12f-eaba-4136-bcfb-a235d316ca7a' AND retired_at IS NOT NULL AND drained_at IS NOT NULL)"
+}
+
+function Get-Callback333NoAnswerIdentity {
+    $identity = (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'CallbackStationDiagnosticImages.json') -Raw | ConvertFrom-Json).installedNoAnswer333
+    if ($identity.replacementScope -cne '333dec1606' -or $identity.tenant -cne 'a98956e3-ae77-4dae-b490-ace2946ead01' -or
+        $identity.queue -cne 'd172e812-14c5-4941-bc25-7c7239e480dd' -or $identity.workflow -cne '12666acb-d7cf-41ab-97cd-6f84d92f7804' -or
+        $identity.workflowRevision -ne 1 -or $identity.workflowDigest -cne '410a9a0ce3bef75a191128fc507071e03e6b1f6c19febf8da85586cc66b09587' -or
+        $identity.loginSecretUID -cne '5af75769-a080-458f-a4a7-0054ff0fc8fa' -or $identity.agent -cne '47e5bd60-bd82-48b1-87f0-c1dab2cb7662' -or
+        $identity.binding -cne 'b49d0438-8af6-41e0-8de8-d2fa1b937a88' -or $identity.runtime -cne 'd62fd12f-eaba-4136-bcfb-a235d316ca7a' -or
+        $identity.generation -cne '7d2573b1-9d64-4fb8-8ba4-3ad8603a5417' -or $identity.postgresPod -cne '36740ce8-b923-4849-82e0-903180fd8c94' -or
+        $identity.platform -cne 'docker.io/projectpoutine-v2/platform@sha256:27331b14f66a6c6e6defda2678ea718f3e0a54b7647ea59f07eea4c09400940a') {
+        throw 'The commissioned 06 no-answer fixture identity changed.'
+    }
+    $identity
+}
+
+function Get-Callback333NoAnswerPredecessorProof([string] $EvidencePath,[switch] $RetainedHistory) {
+    if (!$EvidencePath) { throw 'The 06 operator requires the completed 05 installed evidence file.' }
+    $prior = Get-Callback333PlatformPreflightIdentity '333dec1605'
+    $proof = & (Join-Path $PSScriptRoot 'Close-Callback333CompletedPlatformRoute.ps1') -AcceptanceScope '333dec1605' -EvidencePath $EvidencePath -ProofOnly -RetainedHistory:$RetainedHistory
+    if ($proof -isnot [string] -or !$proof.StartsWith('SELECT count(*)=1',[StringComparison]::Ordinal)) {
+        throw 'The completed 05 predecessor history is unavailable.'
+    }
+    "SELECT ($($proof.Trim().TrimEnd(';'))) AND EXISTS (SELECT FROM v2_voice.bindings WHERE (tenant_id,queue_id,generation)=('$($prior.tenant)','$($prior.queue)','$($prior.binding)') AND NOT enabled AND drained AND disabled_at IS NOT NULL)"
+}
+
+function Get-Callback333PlatformPreflightIdentity([string] $Scope = '333dec1604') {
+    $registry = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'CallbackStationDiagnosticImages.json') -Raw | ConvertFrom-Json
+    if ($Scope -ceq '333dec1605') {
+        $identity = $registry.platformPreflight333Retry
+        if ($identity.scope -cne $Scope -or $identity.tenant -cne 'd1baf3e5-28e1-483f-ada1-68b50cfd7841' -or
+            $identity.queue -cne '50b173f6-d4bd-4e1a-939a-851cf59bfe37' -or $identity.workflow -cne '4213c03d-29c2-4f17-b7fa-8afe4ac7f3ff' -or
+            $identity.workflowRevision -ne 1 -or $identity.loginSecretUID -cne '638be336-40a8-414d-85b8-f58b3d297315' -or
+            $identity.postgresPod -cne '36740ce8-b923-4849-82e0-903180fd8c94' -or
+            $identity.binding -cne '53f972eb-8f8d-4c13-b24a-7b37676b93d2' -or
+            $identity.runtime -cne 'd098987d-b373-4aa1-8b76-2b97ea475c1b' -or $identity.generation -cne '1e16bdd4-3ff0-458d-bdd7-de3c42ca9f7e' -or
+            $identity.prepareSourceVoicePod -cne '5bc2665b-4c9a-44e5-a859-36e19364ebc5' -or
+            $identity.prepareSourceReplicaSet -cne 'db6e3d24-d9ea-46bf-bc9e-d07deac84ecb' -or
+            $identity.predecessorSipUID -cne '1fa9ef22-c4cf-4980-af09-68579e2b85d8' -or
+            $identity.platform -cne $registry.platformPreflight333.platform -or $identity.voice -cne $registry.platformPreflight333.voice -or
+            $identity.predecessorVoiceImage -cne $registry.platformPreflight333.voice) {
+            throw 'The commissioned 05 platform preflight and restored 04 predecessor identities changed.'
+        }
+        return $identity
+    }
+    if ($Scope -cne '333dec1604') { throw 'The platform preflight identity requires a commissioned exact scope.' }
+    $identity = $registry.platformPreflight333
+    if ($identity.scope -cne '333dec1604' -or $identity.tenant -cne 'ca715421-25df-4076-9a3e-359b29984e04' -or
+        $identity.queue -cne '21a34ac9-6c4a-42a7-aa71-b940e20beb0c' -or $identity.workflow -cne 'f0868ca0-7668-49ec-bf67-ef22b907b121' -or
+        $identity.workflowRevision -ne 1 -or $identity.loginSecretUID -cne 'a21ef97d-d352-412c-b39e-bdd5f9014710' -or
+        $identity.postgresPod -cne '36740ce8-b923-4849-82e0-903180fd8c94' -or
+        $identity.runtime -cne 'cbce5d8c-2868-4133-bab5-4b6bf56abe39' -or $identity.generation -cne 'cb653ce5-e874-4765-a658-d74f9cd06ddf' -or
+        $identity.platform -cne 'docker.io/projectpoutine-v2/platform@sha256:27331b14f66a6c6e6defda2678ea718f3e0a54b7647ea59f07eea4c09400940a') {
+        throw 'The commissioned 04 platform preflight identity changed.'
+    }
+    return $identity
+}
+
+function Get-Callback333ManualNextIdentity {
+    $identity = (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'CallbackStationDiagnosticImages.json') -Raw | ConvertFrom-Json).manual333Next
+    if ($identity.scope -cne '333dec1603' -or $identity.tenant -cne '3a02c610-cf7d-4d2e-b376-aef696e5f9fd' -or
+        $identity.queue -cne '1a4d1b34-a65d-46dd-a297-8ec7ba6c9ea4' -or $identity.workflow -cne '2f74d157-61fb-4e3b-84ce-fb7ff334cb76' -or
+        $identity.workflowRevision -ne 1 -or $identity.loginSecretUID -cne 'af11c1b4-d977-452b-8fef-f4ed184c444a' -or
+        $identity.postgresPod -cne '36740ce8-b923-4849-82e0-903180fd8c94' -or
+        $identity.platform -cnotmatch '\Adocker\.io/projectpoutine-v2/platform@sha256:[a-f0-9]{64}\z') {
+        throw 'The commissioned 03 manual Platform identity changed.'
+    }
+    return $identity
 }
 
 function Get-CallbackStationDiagnosticPlatformImage([string] $Scope) {
+    if ($Scope -ceq '333dec1611') { return (Get-Callback333EleventhIdentity).platform }
+    if ($Scope -ceq '333dec1610') { return (Get-Callback333TenthIdentity).platform }
+    if ($Scope -ceq '333dec1609') { return (Get-Callback333NinthIdentity).platform }
+    if ($Scope -ceq '333dec1608') { return (Get-Callback333RetryIdentity).platform }
+    if ($Scope -ceq '333dec1607') { return (Get-Callback333SuccessorIdentity).platform }
+    if ($Scope -ceq '333dec1606') { return (Get-Callback333NoAnswerIdentity).platform }
+    if ($Scope -cin @('333dec1604','333dec1605')) { return (Get-Callback333PlatformPreflightIdentity $Scope).platform }
+    if ($Scope -ceq '333dec1603') { return (Get-Callback333ManualNextIdentity).platform }
+    if ($Scope -ceq '333dec1602') {
+        $identity = (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'CallbackStationDiagnosticImages.json') -Raw | ConvertFrom-Json).manual333Retry
+        if ($identity.scope -cne $Scope -or $identity.tenant -cne '1248ef6c-2b59-4a36-b496-772549d4ac45' -or
+            $identity.queue -cne '2657b2fa-2ca7-47d3-89a5-8284f88a9b9b' -or
+            $identity.platform -cnotmatch '\Adocker\.io/projectpoutine-v2/platform@sha256:[a-f0-9]{64}\z') {
+            throw 'The commissioned 3.33 retry Platform identity changed.'
+        }
+        return $identity.platform
+    }
+    if ($Scope -ceq '333dec1601') {
+        return 'docker.io/projectpoutine-v2/platform@sha256:27331b14f66a6c6e6defda2678ea718f3e0a54b7647ea59f07eea4c09400940a'
+    }
     if ($Scope -cnotin @('332dec13e2','332dec13f3','332dec13f4','332dec13f5','332dec13f6','332dec13f7','332dec13f8','332dec13f9','332dec13fa','332dec13fb','332dec13fc','332dec13fd','332dec13fe','332dec13ff')) { return }
     $identity = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'CallbackStationDiagnosticImages.json')) | ConvertFrom-Json
     if ($identity.replacement -cne '332dec13e2' -or $identity.subsequentReplacement -cne '332dec13f3' -or

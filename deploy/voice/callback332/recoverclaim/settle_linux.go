@@ -45,14 +45,18 @@ func recoverInstalled(ctx context.Context, target recoveryTarget, checkOnly bool
 	}
 	defer clear(wire)
 	input := recoveryInput{target: target}
+	expectedRoles := len(workerRoles)
+	if target.sealedPrePark {
+		expectedRoles = 0
+	}
 	if json.Unmarshal(wire, &input) != nil || len(input.Plan) == 0 || len(input.Plan) > 4096 ||
-		len(input.Verifiers) != len(workerRoles) || (checkOnly && input.Native != "") ||
+		len(input.Verifiers) != expectedRoles || (checkOnly && input.Native != "") ||
 		(!checkOnly && input.Native != target.nativeReceipt()) ||
 		(target.admitted && input.Admission != admissionChecked) || (!target.admitted && input.Admission != "") {
 		return errors.New("missing exact signed recovery input")
 	}
 	for _, role := range workerRoles {
-		if !workerVerifier.MatchString(input.Verifiers[role]) {
+		if !target.sealedPrePark && !workerVerifier.MatchString(input.Verifiers[role]) {
 			return errors.New("invalid worker verifier")
 		}
 	}
@@ -81,7 +85,7 @@ func recoverInstalled(ctx context.Context, target recoveryTarget, checkOnly bool
 	if err != nil {
 		return err
 	}
-	if target.preparedCustody {
+	if target.preparedCustody || target.sealedPrePark {
 		err = verifyWorkerDisconnected(ctx, db)
 	} else {
 		err = closeWorkerSessions(ctx, db)
@@ -123,7 +127,7 @@ func readInitialGate(ctx context.Context, db *sql.DB, input recoveryInput) error
 			return err
 		}
 	}
-	if err := verifyWorkerRoles(ctx, tx, input.Verifiers, replay); err != nil {
+	if err := verifyWorkerRoles(ctx, tx, input.Verifiers, replay || input.target.sealedPrePark); err != nil {
 		return err
 	}
 	if err := verifyWorkerDisconnected(ctx, tx); err != nil {
@@ -175,16 +179,16 @@ func settleRecovery(ctx context.Context, db *sql.DB, input recoveryInput, before
 			return time.Time{}, err
 		}
 	}
-	if err = verifyWorkerRoles(ctx, tx, input.Verifiers, replay); err != nil {
+	if err = verifyWorkerRoles(ctx, tx, input.Verifiers, replay || input.target.sealedPrePark); err != nil {
 		return time.Time{}, err
 	}
-	if input.target.preparedCustody {
+	if input.target.preparedCustody || input.target.sealedPrePark {
 		if err = verifyWorkerDisconnected(ctx, tx); err != nil {
 			return time.Time{}, err
 		}
 	}
 	if !replay {
-		stamp.Time, err = closeExactAuthority(ctx, tx, pins)
+		stamp.Time, err = closeExactAuthority(ctx, tx, pins, input.target.sealedPrePark)
 		if err != nil {
 			return time.Time{}, err
 		}
@@ -211,7 +215,7 @@ func settleRecovery(ctx context.Context, db *sql.DB, input recoveryInput, before
 		return time.Time{}, errors.New("the exact runtime-drained settlement failed")
 	}
 	if !replay {
-		if err = sealExactWorkers(ctx, tx, pins); err != nil {
+		if err = sealExactWorkers(ctx, tx, pins, input.target.sealedPrePark); err != nil {
 			return time.Time{}, err
 		}
 	}
@@ -261,13 +265,16 @@ func verifyWorkerRoles(ctx context.Context, tx *sql.Tx, verifiers map[string]str
 	return nil
 }
 
-func closeExactAuthority(ctx context.Context, tx *sql.Tx, pins map[string]string) (time.Time, error) {
+func closeExactAuthority(ctx context.Context, tx *sql.Tx, pins map[string]string, alreadySealed bool) (time.Time, error) {
 	var stamp time.Time
 	row := tx.QueryRowContext(ctx, `UPDATE v2_voice.callback_station_runtimes
 		SET retired_at=statement_timestamp(),drained_at=statement_timestamp()
 		WHERE (tenant_id,runtime_id)=($1,$2) AND retired_at IS NULL AND drained_at IS NULL RETURNING drained_at`, pins["tenant"], pins["runtime"])
 	if err := row.Scan(&stamp); err != nil {
 		return time.Time{}, err
+	}
+	if alreadySealed {
+		return stamp, nil
 	}
 	if err := updateExact(ctx, tx, `UPDATE v2_voice.callback_enrollment_qa_authority
 		SET enabled=false WHERE (tenant_id,station_generation)=($1,$2) AND enabled`, pins["tenant"], pins["generation"]); err != nil {
@@ -276,7 +283,7 @@ func closeExactAuthority(ctx context.Context, tx *sql.Tx, pins map[string]string
 	return stamp, nil
 }
 
-func sealExactWorkers(ctx context.Context, tx *sql.Tx, pins map[string]string) error {
+func sealExactWorkers(ctx context.Context, tx *sql.Tx, pins map[string]string, alreadySealed bool) error {
 	tenant, attempt, runtime := pins["tenant"], pins["attempt"], pins["runtime"]
 	for _, table := range []string{"callback_station_service_intents", "callback_recipient_eligibility_preparations", "callback_custody_preparations"} {
 		if err := updateExact(ctx, tx, "UPDATE v2_voice."+table+" SET enabled=false WHERE (tenant_id,attempt_id,runtime_id)=($1,$2,$3) AND enabled",
@@ -288,6 +295,9 @@ func sealExactWorkers(ctx context.Context, tx *sql.Tx, pins map[string]string) e
 		WHERE (tenant_id,attempt_id,runtime_id)=($1,$2,$3) AND purpose='witness' AND enabled AND clock_timestamp()>=not_after`,
 		tenant, attempt, runtime); err != nil {
 		return err
+	}
+	if alreadySealed {
+		return nil
 	}
 	for _, role := range workerRoles {
 		if _, err := tx.ExecContext(ctx, "ALTER ROLE "+role+" NOLOGIN PASSWORD NULL"); err != nil {

@@ -61,6 +61,27 @@ func TestPionActuallyGathersTheScopedBrowserAnswer(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	answer := negotiate(ctx, pc, offer)
+	privateAPI, stopPrivate, e := peerAPI(true)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer stopPrivate()
+	privatePC, e := privateAPI.NewPeerConnection(webrtc.Configuration{})
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer privatePC.Close()
+	privateTrack, e := webrtc.NewTrackLocalStaticRTP(pcmu, "station", "private")
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e = privatePC.AddTrack(privateTrack); e != nil {
+		t.Fatal(e)
+	}
+	privateAnswer := negotiateStation(ctx, privatePC, offer, true)
+	if !voicewire.PrivateBrowserAnswer(privateAnswer) || voicewire.BrowserSDP(privateAnswer, true) || voicewire.PrivateBrowserAnswer(answer) {
+		t.Fatal("normal and private callback candidates were not isolated")
+	}
 	if !voicewire.BrowserSDP(answer, true) || strings.Count(answer, "a=candidate:") != 1 {
 		rawCount := 0
 		if local := pc.LocalDescription(); local != nil {

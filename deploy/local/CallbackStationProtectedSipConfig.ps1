@@ -121,6 +121,71 @@ function Assert-CallbackStationProtectedSipConfigMap {
     }
 }
 
+function New-CallbackStationPlatformPreflightSipConfigMap {
+    param([Parameter(Mandatory)]$Baseline,
+        [Parameter(Mandatory)][ValidatePattern('\A(?-i:[a-f0-9]{10})\z')][string] $Scope,
+        [Parameter(Mandatory)][ValidatePattern('\A333dec160[45]\z')][string] $ReplacementScope)
+
+    $restore = New-CallbackStationProtectedSipConfigMap -Baseline $Baseline -Scope $Scope
+    $protectedXML = $restore.Manifest.data.'freeswitch.xml'
+    $xml = Read-CallbackStationPublicSipXML $protectedXML
+    $profilesPath = '/document/section[@name="configuration"]/configuration[@name="sofia.conf"]/profiles'
+    $profiles = $xml.SelectNodes($profilesPath)
+    $guard = $xml.SelectNodes("$profilesPath/profile[@name='voice-callback-guard']")
+    if ($profiles.Count -ne 1 -or $guard.Count -ne 1 -or
+        $xml.SelectNodes("$profilesPath/profile/settings/param[@name='sip-port' and @value='5072']").Count -ne 1 -or
+        $xml.SelectNodes("$profilesPath/profile[@name='voice-switch']/settings/param[@name='sip-port' and @value='5060']").Count -ne 1 -or
+        $xml.SelectNodes("$profilesPath/profile[@name='voice-callback-station']/settings/param[@name='sip-port' and @value='5074']").Count -ne 1 -or
+        $guard[0].SelectNodes("settings/param[@name='sip-port' and @value='5072']").Count -ne 1 -or
+        $guard[0].SelectNodes("settings/param[@name='bind-params' and @value='transport=udp']").Count -ne 1 -or
+        $guard[0].SelectNodes("settings/param[@name='context' and @value='voice-callback-guard-disabled']").Count -ne 1) {
+        throw 'The protected Voice configuration lacks one exact synthetic recipient guard profile.'
+    }
+
+    # Delete the exact serialized stanza without re-serializing any sibling or dialplan byte.
+    $stanza = $guard[0].OuterXml
+    $start = $protectedXML.IndexOf($stanza,[StringComparison]::Ordinal)
+    if ($start -lt 0 -or $protectedXML.LastIndexOf($stanza,[StringComparison]::Ordinal) -ne $start) {
+        throw 'The recipient guard profile has no unambiguous byte span in the protected Voice configuration.'
+    }
+    $faultXML = $protectedXML.Remove($start,$stanza.Length)
+    $null = $guard[0].ParentNode.RemoveChild($guard[0])
+    if ((Read-CallbackStationPublicSipXML $faultXML).OuterXml -cne $xml.OuterXml -or
+        (Get-CallbackStationProtectedSipSHA256 $faultXML.Insert($start,$stanza)) -cne $restore.SHA256) {
+        throw 'The fault configuration did not reconstruct the exact guarded Voice configuration.'
+    }
+    $sha = Get-CallbackStationProtectedSipSHA256 $faultXML
+    [pscustomobject]@{
+        Scope=$Scope;ReplacementScope=$ReplacementScope;SHA256=$sha;RestorePlan=$restore
+        Manifest=[ordered]@{
+            apiVersion='v1';kind='ConfigMap';immutable=$true
+            metadata=[ordered]@{
+                name="voice-station-platform-fault-$Scope";namespace='projectpoutine-v2'
+                labels=[ordered]@{'projectpoutine.version'='v2';'projectpoutine.station-physical-rollout'=$Scope;
+                    'projectpoutine.station-replacement'=$ReplacementScope}
+                annotations=[ordered]@{'projectpoutine.station-sip-sha256'=$sha;
+                    'projectpoutine.station-sip-restore-sha256'=$restore.SHA256}
+            }
+            data=[ordered]@{'freeswitch.xml'=$faultXML}
+        }
+    }
+}
+
+function Assert-CallbackStationPlatformPreflightSipConfigMap {
+    param([Parameter(Mandatory)]$Candidate,[Parameter(Mandatory)]$Plan)
+    Assert-CallbackStationProtectedSipConfigMap -Candidate $Candidate -Plan $Plan
+    if ($Plan.ReplacementScope -cnotin @('333dec1604','333dec1605') -or $Candidate.metadata.name -cne "voice-station-platform-fault-$($Plan.Scope)" -or
+        $Candidate.metadata.labels.'projectpoutine.station-physical-rollout' -cne $Plan.Scope -or
+        $Candidate.metadata.labels.'projectpoutine.station-replacement' -cne $Plan.ReplacementScope -or
+        $Candidate.metadata.annotations.'projectpoutine.station-sip-restore-sha256' -cne $Plan.RestorePlan.SHA256 -or
+        $Plan.RestorePlan.Manifest.metadata.name -cne "voice-station-sip-$($Plan.Scope)" -or
+        $Plan.RestorePlan.Manifest.metadata.namespace -cne $Candidate.metadata.namespace -or
+        (Get-CallbackStationProtectedSipSHA256 $Plan.RestorePlan.Manifest.data.'freeswitch.xml') -cne $Plan.RestorePlan.SHA256 -or
+        $Candidate.metadata.annotations.'projectpoutine.station-sip-restore-sha256' -ceq $Plan.SHA256) {
+        throw 'The platform fault ConfigMap or its exact guarded restoration is outside the commissioned scope.'
+    }
+}
+
 function Get-CallbackStationProtectedSipNativeProbe {
     param([Parameter(Mandatory)][ValidatePattern('\A(?-i:[a-f0-9]{64})\z')][string] $SHA256)
     @'
@@ -144,5 +209,32 @@ awk '$2 == "0100007F:13D0" { guard++ } $2 == "0100007F:13D2" { station++ }
     END { exit !(guard == 1 && station == 1 && !bad) }' /proc/net/udp
 awk '$2 ~ /:(13D0|13D2)$/ { bad++ } END { exit bad != 0 }' /proc/net/tcp /proc/net/tcp6 /proc/net/udp6
 printf '%s\n' protected-station-sip-ready
+'@ -replace '__CONFIG_SHA__',$SHA256
+}
+
+function Get-CallbackStationPlatformPreflightSipNativeProbe {
+    param([Parameter(Mandatory)][ValidatePattern('\A(?-i:[a-f0-9]{64})\z')][string] $SHA256)
+    @'
+set -eu
+test "$(id -u):$(id -g)" = 65532:65532
+test ! -e /var/run/secrets/kubernetes.io/serviceaccount/token
+test "$(sha256sum /voice-config/freeswitch.xml | cut -d ' ' -f 1)" = '__CONFIG_SHA__'
+awk '$5 == "/voice-config" && $6 ~ /^ro(,|$)/ { good++ } END { exit good != 1 }' /proc/self/mountinfo
+status=$(/opt/freeswitch/bin/fs_cli -n -x status voice-switch)
+printf '%s\n' "$status" | grep -Eq 'session\(s\) per Sec out of max 3,'
+printf '%s\n' "$status" | grep -Eq '^8 session\(s\) max$'
+test "$(/opt/freeswitch/bin/fs_cli -n -x 'sofia xmlstatus profile voice-callback-guard' voice-switch)" = 'Invalid Profile!'
+profiles=$(/opt/freeswitch/bin/fs_cli -n -x 'sofia status' voice-switch)
+printf '%s\n' "$profiles" | awk '
+    $1 == "voice-switch" && $2 == "profile" && $3 ~ /@127\.0\.0\.1:5060$/ && $4 == "RUNNING" { ordinary++ }
+    $1 == "voice-callback-station" && $2 == "profile" && $3 ~ /@127\.0\.0\.1:5074(;transport=udp)?$/ && $4 == "RUNNING" { station++ }
+    $1 == "voice-callback-guard" || $3 ~ /:5072(;|$)/ { guard++ }
+    $2 == "profile" && $1 !~ /^[0-9]+$/ { profiles++ }
+    END { exit !(ordinary == 1 && station == 1 && profiles == 2 && !guard) }'
+awk '$2 == "0100007F:13C4" { ordinary++ } $2 == "0100007F:13D2" { station++ }
+    $2 ~ /:13D0$/ || ($2 ~ /:13D2$/ && $2 !~ /^0100007F:/) { bad++ }
+    END { exit !(ordinary == 1 && station == 1 && !bad) }' /proc/net/udp
+awk '$2 ~ /:(13D0|13D2)$/ { bad++ } END { exit bad != 0 }' /proc/net/tcp /proc/net/tcp6 /proc/net/udp6
+printf '%s\n' platform-preflight-station-sip-ready
 '@ -replace '__CONFIG_SHA__',$SHA256
 }

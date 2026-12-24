@@ -1,0 +1,143 @@
+# Staged only. The installer must supply a digest-pinned image, immutable
+# scope and Secrets, and verify the separate receiver ingress policy.
+# Values are exact bytes without trailing newlines except PEM files.
+# callback-service-scope ConfigMap keys tenant and station are distinct UUIDs.
+# target is the enrolled sip:<2-12 digits>@<RFC1918 IPv4>:5060 destination.
+# Secret callback-service-db supplies the PG CA PEM db-ca.crt and database-url
+# postgres://v2_callback_service_worker:<64 lowercase hex>@postgres.projectpoutine-v2.svc.cluster.local:5432/poutine_v2?sslmode=verify-full
+# Secret callback-service-tls supplies one PEM server CA ca.crt, server.sha256
+# (lowercase hex SHA256 of server leaf DER), and client-only tls.crt/tls.key
+# with sole DNS SAN callback-service.projectpoutine-v2.internal. Server identity
+# is callback-native.projectpoutine-v2.svc.cluster.local, serverAuth only.
+# --check probes local credentials and DB privileges. Before --drain, fence
+# the station with callback_service_state(...,'drain'). Investigate unknown
+# outcomes independently. Neither command sends a dispatch.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: callback-service
+  namespace: projectpoutine-v2
+  labels: {projectpoutine.version: v2}
+spec:
+  replicas: 0
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: &worker
+      app.kubernetes.io/name: callback-service
+      projectpoutine.version: v2
+  template:
+    metadata:
+      labels: *worker
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 40
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65548
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: worker
+          image: docker.io/projectpoutine-v2/callback-service:local
+          imagePullPolicy: Never
+          command: [/callbackservice]
+          env:
+            - {name: V2_CALLBACK_SERVICE, value: installed-local}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 25m, memory: 16Mi}
+            limits: {cpu: 250m, memory: 64Mi}
+          readinessProbe:
+            exec:
+              command: [/callbackservice, --check]
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 1
+          volumeMounts:
+            - {name: db, mountPath: /callback-service-db, readOnly: true}
+            - {name: tls, mountPath: /callback-service-tls, readOnly: true}
+            - {name: scope, mountPath: /callback-service-scope, readOnly: true}
+      volumes:
+        - name: db
+          secret:
+            secretName: callback-service-db
+            defaultMode: 0440
+            items:
+              - {key: database-url, path: database-url}
+              - {key: db-ca.crt, path: db-ca.crt}
+        - name: tls
+          secret:
+            secretName: callback-service-tls
+            defaultMode: 0440
+            items:
+              - {key: tls.crt, path: tls.crt}
+              - {key: tls.key, path: tls.key}
+              - {key: ca.crt, path: ca.crt}
+              - {key: server.sha256, path: server.sha256}
+        - name: scope
+          configMap:
+            name: callback-service-scope
+            defaultMode: 0440
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: callback-service-egress
+  namespace: projectpoutine-v2
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: callback-service
+      projectpoutine.version: v2
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: voice-switch
+              projectpoutine.version: v2
+      ports:
+        - {protocol: TCP, port: 9443}
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: postgres
+              app.kubernetes.io/component: foundation-data
+      ports:
+        - {protocol: TCP, port: 5432}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels: {k8s-app: kube-dns}
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: callback-service-database-access
+  namespace: projectpoutine-v2
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: postgres
+      app.kubernetes.io/component: foundation-data
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: callback-service
+              projectpoutine.version: v2
+      ports:
+        - {protocol: TCP, port: 5432}
+

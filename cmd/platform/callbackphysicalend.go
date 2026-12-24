@@ -83,7 +83,12 @@ func (app *application) requestCallbackPhysicalEnd(w http.ResponseWriter, r *htt
 		FROM v2_voice.pilot_dispatch_callback_physical_end($1,$2,$3,$4,$5,$6,$7)`
 	}
 	args := []any{owner.TenantID, owner.UserID, input.AttemptID, input.InteractionID, input.PickupRevision, input.RequestID, fingerprint[:]}
-	if app.callbackPhysicalOwner != nil {
+	if app.privateCallbackFor(owner.TenantID) {
+		query = "SELECT outcome,state,revision,requested_at,deadline FROM v2_voice.request_private_end($1,$2,$3,$4,$5,$6,$7)"
+		if app.callbackBrowserLink.connectedV2() {
+			query = "SELECT outcome,state,revision,requested_at,deadline FROM v2_voice.request_connected_end_v2($1,$2,$3,$4,$5,$6,$7)"
+		}
+	} else if app.callbackPhysicalOwner != nil {
 		query = `SELECT outcome,state,revision,requested_at,deadline
 		FROM v2_voice.installed_dispatch_callback_physical_end($1,$8,$2,$3,$4,$5,$6,$7)`
 		args = append(args, app.callbackPhysicalOwner.runtime)

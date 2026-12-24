@@ -72,8 +72,12 @@ func run(args []string, in io.Reader, out io.Writer, now time.Time) error {
 		if err := generateDelivery(in, out, now); err != nil {
 			return fmt.Errorf("could not provision private callback delivery worker identities: %w", err)
 		}
+	case len(args) == 1 && args[0] == "no-answer":
+		if err := generateNoAnswer(in, out, now); err != nil {
+			return fmt.Errorf("could not provision private callback no-answer worker identities: %w", err)
+		}
 	default:
-		return errors.New("usage: callbackstationpki [workers|delivery]")
+		return errors.New("usage: callbackstationpki [workers|delivery|no-answer]")
 	}
 	return nil
 }
@@ -158,14 +162,15 @@ func readIngress(in io.Reader, now time.Time) (ingressIdentity, string, error) {
 	return input, fmt.Sprintf("%x", sha256.Sum256(serverDER)), nil
 }
 
-func newIssuer(name string, now time.Time) (issuerIdentity, error) {
+func newIssuer(name string, now time.Time, usages ...x509.ExtKeyUsage) (issuerIdentity, error) {
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		return issuerIdentity{}, err
 	}
 	cert := &x509.Certificate{Subject: pkix.Name{CommonName: name}, IsCA: true,
 		BasicConstraintsValid: true, MaxPathLen: 0, MaxPathLenZero: true, KeyUsage: x509.KeyUsageCertSign,
-		NotBefore: now.Add(-time.Minute), NotAfter: now.Add(7 * 24 * time.Hour)}
+		ExtKeyUsage: usages,
+		NotBefore:   now.Add(-time.Minute), NotAfter: now.Add(7 * 24 * time.Hour)}
 	der, err := sign(cert, cert, &key.PublicKey, key)
 	if err != nil {
 		return issuerIdentity{}, err

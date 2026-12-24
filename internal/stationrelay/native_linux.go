@@ -305,6 +305,10 @@ func decodeNativeEvent(body []byte) (nativeEvent, error) {
 }
 
 func decodeNativeEventFields(body []byte, recipientFields bool) (nativeEvent, error) {
+	return decodeNativeEventTypes(body, recipientFields, false)
+}
+
+func decodeNativeEventTypes(body []byte, recipientFields, ringing bool) (nativeEvent, error) {
 	decoder := json.NewDecoder(bytes.NewReader(body))
 	open, err := decoder.Token()
 	if err != nil || open != json.Delim('{') {
@@ -363,9 +367,12 @@ func decodeNativeEventFields(body []byte, recipientFields bool) (nativeEvent, er
 	switch event["Event-Name"] {
 	case "CHANNEL_ANSWER", "CHANNEL_PARK", "CHANNEL_BRIDGE", "CHANNEL_HANGUP_COMPLETE", "CUSTOM":
 		return event, nil
-	default:
-		return nil, errors.New("unexpected native station event type")
+	case "CHANNEL_PROGRESS", "CHANNEL_PROGRESS_MEDIA":
+		if ringing {
+			return event, nil
+		}
 	}
+	return nil, errors.New("unexpected native station event type")
 }
 
 func nextNativeEvent(ctx context.Context, conn net.Conn, reader *bufio.Reader, boot string) (nativeEvent, error) {
@@ -430,6 +437,11 @@ func (n nativeSource) apiWithin(ctx context.Context, request string, withinWindo
 	defer conn.Close()
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stop()
+	return nativeAPIRequest(ctx, conn, reader, request, 128, withinWindow)
+}
+
+func nativeAPIRequest(ctx context.Context, conn net.Conn, reader *bufio.Reader, request string,
+	maxResponse int, withinWindow func() bool) (string, error) {
 	if ctx.Err() != nil || (withinWindow != nil && !withinWindow()) {
 		return "", errors.New("station relay native API window closed before its request")
 	}
@@ -438,7 +450,7 @@ func (n nativeSource) apiWithin(ctx context.Context, request string, withinWindo
 		return "", errors.New("station relay could not send the fixed native API request")
 	}
 	frame, err := readNativeFrame(reader)
-	if err != nil || frame.kind != "api/response" || frame.reply != "" || len(frame.body) > 128 || ctx.Err() != nil ||
+	if err != nil || frame.kind != "api/response" || frame.reply != "" || len(frame.body) > maxResponse || ctx.Err() != nil ||
 		(withinWindow != nil && !withinWindow()) {
 		return "", errors.New("station relay received an invalid native API response")
 	}

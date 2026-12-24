@@ -33,6 +33,9 @@ func main() {
 }
 
 func run(ctx context.Context, args []string) error {
+	if len(args) == 1 && args[0] == "private-station" {
+		return runPrivateStation(ctx)
+	}
 	if len(args) == 1 && args[0] == "callback-station" {
 		return runCallbackStation(ctx)
 	}
@@ -90,7 +93,15 @@ func run(ctx context.Context, args []string) error {
 }
 
 func newPeerAPI() (*webrtc.API, func() error, error) {
-	listener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: mediaPort})
+	return peerAPI(false)
+}
+
+func peerAPI(private bool) (*webrtc.API, func() error, error) {
+	port := mediaPort
+	if private {
+		port = voicewire.PrivateBrowserPort
+	}
+	listener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port})
 	if err != nil {
 		return nil, nil, errors.New("browser media could not bind pod loopback")
 	}

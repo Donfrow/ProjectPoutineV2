@@ -15,12 +15,13 @@ import (
 )
 
 type callbackPhysicalWrapView struct {
-	AttemptID     string                `json:"attemptId"`
-	InteractionID string                `json:"interactionId"`
-	QueueID       string                `json:"queueId"`
-	Revision      int64                 `json:"revision"`
-	State         string                `json:"state"`
-	Dispositions  []routing.Disposition `json:"dispositions"`
+	AttemptID     string                    `json:"attemptId"`
+	InteractionID string                    `json:"interactionId"`
+	QueueID       string                    `json:"queueId"`
+	Revision      int64                     `json:"revision"`
+	State         string                    `json:"state"`
+	Dispositions  []routing.Disposition     `json:"dispositions"`
+	CallLater     *callbackCallLaterOptions `json:"callLater,omitempty"`
 }
 
 type agentCompletionRequest struct {
@@ -93,7 +94,10 @@ func (app *application) writeCallbackPhysicalCompletion(ctx context.Context, tx 
 		FROM v2_voice.pilot_complete_callback_physical_wrap_up($1,$2,$3,$4,$5,$6,$7,$8)`
 	args := []any{owner.TenantID, owner.UserID, input.AttemptID, input.ID, input.Revision, fingerprint[:], input.RequestID,
 		sql.NullString{String: input.DispositionID, Valid: input.DispositionID != ""}}
-	if app.callbackPhysicalOwner != nil {
+	if app.privateCallbackFor(owner.TenantID) {
+		query = `SELECT outcome,interaction_id,revision,completed_at,disposition_id,disposition_label
+			FROM v2_voice.complete_private_callback($1,$2,$3,$4,$5,$6,$7,$8)`
+	} else if app.callbackPhysicalOwner != nil {
 		query = `SELECT outcome,interaction_id,revision,completed_at,disposition_id,disposition_label
 		FROM v2_voice.installed_complete_callback_physical_wrap_up($1,$9,$2,$3,$4,$5,$6,$7,$8)`
 		args = append(args, app.callbackPhysicalOwner.runtime)
@@ -136,7 +140,10 @@ func (app *application) readCallbackPhysicalWrap(r *http.Request, owner identity
 	query := `SELECT attempt_id,interaction_id,queue_id,revision,state,dispositions
 		FROM v2_voice.pilot_read_callback_physical_wrap_up($1,$2,NULL,$3)`
 	args := []any{owner.TenantID, owner.UserID, fingerprint[:]}
-	if app.callbackPhysicalOwner != nil {
+	if app.privateCallbackFor(owner.TenantID) {
+		query = `SELECT attempt_id,interaction_id,queue_id,revision,state,dispositions
+			FROM v2_voice.read_private_callback($1,$2,$3)`
+	} else if app.callbackPhysicalOwner != nil {
 		query = `SELECT attempt_id,interaction_id,queue_id,revision,state,dispositions
 		FROM v2_voice.installed_read_callback_physical_wrap_up($1,$4,$2,$3)`
 		args = append(args, app.callbackPhysicalOwner.runtime)

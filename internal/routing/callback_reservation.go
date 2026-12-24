@@ -6,6 +6,8 @@ import (
 	"errors"
 	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 type CallbackReservation struct {
@@ -140,7 +142,8 @@ func (s *Store) ReserveCallback(ctx context.Context, tenant, agent, interaction,
 		) INSERT INTO v2_voice.callback_reservations (tenant_id,interaction_id,binding,queue_id,agent_id,offer_revision,request_id,session_hash,deadline)
 		SELECT $1,id,binding,queue_id,$3,$4,$5,$6,offer_expires_at FROM reserved WHERE offer_expires_at>clock_timestamp()
 		RETURNING `+reservationFields, tenant, interaction, agent, revision, request, session[:]))
-		if errors.Is(err, sql.ErrNoRows) {
+		var denied *pgconn.PgError
+		if errors.Is(err, sql.ErrNoRows) || (errors.As(err, &denied) && denied.Code == "23514" && denied.ConstraintName == "callback_service_unavailable") {
 			return CallbackReservation{}, ErrConflict
 		}
 		return receipt, err

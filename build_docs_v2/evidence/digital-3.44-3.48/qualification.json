@@ -1,0 +1,86 @@
+{
+  "date": "2026-12-22",
+  "scope": "isolated V2",
+  "proposal": "v1",
+  "iteration": 1,
+  "score": 84,
+  "hostPackagesPassed": [
+    "projectpoutinev2/cmd/callbackalerts",
+    "projectpoutinev2/cmd/callbackdeferral",
+    "projectpoutinev2/cmd/callbackstationpki",
+    "projectpoutinev2/cmd/platform",
+    "projectpoutinev2/cmd/voicewatch",
+    "projectpoutinev2/internal/callbacknotification",
+    "projectpoutinev2/internal/callbacksignal",
+    "projectpoutinev2/internal/callmedia",
+    "projectpoutinev2/internal/history",
+    "projectpoutinev2/internal/identity",
+    "projectpoutinev2/internal/localsip",
+    "projectpoutinev2/internal/mailbox",
+    "projectpoutinev2/internal/operations",
+    "projectpoutinev2/internal/quality",
+    "projectpoutinev2/internal/queueposition",
+    "projectpoutinev2/internal/recordingevidence",
+    "projectpoutinev2/internal/routing",
+    "projectpoutinev2/internal/sms",
+    "projectpoutinev2/internal/stationrelay",
+    "projectpoutinev2/internal/voice",
+    "projectpoutinev2/internal/voicemailreturn",
+    "projectpoutinev2/internal/voicewire",
+    "projectpoutinev2/internal/whatsapp",
+    "projectpoutinev2/internal/workflow",
+    "projectpoutinev2/deploy/voice/mediaqa"
+  ],
+  "vet": "pass",
+  "digital": {
+    "artifacts": [
+      "internal/sms SHA256 2206b422a0ce8fe5da6c15c59ec909ccebbeae6ad3a3fdb2d29a203e2e7b1c4e",
+      "internal/mailbox SHA256 095f236446b4cc27c967aecaff674b18da44e134f63ae34ba7eb05cd65713d0d",
+      "internal/whatsapp SHA256 374733ce0cd1b6a49daa463dbb70d063ab07ecbf834c71a57d3c9b81be40aa0b",
+      "cmd/platform SHA256 f3f54797511c6b3772c53a2f91b81e09f9e3edeebe0772e8c3773fbc60cfb19f",
+      "PostgreSQL postgres@sha256:f1c3376c26f2609ab9f29f71f824103fe2fcd8ee0346485cb6122a4f93df6f94 schema SHA256 a4d49e7637410c400752d22b94caaf61fd9c5daec94d0dcd569b78068dd71c13"
+    ],
+    "passed": [
+      "TestDigitalSMSPostgres",
+      "TestMailboxLoopback",
+      "TestCommitAndTLS",
+      "TestSignedWebhook",
+      "TestReplyAndEarlyReceipts",
+      "TestStopAndOwnership",
+      "TestExclusiveWriterAndRouteExpiry",
+      "TestConflictingStopSurvivesExpiry",
+      "TestMailboxSignedInPostgres",
+      "TestDigitalReportingHTTP",
+      "TestDigitalSMSHTTP"
+    ],
+    "skipped": 0,
+    "fixtureRemoved": true
+  },
+  "callbackRegression": {
+    "artifacts": [
+      "internal/routing SHA256 da0bb91c4e1b90b00056f03e0e92b809cbc46f991a002acb7f30b768725acecc",
+      "internal/voice SHA256 79c05754f5dc856e13206c5846e1b7f0fdc8bc66af8ca81126dcc35310c22b34",
+      "cmd/platform SHA256 f3f54797511c6b3772c53a2f91b81e09f9e3edeebe0772e8c3773fbc60cfb19f",
+      "cmd/callbackalerts SHA256 4bad96d8c8ecadfaff9036463cca9af4bc5a3f603f01e7c2b33997abf2f52a49",
+      "PostgreSQL postgres@sha256:f1c3376c26f2609ab9f29f71f824103fe2fcd8ee0346485cb6122a4f93df6f94 schema SHA256 b2e1aea37a0cb387d1464b0a4b78cc21068f61c695a82b415a22ba4c6f09614f"
+    ],
+    "passed": [
+      "TestCallbackNextAlertsPostgres",
+      "TestCallbackNextBookingsPostgres",
+      "TestCallbackOffersPostgres",
+      "TestCallbackNextPositionPostgres",
+      "TestCallbackNextBookingVoicePostgres",
+      "TestCallbackNextBookingAdminHTTP",
+      "TestCallbackNextPositionHTTP",
+      "TestCallbackNextAlertCLI"
+    ],
+    "skipped": 0,
+    "fixtureRemoved": true
+  },
+  "chrome": [
+    "390px synthetic Reporting focus, DST boundaries and CSV download action passed",
+    "390px synthetic Agent keyboard email reply and confirmation passed"
+  ],
+  "installedRollout": false,
+  "liveProviders": false
+}

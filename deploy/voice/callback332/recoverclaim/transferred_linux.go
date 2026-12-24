@@ -54,6 +54,15 @@ var transferredRegistrationPredicates = map[string]string{
 }
 
 func gateForTarget(target recoveryTarget) string {
+	if target.pins["attempt"] == eligible09.pins["attempt"] {
+		return eligible09Gate()
+	}
+	if target.pins["attempt"] == parked08.pins["attempt"] {
+		return parked08Gate()
+	}
+	if target.sealedPrePark {
+		return prePark07Gate()
+	}
 	if target.recipientLeg == "" {
 		return claimGateSQL
 	}

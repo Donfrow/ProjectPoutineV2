@@ -81,6 +81,12 @@ func callbackWorkerPaths(purpose string) []string {
 		return []string{CallbackStationClaimV2Path}
 	case CallbackStationWitnessDNS:
 		return []string{CallbackStationPairPath}
+	case CallbackNoAnswerStationName:
+		return []string{CallbackNoAnswerStationPath}
+	case CallbackNoAnswerRecipientName:
+		return []string{CallbackNoAnswerRecipientPath}
+	case CallbackNoAnswerApplyName:
+		return []string{CallbackNoAnswerApplyPath}
 	case CallbackBrowserLinkAdapterName:
 		return []string{CallbackBrowserLinkCheckout, CallbackBrowserLinkAnswer, CallbackBrowserLinkLease, CallbackBrowserLinkOwnerLease}
 	case CallbackStationParkWitnessName:

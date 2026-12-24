@@ -1,0 +1,41 @@
+{
+  "at": "2026-12-23T16:55:46.949Z",
+  "image": "docker.io/projectpoutine-v2/voice@sha256:dbe3d8312690e73c5a8acc8d9fc777fb4ef34e54ff8de226604cb3dbac5ba236",
+  "runner": "deploy/local/CallbackC3.ps1",
+  "sha256": {
+    "deploy/local/CallbackC3.ps1": "7fa31e546c2f0282be31b6551d03dd56b7c16170b930da727eb2ae0541abb05f",
+    "deploy/voice/Test-Voice.ps1": "149f0e661a6160409d35f970e53e44d821de04854f4a6f7eb715d479064538f2",
+    "deploy/voice/callback332/Test-BrowserStation.ps1": "2c4dfd2495eece85043df153722ba51fc898a6b176c10a4db7f2f65ab60a78d2",
+    "deploy/voice/callback332/browser-station-qa.cjs": "5fd98404d954ef0c3a99ada57ddd0a3778846b32ec63144081a570146ab6b327"
+  },
+  "runs": [
+    {
+      "args": "-CurrentC1",
+      "passed": true,
+      "exitCode": 0,
+      "logSHA256": {
+        "controller": "15349cdfe9f0f0861c105c28f8b542f1fc967edaac1937da4f8a77ef427cf2a0",
+        "adapter": "f1477770c986b4d4b8939dac3fb2705ff0cf4c0189f855fc98777d5c5d62a589",
+        "no-dispatch": "f58fd4d0e04b19b239742599b8dd58a10a444ca981128313d81fab64e251408e"
+      },
+      "advancingInboundRtpPackets": 38,
+      "tone880Over440dB": 62.4,
+      "result": "Owner End, both terminal receipts, Wrap-up, exact disposition and capacity release passed."
+    },
+    {
+      "args": "-CurrentC1 -ProofLoss",
+      "passed": true,
+      "exitCode": 0,
+      "logSHA256": {
+        "controller": "585a61c4bc01e76d68b7b9c7c6f4ff9c9e6b6b06a94e47283c59d8892b9fd8b5",
+        "adapter": "8804bd412df6405694c549e0a3421f6ec39c4fd49268a0740e779a5cfc830578",
+        "no-dispatch": "1ecc228c1f633dcea80684210d89ae040d690f088cdcaff82ade0497b70b8cdb"
+      },
+      "advancingInboundRtpPackets": 37,
+      "tone880Over440dB": 66.5,
+      "result": "Withheld recipient terminal proof retained Agent capacity. Settlement and disposition were denied."
+    }
+  ],
+  "both": "Signed-in 390px Chrome pickup and reciprocal PCMU. Separate two-session no-dispatch reservation privacy, keyboard cancellation and capacity release. No remaining fixture channels or resources. Installed switch idle before and after.",
+  "scope": "Disposable deny-all pod with synthetic station credentials, ephemeral PostgreSQL, tagged Platform and adapter, and loopback recipient. No installed route activation, deployed station service, or physical native End worker tested."
+}

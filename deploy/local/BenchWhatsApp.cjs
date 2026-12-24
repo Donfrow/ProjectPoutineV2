@@ -1,0 +1,21 @@
+"use strict";
+const assert=require("node:assert/strict");
+module.exports=function(call,id){
+ call("replace");
+ const run=(role,action)=>call(role,"whatsapp",action,id);
+ const intake=run("admin","intake");
+ assert.throws(()=>run("foreign","reply"),/Service refused 403/);
+ assert.throws(()=>run("admin","reply"),/Service refused 409/);
+ call("replace");
+ assert.deepEqual(run("admin","intake"),intake);
+ const reply=run("agent","reply");
+ assert.equal(reply.task,intake.task);
+ assert.equal(reply.delivery,"delivered");
+ assert.equal(reply.sends,1);
+ run("admin","stop");
+ call("replace");
+ const done=run("agent","finish");
+ assert.equal(done.task,intake.task);
+ assert.ok(done.stopped&&done.completed);
+ return {intake,reply,done};
+};

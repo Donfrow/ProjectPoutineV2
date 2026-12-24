@@ -100,7 +100,14 @@ async function prepareInstalledClaimReader(target, cutoff) {
     const monotonicCutoff = performance.now() + budget;
     const { tenant } = target.scope;
     const { plan, postgresUID, kubectl } = target;
-    const claimTenant = (diagnosticImages.fifteenthReplacement === '332dec13fb' && tenant === diagnosticImages.fifteenthTenant) ||
+    const noAnswer = require('./Callback333NoAnswerProfile.cjs').profileFor('tenant', tenant);
+    const claimTenant = (target.noAnswer === true && noAnswer &&
+        tenant === noAnswer.tenant && target.scope.binding === noAnswer.binding && target.scope.queue === noAnswer.queue &&
+        target.scope.runtime === noAnswer.runtime && target.scope.switchCore === noAnswer.acceptanceVoiceCore && target.scope.voicePod === noAnswer.podUID &&
+        postgresUID === noAnswer.postgresPod) || [diagnosticImages.manual333, diagnosticImages.manual333Retry, diagnosticImages.manual333Next].some(profile =>
+        tenant === profile.tenant && target.scope.binding === profile.binding && target.scope.queue === profile.queue &&
+        postgresUID === '36740ce8-b923-4849-82e0-903180fd8c94') ||
+        (diagnosticImages.fifteenthReplacement === '332dec13fb' && tenant === diagnosticImages.fifteenthTenant) ||
         (diagnosticImages.sixteenthReplacement === '332dec13fc' && tenant === diagnosticImages.sixteenthTenant) ||
         (diagnosticImages.seventeenthReplacement === '332dec13fd' && tenant === diagnosticImages.seventeenthTenant) ||
         (diagnosticImages.eighteenthReplacement === '332dec13fe' && tenant === diagnosticImages.eighteenthTenant) ||

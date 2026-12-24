@@ -13,6 +13,23 @@ function Get-CallbackStationPhysicalRekeySHA256($Template) {
     finally { $sha.Dispose() }
 }
 
+function New-CallbackStationNativePreparePatch($Deployment,[string] $OriginalSecret,[string] $NewSecret) {
+    $template = $Deployment.spec.template
+    $index = [Array]::IndexOf(@($template.spec.volumes.name),'callback-station-native')
+    if ($index -lt 0 -or $OriginalSecret -ceq $NewSecret -or $template.spec.volumes[$index].secret.secretName -cne $OriginalSecret -or
+        @($template.spec.volumes | Where-Object name -CEQ 'callback-station-native').Count -ne 1) {
+        throw 'The native preparation mount is outside its exact source and fresh Secret.'
+    }
+    $replacement = ConvertTo-CallbackStationPhysicalRekeyJson $template | ConvertFrom-Json
+    $replacement.spec.volumes[$index].secret.secretName = $NewSecret
+    [pscustomobject]@{Replacement=$replacement; Patch=@(
+        @{op='test';path='/metadata/uid';value=$Deployment.metadata.uid},
+        @{op='test';path='/metadata/resourceVersion';value=$Deployment.metadata.resourceVersion},
+        @{op='test';path='/spec/template';value=$template},
+        @{op='replace';path="/spec/template/spec/volumes/$index/secret/secretName";value=$NewSecret}
+    )}
+}
+
 function New-CallbackStationPhysicalWorkerRekey {
     [CmdletBinding()]
     param(
@@ -37,7 +54,14 @@ function New-CallbackStationPhysicalWorkerRekey {
         [switch] $FromFifteenthReplacement,
         [switch] $FromSixteenthReplacement,
         [switch] $FromSeventeenthReplacement,
-        [switch] $FromEighteenthReplacement
+        [switch] $FromEighteenthReplacement,
+        [switch] $FromNineteenthReplacement,
+        [switch] $FromFirstManual333,
+        [switch] $FromSecondManual333,
+        [switch] $FromThirdManual333,
+        [switch] $FromFailedPlatformPreflight333,
+        [switch] $FromCompletedPlatformNoAnswerRekey333,
+        [switch] $FromColdNoAnswer333
     )
 
     $oldBootstrap = 'callback-station-bootstrap-7cd303931b'
@@ -54,11 +78,103 @@ function New-CallbackStationPhysicalWorkerRekey {
         '6443625488bff5372be6daa200a1ea783bed535093f9fb19d5fee1f1eb419367',
         '0aa7e90e0ac0c969b4dc30ea22f58d900bb41fc01efe073fbefb3b261044d72f'
     )
-    if (@(@($FromSecondReplacement,$FromThirdReplacement,$FromFourthReplacement,$FromFifthReplacement,$FromSixthReplacement,$FromSeventhReplacement,$FromEighthReplacement,$FromNinthReplacement,$FromTenthReplacement,$FromEleventhReplacement,$FromTwelfthReplacement,$FromThirteenthReplacement,$FromFourteenthReplacement,$FromFifteenthReplacement,$FromSixteenthReplacement,$FromSeventeenthReplacement,$FromEighteenthReplacement) |
+    $manualContinuation = $FromFirstManual333 -or $FromSecondManual333 -or $FromThirdManual333 -or $FromFailedPlatformPreflight333 -or $FromCompletedPlatformNoAnswerRekey333 -or $FromColdNoAnswer333
+    if (@(@($FromSecondReplacement,$FromThirdReplacement,$FromFourthReplacement,$FromFifthReplacement,$FromSixthReplacement,$FromSeventhReplacement,$FromEighthReplacement,$FromNinthReplacement,$FromTenthReplacement,$FromEleventhReplacement,$FromTwelfthReplacement,$FromThirteenthReplacement,$FromFourteenthReplacement,$FromFifteenthReplacement,$FromSixteenthReplacement,$FromSeventeenthReplacement,$FromEighteenthReplacement,$FromNineteenthReplacement,$FromFirstManual333,$FromSecondManual333,$FromThirdManual333,$FromFailedPlatformPreflight333,$FromCompletedPlatformNoAnswerRekey333,$FromColdNoAnswer333) |
         Where-Object IsPresent).Count -gt 1) {
         throw 'Select one exact Voice predecessor.'
     }
-    if ($FromSecondReplacement) {
+    if ($manualContinuation) {
+        $diagnostic = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'CallbackStationDiagnosticImages.json') -Raw | ConvertFrom-Json
+        $reviewedVoice = 'docker.io/projectpoutine-v2/voice@sha256:666a518fb8524c263ad2820ab720368db8f93cbb5984623a29ce45ecd558d678'
+        $reviewedReplacement = $reviewedVoice
+        if ($FromColdNoAnswer333) {
+            $retry = $diagnostic.installedNoAnswer333Eleventh
+            $previous = $diagnostic.installedNoAnswer333Tenth
+            foreach ($profile in @($retry,$previous)) {
+                $profile | Add-Member -NotePropertyName scope -NotePropertyValue $profile.replacementScope -Force
+            }
+            $expectedScope,$expectedPreviousScope,$expectedOldRollout = '333dec1611','333dec1610','c8112ca71a'
+            $oldBootstrap = 'callback-station-bootstrap-c4f6348e25'
+            $reviewedVoice = 'docker.io/projectpoutine-v2/voice@sha256:3c2bade5cdc7de446867d7822e0a9d36528fc284ad46045075acd25c96e73d74'
+            $reviewedReplacement = $reviewedVoice
+            if ($retry.candidateScope -cne $expectedScope -or $retry.deliveryCredentialScope -cne $newScope -or
+                $previous.bootstrap -cne $oldBootstrap -or $retry.runtime -ceq $previous.runtime -or
+                $retry.tenant -ceq $previous.tenant -or $retry.generation -ceq $previous.generation -or
+                $Deployment.spec.template.metadata.annotations.'projectpoutine.station-no-answer-candidate' -cne $expectedPreviousScope) {
+                throw 'Expected fresh 11 candidate and the exact retired 10 worker layout.'
+            }
+        } elseif ($FromCompletedPlatformNoAnswerRekey333) {
+            $retry = $diagnostic.installedNoAnswer333
+            $previous = $diagnostic.platformPreflight333Retry
+            $retry | Add-Member -NotePropertyName scope -NotePropertyValue $retry.replacementScope -Force
+            $expectedScope,$expectedPreviousScope,$expectedOldRollout = '333dec1606','333dec1605','2779403e7c'
+            $oldBootstrap = 'callback-station-bootstrap-f041e30885'
+            $reviewedVoice = 'docker.io/projectpoutine-v2/voice@sha256:542cb0c2a2a00d2f1ed0f410b82c8e3f40b78287b7afaa7f52ec77bf3da5f811'
+            $reviewedReplacement = 'docker.io/projectpoutine-v2/voice@sha256:3c2bade5cdc7de446867d7822e0a9d36528fc284ad46045075acd25c96e73d74'
+            if ($retry.candidateScope -cne $expectedScope -or $retry.deliveryCredentialScope -cne $newScope -or
+                $retry.predecessorVoiceImage -cne $reviewedVoice -or $previous.bootstrap -cne $oldBootstrap -or
+                $retry.voicewatchSHA256 -cne 'b28e56c546c4aab94e3304806ea6e9261b7ecb51e680175b50eb957995773ebf') {
+                throw 'The exact 06 no-answer candidate or healthy 05 predecessor image changed.'
+            }
+        } elseif ($FromFailedPlatformPreflight333) {
+            $retry = $diagnostic.platformPreflight333Retry
+            $previous = $diagnostic.platformPreflight333
+            $expectedScope,$expectedPreviousScope,$expectedOldRollout = '333dec1605','333dec1604','54feb01873'
+            $oldBootstrap = 'callback-station-bootstrap-5379178dad'
+            $reviewedVoice = 'docker.io/projectpoutine-v2/voice@sha256:542cb0c2a2a00d2f1ed0f410b82c8e3f40b78287b7afaa7f52ec77bf3da5f811'
+            $reviewedReplacement = $reviewedVoice
+            if ($retry.predecessorVoiceImage -cne $reviewedVoice -or $previous.bootstrap -cne $oldBootstrap) {
+                throw 'The exact restored 04 predecessor image or credential scope changed.'
+            }
+        } elseif ($FromThirdManual333) {
+            $retry = $diagnostic.platformPreflight333
+            $previous = $diagnostic.manual333Next
+            $expectedScope,$expectedPreviousScope,$expectedOldRollout = '333dec1604','333dec1603','c76116beaf'
+            $oldBootstrap = 'callback-station-bootstrap-970d87e439'
+            $reviewedReplacement = 'docker.io/projectpoutine-v2/voice@sha256:542cb0c2a2a00d2f1ed0f410b82c8e3f40b78287b7afaa7f52ec77bf3da5f811'
+            if ($retry.predecessorVoiceImage -cne $reviewedVoice -or $previous.bootstrap -cne $oldBootstrap) {
+                throw 'The exact 04 platform preflight predecessor image or credential scope changed.'
+            }
+        } elseif ($FromSecondManual333) {
+            $retry = $diagnostic.manual333Next
+            $previous = $diagnostic.manual333Retry
+            $expectedScope,$expectedPreviousScope,$expectedOldRollout = '333dec1603','333dec1602','a10d70cd15'
+            $oldBootstrap = 'callback-station-bootstrap-1f7653e8d9'
+        } else {
+            $retry = $diagnostic.manual333Retry
+            $previous = $diagnostic.manual333
+            $expectedScope,$expectedPreviousScope,$expectedOldRollout = '333dec1602','333dec1601','0b884427df'
+            $oldBootstrap = 'callback-station-bootstrap-c3f151d356'
+        }
+        if ($retry.scope -cne $expectedScope -or $previous.scope -cne $expectedPreviousScope -or
+            $previous.rollout -cne $expectedOldRollout -or $newScope -cne $retry.rollout -or
+            $BootstrapCredentialScope -cne $retry.bootstrap -or $DeliveryCredentialScope -cne $retry.delivery -or
+            $retry.predecessorVoicePod -cnotmatch '\A[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\z' -or
+            $retry.predecessorReplicaSet -cnotmatch '\A[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\z' -or
+            $retry.predecessorTemplateSHA256 -cnotmatch '\A(?!0{64}\z)[a-f0-9]{64}\z' -or
+            $VoicePod.metadata.uid -cne $retry.predecessorVoicePod -or $ReplicaSet.metadata.uid -cne $retry.predecessorReplicaSet -or
+            $previous.voice -cne $reviewedVoice -or $retry.voice -cne $reviewedReplacement) {
+            throw 'The manual retry requires its exact commissioned replacement and predecessor.'
+        }
+        $oldScope = $previous.rollout
+        $oldDelivery = "callback-station-delivery-$oldScope"
+        $templatePins = @($retry.predecessorTemplateSHA256)
+        $image = $reviewedVoice
+        $replacementImage = $reviewedReplacement
+    } elseif ($FromNineteenthReplacement) {
+        if ($BootstrapCredentialScope -cne 'callback-station-bootstrap-c3f151d356' -or
+            $DeliveryCredentialScope -cne 'callback-station-delivery-0b884427df' -or
+            $VoicePod.metadata.uid -cne '6f3af877-893c-44f2-98c1-ff9e613b5cec' -or
+            $ReplicaSet.metadata.uid -cne '0bcdb624-02e6-4a58-867c-be86d0c0ed8d') {
+            throw 'The 3.33 manual rekey requires the exact predecessor and commissioned credentials.'
+        }
+        $oldBootstrap = 'callback-station-bootstrap-ec8238f4ae'
+        $oldDelivery = 'callback-station-delivery-c3f479490f'
+        $oldScope = 'c3f479490f'
+        $templatePins = @('3be657732744e6b3b6991e6d2bc6619a0498696684ca834f6789ee56a8c57165')
+        $image = 'docker.io/projectpoutine-v2/voice@sha256:ae4eded49da99f5d8b5b9b6ef0a7b0d1f77744a2b73ba77c478adf2b7a46211b'
+        $replacementImage = 'docker.io/projectpoutine-v2/voice@sha256:666a518fb8524c263ad2820ab720368db8f93cbb5984623a29ce45ecd558d678'
+    } elseif ($FromSecondReplacement) {
         $oldBootstrap = 'callback-station-bootstrap-f0a684de4f'
         $oldDelivery = 'callback-station-delivery-6e6a37e10f'
         $oldScope = '6e6a37e10f'
@@ -211,7 +327,7 @@ function New-CallbackStationPhysicalWorkerRekey {
     $current = $Deployment.spec.template
     $pinnedTemplate = $current
     $restartAnnotation = 'kubectl.kubernetes.io/restartedAt'
-    if ($FromSecondReplacement -or $FromThirdReplacement -or $FromFourthReplacement -or $FromFifthReplacement -or
+    if ($manualContinuation -or $FromNineteenthReplacement -or $FromSecondReplacement -or $FromThirdReplacement -or $FromFourthReplacement -or $FromFifthReplacement -or
         $FromSixthReplacement -or $FromSeventhReplacement -or $FromEighthReplacement -or $FromNinthReplacement -or $FromTenthReplacement -or $FromEleventhReplacement -or $FromTwelfthReplacement -or $FromThirteenthReplacement -or $FromFourteenthReplacement -or $FromFifteenthReplacement -or $FromSixteenthReplacement -or $FromSeventeenthReplacement -or $FromEighteenthReplacement) {
         $restart = $current.metadata.annotations.$restartAnnotation
         if ($restart -cnotmatch '\A\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:Z|[+-]\d\d:\d\d)\z' -or
@@ -219,9 +335,11 @@ function New-CallbackStationPhysicalWorkerRekey {
             $ReplicaSet.spec.template.metadata.annotations.$restartAnnotation -cne $restart) {
             throw 'The current Voice Deployment, ReplicaSet, and Pod disagree on the route restart.'
         }
-        # Set-VoiceRoute reuses the installed template and updates this single annotation.
-        $pinnedTemplate = ConvertTo-CallbackStationPhysicalRekeyJson $current | ConvertFrom-Json
-        $pinnedTemplate.metadata.annotations.PSObject.Properties.Remove($restartAnnotation)
+        if (!$FromNineteenthReplacement -and !$manualContinuation) {
+            # The original historical pins predate the route's restart annotation.
+            $pinnedTemplate = ConvertTo-CallbackStationPhysicalRekeyJson $current | ConvertFrom-Json
+            $pinnedTemplate.metadata.annotations.PSObject.Properties.Remove($restartAnnotation)
+        }
     }
     $deploymentMeta = $Deployment.metadata
     $deploymentStatus = $Deployment.status
@@ -266,14 +384,16 @@ function New-CallbackStationPhysicalWorkerRekey {
     }
     $containers = @($VoicePod.status.containerStatuses)
     $initializers = @($VoicePod.status.initContainerStatuses)
-    if ($containers.Count -ne 24 -or $initializers.Count -ne 5 -or
+    $expectedActors = if ($FromColdNoAnswer333) { 27 } else { 24 }
+    $expectedInitializers = if ($FromColdNoAnswer333) { 6 } else { 5 }
+    if ($containers.Count -ne $expectedActors -or $initializers.Count -ne $expectedInitializers -or
         (($containers.name | Sort-Object) -join '|') -cne (($current.spec.containers.name | Sort-Object) -join '|') -or
         ($initializers.name -join '|') -cne ($current.spec.initContainers.name -join '|') -or
         @($containers | Where-Object { !$_.ready -or !$_.state.running -or $_.imageID -cne $image }).Count -or
         @($initializers | Where-Object { !$_.state.terminated -or $_.state.terminated.exitCode -ne 0 -or $_.imageID -cne $image }).Count) {
-        throw 'The original 24 Voice containers and five initializers lost their exact Ready state or image.'
+        throw 'The original Voice containers and initializers lost their exact Ready state or image.'
     }
-    Assert-CallbackStationPhysicalWorkerStorage $current.spec -IncludeMiddle
+    Assert-CallbackStationPhysicalWorkerStorage $current.spec -IncludeMiddle -IncludeNoAnswer:$FromColdNoAnswer333
 
     $bootstrap = [ordered]@{
         'station-claim-tls-source'='claim'; 'station-witness-tls-source'='witness'; 'station-browser-tls-source'='browser'
@@ -307,7 +427,8 @@ function New-CallbackStationPhysicalWorkerRekey {
     $patch.Add([ordered]@{op='test';path='/metadata/resourceVersion';value=$deploymentMeta.resourceVersion})
     $patch.Add([ordered]@{op='test';path='/spec/template';value=$current})
     $remaining = $bootstrap.Count + $delivery.Count + $claims.Count + $publicMaps.Count + 1
-    if ($FromSeventhReplacement -or $FromEighthReplacement -or $FromNinthReplacement -or $FromTenthReplacement -or $FromEleventhReplacement -or $FromTwelfthReplacement -or $FromThirteenthReplacement -or $FromFourteenthReplacement -or $FromFifteenthReplacement -or $FromSixteenthReplacement -or $FromSeventeenthReplacement -or $FromEighteenthReplacement) { $remaining++ }
+    $protectedSip = $manualContinuation -or $FromNineteenthReplacement -or $FromSeventhReplacement -or $FromEighthReplacement -or $FromNinthReplacement -or $FromTenthReplacement -or $FromEleventhReplacement -or $FromTwelfthReplacement -or $FromThirteenthReplacement -or $FromFourteenthReplacement -or $FromFifteenthReplacement -or $FromSixteenthReplacement -or $FromSeventeenthReplacement -or $FromEighteenthReplacement
+    if ($protectedSip) { $remaining++ }
     $expectedInputs = $remaining
     for ($index = 0; $index -lt $replacement.spec.volumes.Count; $index++) {
         $volume = $replacement.spec.volumes[$index]
@@ -335,11 +456,15 @@ function New-CallbackStationPhysicalWorkerRekey {
             $purpose = 'connected-signer'
             $type,$field,$kind = 'secret','secretName','Secret'
             $oldName,$newName = "callback-station-$purpose-$oldScope","callback-station-$purpose-$newScope"
-        } elseif (($FromSeventhReplacement -or $FromEighthReplacement -or $FromNinthReplacement -or $FromTenthReplacement -or $FromEleventhReplacement -or $FromTwelfthReplacement -or $FromThirteenthReplacement -or $FromFourteenthReplacement -or $FromFifteenthReplacement -or $FromSixteenthReplacement -or $FromSeventeenthReplacement -or $FromEighteenthReplacement) -and $volume.name -ceq 'config') {
+        } elseif ($protectedSip -and $volume.name -ceq 'config') {
             $purpose = 'protected-station-sip'
             $type,$field,$kind = 'configMap','name','ConfigMap'
             $oldName,$newName = 'voice-switch',"voice-station-sip-$newScope"
-            if ($FromEighthReplacement -or $FromNinthReplacement -or $FromTenthReplacement -or $FromEleventhReplacement -or $FromTwelfthReplacement -or $FromThirteenthReplacement -or $FromFourteenthReplacement -or $FromFifteenthReplacement -or $FromSixteenthReplacement -or $FromSeventeenthReplacement -or $FromEighteenthReplacement) { $oldName = "voice-station-sip-$oldScope" }
+            if (!$FromSeventhReplacement) { $oldName = "voice-station-sip-$oldScope" }
+            if ($FromThirdManual333 -or $FromFailedPlatformPreflight333) {
+                $purpose = 'platform-preflight-sip'
+                $newName = "voice-station-platform-fault-$newScope"
+            }
         }
         if (!$type) { continue }
         if ($volume.$type.$field -cne $oldName -or $oldName -ceq $newName) {
@@ -356,7 +481,7 @@ function New-CallbackStationPhysicalWorkerRekey {
     }
     $replacement.metadata.annotations.$rolloutAnnotation = $newScope
     $patch.Add([ordered]@{op='replace';path="/spec/template/metadata/annotations/$rolloutAnnotation";value=$newScope})
-    if ($FromFifthReplacement) {
+    if ($FromFifthReplacement -or $FromNineteenthReplacement -or $FromThirdManual333 -or $FromCompletedPlatformNoAnswerRekey333) {
         foreach ($group in @('containers','initContainers')) {
             for ($index=0; $index -lt $replacement.spec.$group.Count; $index++) {
                 if ($replacement.spec.$group[$index].image -cne $image) { throw 'A predecessor Voice image changed.' }
@@ -365,7 +490,49 @@ function New-CallbackStationPhysicalWorkerRekey {
             }
         }
     }
-    Assert-CallbackStationPhysicalWorkerStorage $replacement.spec -IncludeMiddle
+    Assert-CallbackStationPhysicalWorkerStorage $replacement.spec -IncludeMiddle -IncludeNoAnswer:$FromColdNoAnswer333
+    if ($FromColdNoAnswer333) {
+        # Keep the reviewed 27 actors. Rotate only the three scoped TLS sources and both private journals.
+        $annotation = 'projectpoutine.station-no-answer-candidate'
+        $replacement.metadata.annotations.$annotation = $expectedScope
+        $patch.Add([ordered]@{op='replace';path="/spec/template/metadata/annotations/$annotation";value=$expectedScope})
+        foreach ($lane in 'station','recipient','apply') {
+            $volumeName = "no-answer-$lane-tls-source"
+            $index = [Array]::IndexOf(@($replacement.spec.volumes.name),$volumeName)
+            if ($index -lt 0 -or $replacement.spec.volumes[$index].secret.secretName -cne "$oldDelivery-no-answer-$lane") {
+                throw "Previous no-answer $lane credential changed."
+            }
+            $name = "$DeliveryCredentialScope-no-answer-$lane"
+            $replacement.spec.volumes[$index].secret.secretName = $name
+            $patch.Add([ordered]@{op='replace';path="/spec/template/spec/volumes/$index/secret/secretName";value=$name})
+            if ($lane -ceq 'apply') { continue }
+            $volumeName = "no-answer-$lane-spool"
+            $index = [Array]::IndexOf(@($replacement.spec.volumes.name),$volumeName)
+            $previousName = "callback-station-$volumeName-$expectedPreviousScope"
+            if ($index -lt 0 -or $replacement.spec.volumes[$index].persistentVolumeClaim.claimName -cne $previousName) {
+                throw "Previous no-answer $lane storage changed."
+            }
+            $name = "callback-station-$volumeName-$expectedScope"
+            $replacement.spec.volumes[$index].persistentVolumeClaim.claimName = $name
+            $patch.Add([ordered]@{op='replace';path="/spec/template/spec/volumes/$index/persistentVolumeClaim/claimName";value=$name})
+            $inputs.Add([pscustomobject]@{kind='PersistentVolumeClaim';name=$name;previousName=$null;volume=$volumeName;purpose=$volumeName})
+        }
+        Assert-CallbackStationPhysicalWorkerStorage $replacement.spec -IncludeMiddle -IncludeNoAnswer
+    } elseif ($FromCompletedPlatformNoAnswerRekey333) {
+        $candidateScope = '333dec1606'
+        $stationSpool = "callback-station-no-answer-station-spool-$candidateScope"
+        $recipientSpool = "callback-station-no-answer-recipient-spool-$candidateScope"
+        $replacement = Add-CallbackStationNoAnswerWorkerLayout -Template $replacement -CandidateScope $candidateScope `
+            -DeliveryCredentialScope $DeliveryCredentialScope -StationSpoolClaim $stationSpool -RecipientSpoolClaim $recipientSpool
+        foreach ($field in @('containers','initContainers','volumes')) {
+            $patch.Add([ordered]@{op='replace';path="/spec/template/spec/$field";value=$replacement.spec.$field})
+        }
+        $patch.Add([ordered]@{op='add';path='/spec/template/metadata/annotations/projectpoutine.station-no-answer-candidate';value=$candidateScope})
+        foreach ($item in @(@('station',$stationSpool),@('recipient',$recipientSpool))) {
+            $inputs.Add([pscustomobject]@{kind='PersistentVolumeClaim';name=$item[1];previousName=$null;
+                volume="no-answer-$($item[0])-spool";purpose="no-answer-$($item[0])-spool"})
+        }
+    }
 
     [pscustomobject]@{
         DeploymentUID=$deploymentUID

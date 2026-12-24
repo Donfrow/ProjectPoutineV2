@@ -25,12 +25,28 @@ function New-CallbackStationThirdRouteCAS($Current,$Data) {
     )
 }
 
-function Get-CallbackStationThirdRouteDisableSQL([string] $Scope = '332dec13bf') {
+function Get-CallbackStationThirdRouteDisableSQL([string] $Scope = '332dec13bf',[switch] $Preview) {
+    if ($Scope -ceq '333dec1603') { throw 'The recovered 02 route is already closed. The 03 activation has no predecessor deactivation.' }
     $transition = Get-CallbackStationReplacementTransition $Scope
     if (!$transition) { throw 'The protected route predecessor was not commissioned.' }
+    $manualProof = ''
+    if ($Scope -cin @('333dec1601','333dec1602')) {
+        $required = if ($Scope -ceq '333dec1602') {
+            @('Read-Callback333ManualPredecessor.sql','Read-Callback333ManualFailedPredecessor.sql')
+        } else { @('Read-Callback333ManualPredecessor.sql') }
+        $manualProof = (@($required | ForEach-Object {
+            $query = [IO.File]::ReadAllText((Join-Path $PSScriptRoot $_)).Trim().TrimEnd(';')
+            "OR NOT ($query)"
+        }) -join "`n")
+    }
+    $begin = if ($Preview) { 'BEGIN READ ONLY;' } else { 'BEGIN;' }
+    $retire = if (!$Preview) {
+        "UPDATE v2_voice.bindings SET enabled=false,disabled_at=clock_timestamp() WHERE generation='$($transition.binding)' AND enabled;"
+    }
     $block = '$third_station_route$'
     @"
-BEGIN;
+$begin
+SET LOCAL lock_timeout='500ms';
 SELECT pg_advisory_xact_lock(7468827104);
 SELECT pg_advisory_xact_lock(hashtextextended('$($transition.tenant)'::uuid::text,963634));
 DO $block
@@ -47,11 +63,11 @@ BEGIN
        OR EXISTS (SELECT FROM v2_voice.callback_enrollment_qa_authority WHERE enabled)
        OR EXISTS (SELECT FROM v2_voice.callback_station_runtimes WHERE drained_at IS NULL)
        OR EXISTS (SELECT FROM v2_voice.callback_station_claims WHERE settled_at IS NULL)
+       $manualProof
     THEN
         RAISE EXCEPTION 'Third-scope predecessor route has active or unrelated authority';
     END IF;
-    UPDATE v2_voice.bindings SET enabled=false,disabled_at=clock_timestamp()
-        WHERE generation='$($transition.binding)' AND enabled;
+    $retire
 END;
 $block;
 COMMIT;

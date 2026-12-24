@@ -1,0 +1,315 @@
+{
+  "scope": "Current local V2 FreeSWITCH and station readiness. Synthetic media on a separate pinned FreeSWITCH instance.",
+  "decision": {
+    "proposal": "FS-v1",
+    "iteration": 1,
+    "security": 22,
+    "scalability": 15,
+    "architecture": 22,
+    "experience": 12,
+    "functionality": 12,
+    "total": 83
+  },
+  "before": {
+    "at": "2026-12-23T02:20:14.843Z",
+    "context": "k3d-projectpoutine-v2-dev",
+    "host": {
+      "deployments": {
+        "count": 7,
+        "sha256": "2e3e61db773dddad3367f1f640d830075c2be6a5754e12b88400ab5171afec21"
+      },
+      "statefulSets": {
+        "count": 3,
+        "sha256": "47b4db3afdf94e4b6c8d06e32bdf28904d7bfdb6dfd31e74d7f580c3aab57f4b"
+      },
+      "readyPods": 10,
+      "containers": {
+        "count": 42,
+        "sha256": "e8339ec208d7f7bcc686f9512abf2f8c3efc81f3d35d07d67d914e86590fb801"
+      },
+      "restarts": 1,
+      "claims": {
+        "count": 227,
+        "sha256": "df7a5ca9888ef1c30d046180828137c53e4dc205c951e0e601b7c9843f74414d"
+      },
+      "otherContainers": {
+        "count": 21,
+        "sha256": "1227e80491f3e44ae09cbb5c791acd1ec7b26bd307b57ec32056815b1e70607a"
+      },
+      "voice": {
+        "healthy": true,
+        "enabled": false,
+        "mediaEnabled": false,
+        "observing": false,
+        "pending": 0,
+        "channels": 0
+      }
+    },
+    "archive": "83|1ec9c8ddc2bda81406d046bd8bbff6034ae2759164f68a02a53fbc0480c58d0d",
+    "counts": "1|0|0|0|4|0|0|2",
+    "jointRelease": "ee9e06510eef889d5e0ec2e7bf699929c6b446e156ad566dfd7592961fbc8762",
+    "backup": "5629f49412fbe1c31569e9ada44f2e8162d123516fbe6b76d6eee0b9d8eaa130",
+    "image": "docker.io/projectpoutine-v2/platform@sha256:050221177eaaaaf2903e4f2e4a26d5e69a7c4f0bb437c6c63a7d5180e2d2726b",
+    "pod": "060e551e-4b86-476e-b954-e4dbf40ce354",
+    "claim": "6f6d78a3-218a-402d-a583-fd367fadea15",
+    "health": [
+      204,
+      204
+    ],
+    "providers": 0,
+    "hostedApproval": false
+  },
+  "stations": {
+    "at": "2026-12-23T02:24:19.6238689Z",
+    "mode": "Restore",
+    "voiceUID": "06cbc713-03ac-4388-9f79-44ecc0579977",
+    "stations": [
+      {
+        "name": "station-enrollment-launcher-333dec1607",
+        "scope": "333dec1607",
+        "tenant": "c7f6483a-b1a1-42fe-8e0e-823160274055",
+        "launcherUID": "9fd748f0-254c-4562-9a5d-77a16c39a2b1",
+        "credentialSecretUID": "4ee5fd16-12eb-4616-bfd0-1a4409c6b567",
+        "trustConfigMapUID": "1241eff9-e469-4ae9-915f-361d4a9da150",
+        "expires": "2026-12-28T21:02:03.0000000Z",
+        "clientLeaf": "03c6f2906835dc2b344c14f7250c7ff1eea185bebdb930b36d1294f79d8e1f4f",
+        "serverLeaf": "9c17c92fd24520b258754a2f5d49af85f9679819015f46ee8b36dab1b4de55cd"
+      },
+      {
+        "name": "station-enrollment-launcher-333dec1608",
+        "scope": "333dec1608",
+        "tenant": "f4a62238-19d4-418c-9228-cf6876564821",
+        "launcherUID": "909f397a-7e08-492c-897d-a961754c8ae0",
+        "credentialSecretUID": "b1f93062-f0e4-49f7-8ccc-d4b58e77e5c9",
+        "trustConfigMapUID": "709f5f49-fa60-4ffd-a3b3-65c569fc0633",
+        "expires": "2026-12-28T21:22:07.0000000Z",
+        "clientLeaf": "7a45bbcdb4c08c29fed5c6349678091fa2345fd69fc2c1599315177a2e3bab69",
+        "serverLeaf": "9c17c92fd24520b258754a2f5d49af85f9679819015f46ee8b36dab1b4de55cd"
+      },
+      {
+        "name": "station-enrollment-launcher-333dec1609",
+        "scope": "333dec1609",
+        "tenant": "c0992620-b20f-491d-9cc2-783e89778a4e",
+        "launcherUID": "8b5b7848-b3ea-4ecc-a30c-19cd9a75b296",
+        "credentialSecretUID": "7446590b-9d92-41d3-9bb6-0c7e0efe0c2c",
+        "trustConfigMapUID": "cb89a4f8-01a2-4a41-b698-25468e97a9ad",
+        "expires": "2026-12-28T21:37:30.0000000Z",
+        "clientLeaf": "0d08cf3e9b326a334045a56e63cc0b1d5fdc82dc36d0e7c24c17a975e7953f5f",
+        "serverLeaf": "9c17c92fd24520b258754a2f5d49af85f9679819015f46ee8b36dab1b4de55cd"
+      },
+      {
+        "name": "station-enrollment-launcher-333dec1610",
+        "scope": "333dec1610",
+        "tenant": "50026b51-5001-4a3b-a9db-000a928e09f6",
+        "launcherUID": "0a7e810b-be64-42a3-87df-76ab894494ef",
+        "credentialSecretUID": "ef6e2b48-3967-4e53-bf1c-2cbf82118f4d",
+        "trustConfigMapUID": "a91c9504-8877-49a5-b081-bff8aae426b9",
+        "expires": "2026-12-28T21:52:04.0000000Z",
+        "clientLeaf": "c6102dff0e01f196f1aaeb779ce280efbda4d06575e3eed1d82f59710b8cc4c4",
+        "serverLeaf": "9c17c92fd24520b258754a2f5d49af85f9679819015f46ee8b36dab1b4de55cd"
+      },
+      {
+        "name": "station-enrollment-launcher-333dec1611",
+        "scope": "333dec1611",
+        "tenant": "a5de83dc-eb7d-436d-afa0-ffff366c56c3",
+        "launcherUID": "a6c7926e-d003-48ba-ac73-04dc4f4503d5",
+        "credentialSecretUID": "a3b8e15d-12a1-4d38-89ec-299edb74f8c8",
+        "trustConfigMapUID": "58df8dae-5c75-47c1-b367-88f316730f3b",
+        "expires": "2026-12-28T22:07:33.0000000Z",
+        "clientLeaf": "deba5cb41138b98a7a730a8c09458145c5722d3bb75f860e81ce48f4ff922ab2",
+        "serverLeaf": "9c17c92fd24520b258754a2f5d49af85f9679819015f46ee8b36dab1b4de55cd"
+      }
+    ]
+  },
+  "verified": "2026-12-23T02:24:40.2607261Z",
+  "verifiedQA": "2026-12-23T02:26:24.1124082Z",
+  "hashes": {
+    "FreeSwitchTopology.cjs": "664507fa76bf3f3913dee3cb8fed369c1656cd4276d994d730ccd0b848381a87",
+    "Check-InstalledFeatures.cjs": "01647545ec7f12c11574137cd83040464c48974ee8d9273510a60014280d7d2e",
+    "Check-RecoveryHost.cjs": "376a2c72ba30ef075d0f1e1aa12b117579934ab8013127c086cfc50d0a30f80a",
+    "Check-StateRelease.cjs": "30a94e6206f5c7cd99ed02f2ef4d061d2972bbb29ef9f3f31e7eb67ee144d7d5"
+  },
+  "installed": {
+    "at": "2026-12-23T02:26:10.496Z",
+    "context": "k3d-projectpoutine-v2-dev",
+    "host": {
+      "stationBase": "e8339ec208d7f7bcc686f9512abf2f8c3efc81f3d35d07d67d914e86590fb801",
+      "stationActors": "e5232e6129c5327488d5e05484ee8ab52bd774f9f064973959b1645b44e036be",
+      "deployments": {
+        "count": 7,
+        "sha256": "2e3e61db773dddad3367f1f640d830075c2be6a5754e12b88400ab5171afec21"
+      },
+      "statefulSets": {
+        "count": 3,
+        "sha256": "47b4db3afdf94e4b6c8d06e32bdf28904d7bfdb6dfd31e74d7f580c3aab57f4b"
+      },
+      "readyPods": 15,
+      "containers": {
+        "count": 57,
+        "sha256": "56e88c1b6675ff1de026ea5d7fb11fc4cbb6b4cbebd4ae0e2094a3eaa1179b0a"
+      },
+      "restarts": 1,
+      "claims": {
+        "count": 227,
+        "sha256": "df7a5ca9888ef1c30d046180828137c53e4dc205c951e0e601b7c9843f74414d"
+      },
+      "otherContainers": {
+        "count": 21,
+        "sha256": "1227e80491f3e44ae09cbb5c791acd1ec7b26bd307b57ec32056815b1e70607a"
+      },
+      "voice": {
+        "healthy": true,
+        "enabled": false,
+        "mediaEnabled": false,
+        "observing": false,
+        "pending": 0,
+        "channels": 0
+      }
+    },
+    "archive": "83|1ec9c8ddc2bda81406d046bd8bbff6034ae2759164f68a02a53fbc0480c58d0d",
+    "counts": "1|0|0|0|4|0|0|2",
+    "jointRelease": "ee9e06510eef889d5e0ec2e7bf699929c6b446e156ad566dfd7592961fbc8762",
+    "backup": "5629f49412fbe1c31569e9ada44f2e8162d123516fbe6b76d6eee0b9d8eaa130",
+    "image": "docker.io/projectpoutine-v2/platform@sha256:050221177eaaaaf2903e4f2e4a26d5e69a7c4f0bb437c6c63a7d5180e2d2726b",
+    "pod": "060e551e-4b86-476e-b954-e4dbf40ce354",
+    "claim": "6f6d78a3-218a-402d-a583-fd367fadea15",
+    "health": [
+      204,
+      204
+    ],
+    "providers": 0,
+    "hostedApproval": false
+  },
+  "native": [
+    "FreeSWITCH 1.11.4, exact module lists, non-root UID, correct/bad ESL auth and IPv4 loopback sockets passed.",
+    "FreeSWITCH 06cbc713-03ac-4388-9f79-44ecc0579977 installed sha256:3c2bade5cdc7de446867d7822e0a9d36528fc284ad46045075acd25c96e73d74 fixture sha256:879d3dff640cdec00ed9527407aac9815f521b5e81586dcb6d17f9df515ad9d4 native test SHA256 2897a6deef5b1c2a8e274cbb79af8f6c22f939ab3b4c200c77ef787d8b4fe831",
+    "pod/voice-qa-3ebcffdfee47-secure-pause condition met",
+    "Callback fixture has one private pod, no matching Service or allow policy, and immutable configuration.",
+    "    native_supervisor_linux_test.go:175: mode 1 verified and revoked",
+    "    native_supervisor_linux_test.go:175: mode 2 verified and revoked",
+    "    native_supervisor_linux_test.go:175: mode 3 verified and revoked",
+    "    native_supervisor_linux_test.go:188: NATIVE_SUPERVISOR_VERIFIED",
+    "--- PASS: TestNativeSupervisorQualification (10.44s)",
+    "    native_survey_linux_test.go:31: NATIVE_SURVEY_VERIFIED",
+    "--- PASS: TestNativeSurveyQualification (7.24s)",
+    "    --- PASS: TestNativeSurveyQualification/complete (3.63s)",
+    "    --- PASS: TestNativeSurveyQualification/timeout (3.60s)",
+    "    paused_transfer_linux_test.go:122: PAUSED_TRANSFER_VERIFIED",
+    "--- PASS: TestNativePausedTransfer (6.62s)",
+    "    native_review_linux_test.go:87: NATIVE_RECORDING_REVIEW_VERIFIED",
+    "    secure_pause_pcmu_qualification_linux_test.go:159: SECURE_PAUSE_PCMU_VERIFIED 824 a237370533404eb0e86c8a6b94d588d4d4a07f01798107e9bd072659271ba809 14922728e4a7edbb9eec9a7cf25eda2099f4bf7e80dc4593a25ae4d34e5a87b8 2040 2020",
+    "--- PASS: TestNativeSecurePausePCMUQualification (4.79s)",
+    "    voicemail_return_qualification_linux_test.go:119: recipient unique INVITE transactions=1 retransmissions=0",
+    "    voicemail_return_qualification_linux_test.go:119: recipient unique INVITE transactions=1 retransmissions=0",
+    "    voicemail_return_qualification_linux_test.go:172: recipient unique INVITE transactions=1 retransmissions=0",
+    "    voicemail_return_qualification_linux_test.go:209: recipient unique INVITE transactions=1 retransmissions=0",
+    "    voicemail_return_qualification_linux_test.go:34: VOICEMAIL_RETURN_RECIPIENT_FIRST_VERIFIED",
+    "--- PASS: TestNativeVoicemailReturnQualification (14.99s)",
+    "    --- PASS: TestNativeVoicemailReturnQualification/no-answer (2.41s)",
+    "    --- PASS: TestNativeVoicemailReturnQualification/late-answer (3.00s)",
+    "    --- PASS: TestNativeVoicemailReturnQualification/station-timeout (6.42s)",
+    "    --- PASS: TestNativeVoicemailReturnQualification/answered (3.16s)",
+    "Disposable native secure-pause pod, configuration and deny-all policy removed by UID.",
+    "1254 protected V2 resource identities and the idle product voice baseline matched.",
+    "Local FreeSWITCH readiness, runtime isolation and unchanged V1/dependencies passed."
+  ],
+  "qa": [
+    "FreeSWITCH 1.11.4, exact module lists, non-root UID, correct/bad ESL auth and IPv4 loopback sockets passed.",
+    "FreeSWITCH 06cbc713-03ac-4388-9f79-44ecc0579977 installed sha256:3c2bade5cdc7de446867d7822e0a9d36528fc284ad46045075acd25c96e73d74 fixture sha256:879d3dff640cdec00ed9527407aac9815f521b5e81586dcb6d17f9df515ad9d4 native test SHA256 2897a6deef5b1c2a8e274cbb79af8f6c22f939ab3b4c200c77ef787d8b4fe831",
+    "pod/voice-qa-9fcf41a10cce-secure-pause condition met",
+    "Callback fixture has one private pod, no matching Service or allow policy, and immutable configuration.",
+    "    native_supervisor_linux_test.go:175: mode 1 verified and revoked",
+    "    native_supervisor_linux_test.go:175: mode 2 verified and revoked",
+    "    native_supervisor_linux_test.go:175: mode 3 verified and revoked",
+    "    native_supervisor_linux_test.go:188: NATIVE_SUPERVISOR_VERIFIED",
+    "--- PASS: TestNativeSupervisorQualification (10.38s)",
+    "    native_survey_linux_test.go:31: NATIVE_SURVEY_VERIFIED",
+    "--- PASS: TestNativeSurveyQualification (7.27s)",
+    "    --- PASS: TestNativeSurveyQualification/complete (3.61s)",
+    "    --- PASS: TestNativeSurveyQualification/timeout (3.66s)",
+    "    paused_transfer_linux_test.go:122: PAUSED_TRANSFER_VERIFIED",
+    "--- PASS: TestNativePausedTransfer (6.63s)",
+    "    native_review_linux_test.go:87: NATIVE_RECORDING_REVIEW_VERIFIED",
+    "    secure_pause_pcmu_qualification_linux_test.go:159: SECURE_PAUSE_PCMU_VERIFIED 825 0f2ab5cc3b36de63f1fcef107f5bab82442c256bbbfe509efae1cddc4288511c b903ca2457154fa8e869cb1b6638587a339491fdf627a6c370cccaaf097e6494 2060 2040",
+    "--- PASS: TestNativeSecurePausePCMUQualification (4.78s)",
+    "    voicemail_return_qualification_linux_test.go:119: recipient unique INVITE transactions=1 retransmissions=0",
+    "    voicemail_return_qualification_linux_test.go:119: recipient unique INVITE transactions=1 retransmissions=0",
+    "    voicemail_return_qualification_linux_test.go:172: recipient unique INVITE transactions=1 retransmissions=0",
+    "    voicemail_return_qualification_linux_test.go:209: recipient unique INVITE transactions=1 retransmissions=0",
+    "    voicemail_return_qualification_linux_test.go:34: VOICEMAIL_RETURN_RECIPIENT_FIRST_VERIFIED",
+    "--- PASS: TestNativeVoicemailReturnQualification (15.96s)",
+    "    --- PASS: TestNativeVoicemailReturnQualification/no-answer (3.40s)",
+    "    --- PASS: TestNativeVoicemailReturnQualification/late-answer (3.00s)",
+    "    --- PASS: TestNativeVoicemailReturnQualification/station-timeout (6.42s)",
+    "    --- PASS: TestNativeVoicemailReturnQualification/answered (3.14s)",
+    "Disposable native secure-pause pod, configuration and deny-all policy removed by UID.",
+    "1254 protected V2 resource identities and the idle product voice baseline matched.",
+    "Local FreeSWITCH readiness, runtime isolation and unchanged V1/dependencies passed."
+  ],
+  "after": {
+    "at": "2026-12-23T02:27:54.770Z",
+    "context": "k3d-projectpoutine-v2-dev",
+    "host": {
+      "stationBase": "e8339ec208d7f7bcc686f9512abf2f8c3efc81f3d35d07d67d914e86590fb801",
+      "stationActors": "e5232e6129c5327488d5e05484ee8ab52bd774f9f064973959b1645b44e036be",
+      "deployments": {
+        "count": 7,
+        "sha256": "2e3e61db773dddad3367f1f640d830075c2be6a5754e12b88400ab5171afec21"
+      },
+      "statefulSets": {
+        "count": 3,
+        "sha256": "47b4db3afdf94e4b6c8d06e32bdf28904d7bfdb6dfd31e74d7f580c3aab57f4b"
+      },
+      "readyPods": 15,
+      "containers": {
+        "count": 57,
+        "sha256": "56e88c1b6675ff1de026ea5d7fb11fc4cbb6b4cbebd4ae0e2094a3eaa1179b0a"
+      },
+      "restarts": 1,
+      "claims": {
+        "count": 227,
+        "sha256": "df7a5ca9888ef1c30d046180828137c53e4dc205c951e0e601b7c9843f74414d"
+      },
+      "otherContainers": {
+        "count": 21,
+        "sha256": "1227e80491f3e44ae09cbb5c791acd1ec7b26bd307b57ec32056815b1e70607a"
+      },
+      "voice": {
+        "healthy": true,
+        "enabled": false,
+        "mediaEnabled": false,
+        "observing": false,
+        "pending": 0,
+        "channels": 0
+      }
+    },
+    "archive": "83|1ec9c8ddc2bda81406d046bd8bbff6034ae2759164f68a02a53fbc0480c58d0d",
+    "counts": "1|0|0|0|4|0|0|2",
+    "jointRelease": "ee9e06510eef889d5e0ec2e7bf699929c6b446e156ad566dfd7592961fbc8762",
+    "backup": "5629f49412fbe1c31569e9ada44f2e8162d123516fbe6b76d6eee0b9d8eaa130",
+    "image": "docker.io/projectpoutine-v2/platform@sha256:050221177eaaaaf2903e4f2e4a26d5e69a7c4f0bb437c6c63a7d5180e2d2726b",
+    "pod": "060e551e-4b86-476e-b954-e4dbf40ce354",
+    "claim": "6f6d78a3-218a-402d-a583-fd367fadea15",
+    "health": [
+      204,
+      204
+    ],
+    "providers": 0,
+    "hostedApproval": false
+  },
+  "go": [
+    "ok  \tprojectpoutinev2/internal/recordingevidence\t0.759s",
+    "ok  \tprojectpoutinev2/internal/callmedia\t1.785s",
+    "ok  \tprojectpoutinev2/internal/voicemailreturn\t1.212s",
+    "ok  \tprojectpoutinev2/internal/quality\t0.976s",
+    "ok  \tprojectpoutinev2/internal/interactiontools\t1.514s",
+    "ok  \tprojectpoutinev2/internal/protecteddigits\t1.681s"
+  ],
+  "vet": "linux go vet -tags securepauseqa ./cmd/voicewatch passed",
+  "limitations": [
+    "No live routes or serving workflow acceptance",
+    "Synthetic consent, disposition and supervisor authority",
+    "Survey timeout uses an advanced workflow clock",
+    "No mod_lua or stock LuaSocket and LuaSec runtime. Protected digits receiver tested separately."
+  ]
+}

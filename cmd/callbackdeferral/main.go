@@ -22,6 +22,8 @@ const (
 	sweepInterval    = 5 * time.Second
 )
 
+var errWorkerInputChanged = errors.New("callback deferral worker credentials changed; restart required")
+
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -32,14 +34,16 @@ func main() {
 }
 
 func run(ctx context.Context, args []string, enabled string, out io.Writer) error {
-	if len(args) != 0 || enabled != "1" {
-		return errors.New("callback deferral worker requires explicit disposable qualification mode")
+	installed := enabled == "installed-local"
+	checkOnly := installed && len(args) == 1 && args[0] == "--check"
+	if (!installed && enabled != "1") || (len(args) != 0 && !checkOnly) {
+		return errors.New("callback deferral worker requires explicit disposable qualification or installed local mode")
 	}
-	scan, resume, err := loadWorkerInputs()
+	scan, resume, err := loadWorkerInputs(installed)
 	if err != nil {
 		return err
 	}
-	scanConfig, resumeConfig, err := workerConfigs(scan, resume)
+	scanConfig, resumeConfig, err := workerConfigs(scan, resume, installed)
 	if err != nil {
 		return err
 	}
@@ -48,32 +52,51 @@ func run(ctx context.Context, args []string, enabled string, out io.Writer) erro
 	defer resumeDB.Close()
 	startup, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
-	for _, pool := range []*sql.DB{scanDB, resumeDB} {
-		var exact bool
-		if err := pool.QueryRowContext(startup, `SELECT current_database()=$1 AND inet_server_addr()='127.0.0.1'::inet AND inet_server_port()=5439`,
-			scanConfig.Database).Scan(&exact); err != nil || !exact {
-			if ctx.Err() != nil {
-				return nil
-			}
-			return errors.New("callback deferral worker cannot verify its exact disposable database")
+	var sweeper *routing.CallbackDeferralSweeper
+	if installed {
+		sweeper, err = routing.NewInstalledCallbackDeferralSweeper(startup, scanDB, resumeDB)
+	} else {
+		err = verifyScratchDatabase(startup, scanConfig.Database, scanDB, resumeDB)
+		if err == nil {
+			sweeper, err = routing.NewCallbackDeferralSweeper(startup, scanDB, resumeDB)
 		}
 	}
-	sweeper, err := routing.NewCallbackDeferralSweeper(startup, scanDB, resumeDB)
 	cancel()
 	if ctx.Err() != nil {
 		return nil
 	}
-	if err != nil {
+	if err != nil || checkOnly {
 		return err
 	}
 	if _, err := fmt.Fprintln(out, "CALLBACK_DEFERRAL_WORKER_READY"); err != nil {
 		return errors.New("callback deferral worker could not report readiness")
 	}
-	if err := sweepUntilStopped(ctx, out, sweepInterval, sweeper.SweepOnce); err != nil {
+	sweep := sweeper.SweepOnce
+	if installed {
+		sweep = func(ctx context.Context, cursor routing.CallbackDeferralCursor, limit int) (routing.CallbackDeferralSweepResult, error) {
+			currentScan, currentResume, readErr := loadWorkerInputs(true)
+			if readErr != nil || currentScan != scan || currentResume != resume {
+				return routing.CallbackDeferralSweepResult{}, errWorkerInputChanged
+			}
+			return sweeper.SweepOnce(ctx, cursor, limit)
+		}
+	}
+	if err := sweepUntilStopped(ctx, out, sweepInterval, sweep); err != nil {
 		return err
 	}
 	if _, err := fmt.Fprintln(out, "CALLBACK_DEFERRAL_WORKER_STOPPED"); err != nil {
 		return errors.New("callback deferral worker could not report shutdown")
+	}
+	return nil
+}
+
+func verifyScratchDatabase(ctx context.Context, database string, pools ...*sql.DB) error {
+	for _, pool := range pools {
+		var exact bool
+		if err := pool.QueryRowContext(ctx, `SELECT current_database()=$1 AND inet_server_addr()='127.0.0.1'::inet AND inet_server_port()=5439`,
+			database).Scan(&exact); err != nil || !exact {
+			return errors.New("callback deferral worker cannot verify its exact disposable database")
+		}
 	}
 	return nil
 }
@@ -93,6 +116,9 @@ func sweepUntilStopped(ctx context.Context, out io.Writer, interval time.Duratio
 		result, err := sweep(ctx, after, pageLimit)
 		if ctx.Err() != nil {
 			return nil
+		}
+		if errors.Is(err, errWorkerInputChanged) {
+			return errWorkerInputChanged
 		}
 		if _, writeErr := fmt.Fprintf(out, "CALLBACK_DEFERRAL_SWEEP scanned=%d stored=%d replayed=%d skipped=%d failed=%d more=%t scan_error=%t\n",
 			result.Scanned, result.Stored, result.Replayed, result.Skipped, len(result.Failures), result.More, err != nil); writeErr != nil {

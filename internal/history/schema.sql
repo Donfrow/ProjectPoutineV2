@@ -59,3 +59,11 @@ GRANT SELECT, INSERT ON v2_history.delivery TO v2_event_relay;
 GRANT INSERT, SELECT (tenant_id, event_id, digest) ON v2_history.events TO v2_event_projector;
 GRANT INSERT ON v2_history.quarantine TO v2_event_projector;
 GRANT SELECT (tenant_id, event_id, interaction_id, revision, kind, occurred_at) ON v2_history.events TO v2_routing;
+DO $$ BEGIN
+ IF to_regprocedure('v2_identity.console_activity(text,uuid)') IS NOT NULL AND NOT EXISTS (
+   SELECT FROM pg_policies WHERE schemaname='v2_history' AND tablename='events' AND policyname='console_history_scope'
+ ) THEN
+   CREATE POLICY console_history_scope ON v2_history.events FOR SELECT TO v2_schema_owner
+   USING (tenant_id=nullif(current_setting('app.current_tenant',true),'')::uuid);
+ END IF;
+END $$;

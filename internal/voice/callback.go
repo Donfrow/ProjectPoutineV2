@@ -5,12 +5,23 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"log"
 	"time"
 
 	"projectpoutinev2/internal/routing"
 	"projectpoutinev2/internal/voicewire"
 	"projectpoutinev2/internal/workflow"
 )
+
+// ConfigurePrivateCallbacks is startup-only. An explicitly commissioned binding
+// must never fall back to a test recipient when its service is offline.
+func (s *Store) ConfigurePrivateCallbacks(generation string) error {
+	if generation != "" && !voicewire.IsUUID(generation) {
+		return errors.New("invalid private callback binding")
+	}
+	s.privateCallbackBinding = generation
+	return nil
+}
 
 func convertWorkflowCallback(ctx context.Context, tx *sql.Tx, b binding, call string, event voicewire.Event, result workflow.PreviewResult) (bool, error) {
 	var confirmed bool
@@ -26,6 +37,14 @@ func convertWorkflowCallback(ctx context.Context, tx *sql.Tx, b binding, call st
 	if err != nil || !confirmed {
 		return false, err
 	}
+	kind := "local_fixture"
+	if b.privateCallback {
+		var enabled bool
+		if err := tx.QueryRowContext(ctx, "SELECT v2_voice.callback_return_ready($1,$2,$3,$4)", b.tenant, b.id, b.queue, call).Scan(&enabled); err != nil || !enabled {
+			return false, err
+		}
+		kind = "private_sip"
+	}
 	source, callback, err := routing.ConvertQueueCallback(ctx, tx, b.tenant, b.queue, call, event.Workflow)
 	if errors.Is(err, routing.ErrConflict) || errors.Is(err, routing.ErrNotFound) {
 		return false, nil
@@ -34,9 +53,9 @@ func convertWorkflowCallback(ctx context.Context, tx *sql.Tx, b binding, call st
 		return false, err
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO v2_voice.callback_requests
-		(tenant_id,id,call_id,binding,queue_id,source_task,callback_task,recipient_kind,confirmed_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,'local_fixture',$8)`,
-		b.tenant, event.Workflow, call, b.id, b.queue, source.ID, callback.ID, event.At)
+		(tenant_id,id,call_id,binding,queue_id,source_task,callback_task,recipient_kind,confirmed_at,booked_for)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$10,$8,$9)`,
+		b.tenant, event.Workflow, call, b.id, b.queue, source.ID, callback.ID, event.At, result.CallbackBookedFor, kind)
 	if err != nil {
 		return false, err
 	}
@@ -47,15 +66,17 @@ func saveCallbackVariables(ctx context.Context, tx *sql.Tx, tenant, request, tas
 	if variables == nil {
 		variables = make(map[string]json.RawMessage)
 	}
-	encoded, err := json.Marshal(variables)
-	if err != nil {
-		return err
-	}
+	encoded, err := workflow.EncodeCallbackVariables(variables)
 	if _, err := tx.ExecContext(ctx, `SAVEPOINT callback_variables`); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO v2_workflow.callback_variables (tenant_id,task_id,variables)
-		VALUES ($1,$2,$3::jsonb)`, tenant, task, string(encoded)); err != nil {
+	if err == nil {
+		_, err = tx.ExecContext(ctx, `INSERT INTO v2_workflow.callback_variables (tenant_id,task_id,variables)
+			VALUES ($1,$2,$3::jsonb)`, tenant, task, string(encoded))
+	}
+	if err != nil {
+		// Neither the source values nor PostgreSQL detail belong in diagnostics.
+		log.Printf("ERROR callback_variables_save_failed tenant=%s task=%s request=%s", tenant, task, request)
 		if _, err := tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT callback_variables`); err != nil {
 			return err
 		}

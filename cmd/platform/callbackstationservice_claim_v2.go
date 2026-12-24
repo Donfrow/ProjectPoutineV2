@@ -62,6 +62,13 @@ func (service *callbackStationService) claimV2(w http.ResponseWriter, r *http.Re
 			readinessCutoff = readyUntil
 			browserEpoch, browserProof = epoch, proof
 			statement = callbackStationServiceClaimV2Select + `v2_voice.claim_callback_station_service_v2($1,$2,$3,$4,$5,$6,$7)`
+			if service.browserLink.privateClaim != ([32]byte{}) {
+				if service.activation == nil || service.browserLink.privateClaim != fingerprint {
+					w.WriteHeader(http.StatusForbidden)
+					return
+				}
+				statement = callbackStationServiceClaimV2Select + `v2_voice.claim_private_station_v2($1,$2,$3,$4,$5,$6,$7)`
+			}
 			args = append(args, epoch, proof[:])
 		}
 	}

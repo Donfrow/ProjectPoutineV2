@@ -207,6 +207,12 @@ func bindStation(ctx context.Context, tx *sql.Tx, b binding, event voicewire.Eve
 	if deadline.After(now.Add(voicewire.StationParkLimit)) {
 		deadline = now.Add(voicewire.StationParkLimit)
 	}
+	if ok, err := receiveMonitorStation(ctx, tx, b, event); ok || err != nil {
+		return "accepted", err
+	}
+	if ok, err := receiveReturnStation(ctx, tx, b, event, deadline); ok || err != nil {
+		return "accepted", err
+	}
 	result, err := tx.ExecContext(ctx, `UPDATE v2_voice.media_attempts m
 		SET station_leg=$5,station_deadline=$6
 		FROM v2_voice.calls c JOIN v2_voice.bindings b ON b.generation=c.binding AND b.tenant_id=c.tenant_id

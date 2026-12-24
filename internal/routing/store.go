@@ -39,6 +39,7 @@ type Interaction struct {
 	Disposition          *Disposition `json:"disposition,omitempty"`
 	Channel              string       `json:"channel,omitempty"`
 	VoiceCanAnswer       bool         `json:"voiceCanAnswer,omitempty"`
+	VoiceSurvey          bool         `json:"voiceSurvey,omitempty"`
 	VoiceConnectDeadline *time.Time   `json:"voiceConnectDeadline,omitempty"`
 	VoiceEndPending      bool         `json:"voiceEndPending,omitempty"`
 	VoiceMediaMode       string       `json:"voiceMediaMode,omitempty"`
@@ -70,6 +71,7 @@ type Store struct {
 	matcher                CandidateMatcher
 	requiresMatcher        bool
 	promotedBrowserIntents bool
+	privateBrowserIntents  bool
 }
 
 func New(db *sql.DB) *Store { return &Store{db: db} }
@@ -191,7 +193,8 @@ func (s *Store) Enqueue(ctx context.Context, tenant, queueID, externalID, subjec
 		return Interaction{}, ErrNotFound
 	}
 	if !validText(externalID, 128) || !validText(subject, 256) || strings.HasPrefix(strings.ToLower(externalID), "voicemail:") ||
-		strings.HasPrefix(strings.ToLower(externalID), "callback:") {
+		strings.HasPrefix(strings.ToLower(externalID), "callback:") || strings.HasPrefix(strings.ToLower(externalID), "mailbox:") ||
+		strings.HasPrefix(strings.ToLower(externalID), "whatsapp:") || strings.HasPrefix(strings.ToLower(externalID), "customapi:") {
 		return Interaction{}, ErrConflict
 	}
 	return InTenant(ctx, s.db, tenant, func(tx *sql.Tx) (Interaction, error) {
@@ -282,6 +285,9 @@ func (s *Store) Admin(ctx context.Context, tenant string) (AdminSnapshot, error)
 }
 
 func expireOffers(ctx context.Context, tx *sql.Tx, tenant string) error {
+	if _, err := AdmitDueBookings(ctx, tx, tenant); err != nil {
+		return err
+	}
 	if err := ExpireVoicemail(ctx, tx, tenant); err != nil {
 		return err
 	}

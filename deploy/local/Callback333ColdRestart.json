@@ -1,0 +1,7 @@
+{
+  "pod": "voice-switch-845db8d84c-7fv49",
+  "podUID": "7d7fbc05-eecd-41a2-8c86-12449ecdc787",
+  "acceptanceVoiceCore": "c603b02f-0d27-4953-b913-dd2b96600388",
+  "acceptancePlatformPod": "8c74db59-9e36-4488-9c65-8e2172ad77b2",
+  "postgresPod": "86ef0fae-7166-41d5-9391-5ddd881b969b"
+}

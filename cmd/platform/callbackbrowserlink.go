@@ -39,6 +39,7 @@ const (
 )
 
 type callbackBrowserLinkService struct {
+	privateClaim     [32]byte
 	control, runtime *sql.DB
 	tenant           string
 	epoch            int64
@@ -51,6 +52,8 @@ type callbackBrowserLinkService struct {
 }
 
 type callbackBrowserLinkSlot struct {
+	privateDigest    string
+	privatePlan      *privateStationPlan
 	scope            voicewire.CallbackBrowserLinkScope
 	station          callbackStationServiceClaim
 	intent           callbacksignal.Intent
@@ -64,6 +67,9 @@ type callbackBrowserLinkSlot struct {
 	nativeConfirmed  atomic.Bool
 	expiry           *time.Timer
 	connectedExpiry  *time.Timer
+	ownerLimit       time.Time
+	adapterLimit     time.Time
+	originalLimit    time.Time
 	connected        callbackBrowserConnectedLease
 	ownerAnswered    bool
 	ownerPresented   bool
@@ -198,7 +204,7 @@ func (service *callbackBrowserLinkService) publish(ctx context.Context, tenant, 
 	}
 	service.mu.Lock()
 	defer service.mu.Unlock()
-	if service.slot != nil && service.slot.intent.Cutoff.After(time.Now()) {
+	if service.slot != nil && (service.slot.intent.Cutoff.After(time.Now()) || service.connectedV2() && !service.slot.closed.Load()) {
 		return nil
 	}
 	if service.slot != nil {
@@ -217,6 +223,10 @@ func (service *callbackBrowserLinkService) publish(ctx context.Context, tenant, 
 func (service *callbackBrowserLinkService) publishCommitted(ctx context.Context, slot *callbackBrowserLinkSlot, sdp string) error {
 	service.mu.Lock()
 	defer service.mu.Unlock()
+	if service.connectedV2() && service.slot != nil && service.slot.closed.Load() {
+		service.slot.close()
+		service.slot = nil
+	}
 	if service.slot != nil || service.activation == nil || slot.intent.Tenant != service.tenant ||
 		slot.scope.Runtime != service.activation.runtime || slot.adapter.Leaf != service.activation.leaf {
 		return callbacksignal.ErrUnavailable
@@ -237,7 +247,11 @@ func (service *callbackBrowserLinkService) hasBoundSlot(proof callbackBrowserBou
 // the committed bind; the pending offer is published before runtime can log in.
 func (service *callbackBrowserLinkService) installSlot(ctx context.Context, slot *callbackBrowserLinkSlot, sdp string) error {
 	var err error
-	slot.signaling, err = callbacksignal.New(slot.intent, slot.adapter,
+	newLink := callbacksignal.New
+	if service.privateClaim != ([32]byte{}) {
+		newLink = callbacksignal.NewPrivateStation
+	}
+	slot.signaling, err = newLink(slot.intent, slot.adapter,
 		func(context.Context, callbacksignal.Intent) (bool, error) { return true, nil },
 		func(ctx context.Context, access callbacksignal.Access) (bool, error) {
 			if service.activation != nil {
@@ -265,10 +279,18 @@ func (service *callbackBrowserLinkService) installSlot(ctx context.Context, slot
 		return err
 	}
 	service.slot = slot
-	slot.expiry = time.AfterFunc(time.Until(slot.intent.Cutoff), func() {
+	now := time.Now()
+	slot.originalLimit = now.Add(slot.intent.Cutoff.Sub(now))
+	slot.expiry = time.AfterFunc(time.Until(slot.originalLimit), func() {
 		service.mu.Lock()
 		defer service.mu.Unlock()
 		if service.slot == slot {
+			slot.mu.Lock()
+			promoted := service.connectedV2() && slot.connected.id != "" && !slot.closed.Load() && slot.connected.until.After(slot.intent.Cutoff)
+			slot.mu.Unlock()
+			if promoted {
+				return
+			}
 			slot.close()
 			service.slot = nil
 		}
@@ -300,6 +322,11 @@ func (service *callbackBrowserLinkService) bind(ctx context.Context, tenant, age
 		scope: voicewire.CallbackBrowserLinkScope{Tenant: tenant, Attempt: receipt.AttemptID, Request: receipt.RequestID, Revision: receipt.Revision},
 	}
 	var leaf, storedDigest []byte
+	if service.privateClaim != ([32]byte{}) {
+		if err := service.preparePrivateStation(ctx, tx, slot); err != nil {
+			return nil, err
+		}
+	}
 	var epoch int64
 	err = tx.QueryRowContext(ctx, `SELECT binding,queue_id,runtime_id,native_request_id,adapter_grant_id,adapter_boot,
 		leaf_fingerprint,epoch,deadline,offer_digest FROM v2_voice.bind_callback_browser_station_link($1,$2,$3,$4,$5,$6,$7,$8)`,
@@ -434,9 +461,12 @@ func (service *callbackBrowserLinkService) activePhysicalOwnerSignal(ctx context
 	if slot.readyUntil.IsZero() {
 		return empty, false, nil
 	}
-	if service.connectedMedia && slot.ownerAnswered && slot.nativeConfirmed.Load() {
+	if service.connectedMedia && slot.ownerAnswered && (slot.nativeConfirmed.Load() || service.privateClaim != ([32]byte{})) {
 		connected, err := service.connectedLease(ctx, slot, &slot.ownerPresented)
 		if err == nil {
+			if service.connectedV2() {
+				slot.ownerLimit = time.Now().Add(3 * time.Second)
+			}
 			ready := slot.readyUntil
 			return callbackBrowserPollResponse{CallbackBrowserIntent: routing.CallbackBrowserIntent{AttemptID: request.AttemptID,
 				InteractionID: request.InteractionID, RequestID: request.RequestID, Revision: request.Revision,
@@ -623,6 +653,9 @@ func (service *callbackBrowserLinkService) actionOutcome(ctx context.Context, sl
 	args := []any{leaf[:], s.Tenant, s.Attempt, s.Runtime, s.Request, s.Revision, s.Grant, s.AdapterBoot, service.epoch, action, lease, digest}
 	if service.activation != nil {
 		statement = `SELECT outcome,ready_until FROM v2_voice.pilot_activate_callback_browser_station_link($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`
+		if service.privateClaim != ([32]byte{}) {
+			statement = `SELECT outcome,ready_until FROM v2_voice.private_station_media($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`
+		}
 		if action == "owner-lease" {
 			args = append(args, slot.intent.Agent, slot.intent.Session[:], slot.intent.Interaction)
 		} else {
@@ -718,15 +751,51 @@ func (service *callbackBrowserLinkService) noteConnectedConfirmation(scope voice
 
 // The caller holds slot.mu. First presentation is distinct for each of the
 // two original consumers, even when one acquired its phase before the other.
+func (service *callbackBrowserLinkService) connectedV2() bool {
+	return service != nil && service.privateClaim != ([32]byte{}) && os.Getenv("V2_CALLBACK_CONNECTED_V2") == "true"
+}
+func (service *callbackBrowserLinkService) connectedBound(slot *callbackBrowserLinkSlot, now, until time.Time) bool {
+	if slot.connected.id != "" && !slot.connectedLive(now) {
+		return false
+	}
+	if !service.connectedV2() {
+		return !until.After(slot.intent.Cutoff)
+	}
+	return !until.After(slot.intent.Cutoff.Add(15*time.Minute)) && now.Before(slot.originalLimit.Add(15*time.Minute))
+}
+func (slot *callbackBrowserLinkSlot) connectedLive(now time.Time) bool {
+	return now.Before(slot.connected.until) && now.Before(slot.connected.limit) && (slot.ownerLimit.IsZero() || now.Before(slot.ownerLimit) && now.Before(slot.adapterLimit))
+}
+
+// The reservation endpoint cannot refresh the browser poll or media heartbeat.
+func (slot *callbackBrowserLinkSlot) watchConnectedLocked(now time.Time) {
+	limit := slot.connected.limit
+	if !slot.ownerLimit.IsZero() {
+		limit = minCallbackBrowserDeadline(limit, minCallbackBrowserDeadline(slot.ownerLimit, slot.adapterLimit))
+	}
+	slot.connectedExpiry = time.AfterFunc(limit.Sub(now), func() {
+		slot.mu.Lock()
+		defer slot.mu.Unlock()
+		if slot.closed.Load() {
+			return
+		}
+		sample := time.Now()
+		if !slot.connectedLive(sample) {
+			slot.closeConnectedLocked()
+			return
+		}
+		slot.watchConnectedLocked(sample)
+	})
+}
 func (service *callbackBrowserLinkService) connectedLease(ctx context.Context, slot *callbackBrowserLinkSlot,
 	presented *bool) (callbackBrowserConnectedLease, error) {
 	var empty callbackBrowserConnectedLease
 	now := time.Now()
-	if slot.closed.Load() || slot.lease == (callbacksignal.Lease{}) || !now.Before(slot.intent.Cutoff) ||
+	if slot.closed.Load() || slot.lease == (callbacksignal.Lease{}) || (!now.Before(slot.intent.Cutoff) && (!service.connectedV2() || !*presented)) ||
 		(!*presented && !slot.setupLive(now)) {
 		return empty, callbacksignal.ErrUnavailable
 	}
-	if slot.connected.id != "" && (!now.Before(slot.connected.until) || !now.Before(slot.connected.limit)) {
+	if slot.connected.id != "" && !slot.connectedLive(now) {
 		slot.closeConnectedLocked()
 		return empty, callbacksignal.ErrUnavailable
 	}
@@ -746,7 +815,14 @@ func (service *callbackBrowserLinkService) connectedLease(ctx context.Context, s
 	var leaseID string
 	var cutoff sql.NullTime
 	scope := slot.scope
-	err = tx.QueryRowContext(ctx, `SELECT lease_id,connected_until FROM v2_voice.pilot_read_callback_physical_connected($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+	query := `SELECT lease_id,connected_until FROM v2_voice.pilot_read_callback_physical_connected($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`
+	if service.privateClaim != ([32]byte{}) {
+		query = `SELECT lease_id,connected_until FROM v2_voice.private_station_connected($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`
+		if service.connectedV2() {
+			query = `SELECT lease_id,connected_until FROM v2_voice.station_connected_v2($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`
+		}
+	}
+	err = tx.QueryRowContext(ctx, query,
 		slot.adapter.Leaf[:], scope.Tenant, scope.Attempt, scope.Runtime, scope.Request, scope.Revision, scope.Grant,
 		scope.AdapterBoot, service.epoch, slot.lease[:]).Scan(&leaseID, &cutoff)
 	if errors.Is(err, sql.ErrNoRows) && slot.connected.id != "" {
@@ -765,19 +841,19 @@ func (service *callbackBrowserLinkService) connectedLease(ctx context.Context, s
 		return empty, callbacksignal.ErrUnavailable
 	}
 	if !voicewire.IsUUID(leaseID) || leaseID == "00000000-0000-0000-0000-000000000000" || !cutoff.Valid ||
-		!validCallbackStationServiceTime(until) || !now.Before(until) || !slot.readyUntil.Before(until) || until.After(slot.intent.Cutoff) ||
+		!validCallbackStationServiceTime(until) || !now.Before(until) || !slot.readyUntil.Before(until) || !service.connectedBound(slot, now, until) ||
 		(slot.connected.id != "" && (slot.connected.id != leaseID || !slot.connected.until.Equal(until) || !now.Before(slot.connected.limit))) {
 		slot.closeConnectedLocked()
 		return empty, callbacksignal.ErrUnavailable
 	}
 	if slot.connected.id == "" {
 		slot.connected = callbackBrowserConnectedLease{id: leaseID, until: until, limit: now.Add(until.Sub(now))}
-		slot.connectedExpiry = time.AfterFunc(time.Until(slot.connected.limit), func() {
-			slot.closed.Store(true)
-			slot.mu.Lock()
-			defer slot.mu.Unlock()
-			slot.closeConnectedLocked()
-		})
+		if service.connectedV2() {
+			slot.ownerLimit = now.Add(3 * time.Second)
+			slot.adapterLimit = slot.ownerLimit
+			slot.connected.limit = minCallbackBrowserDeadline(slot.connected.limit, slot.originalLimit.Add(15*time.Minute))
+		}
+		slot.watchConnectedLocked(now)
 		// Retire SDP and setup mutations. Subsequent reads require the exact
 		// retained lease in this slot and a fresh authorization from PostgreSQL.
 		slot.signaling.Close()
@@ -797,7 +873,7 @@ func minCallbackBrowserDeadline(a, b time.Time) time.Time {
 func (service *callbackBrowserLinkService) privateHandler(fallback http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case voicewire.CallbackBrowserLinkCheckout, voicewire.CallbackBrowserLinkAnswer, voicewire.CallbackBrowserLinkLease:
+		case voicewire.PrivateBrowserPlanPath, voicewire.CallbackBrowserLinkCheckout, voicewire.CallbackBrowserLinkAnswer, voicewire.CallbackBrowserLinkLease:
 		case voicewire.CallbackBrowserLinkOwnerLease:
 			if !service.physicalPickup {
 				fallback.ServeHTTP(w, r)
@@ -820,6 +896,8 @@ func (service *callbackBrowserLinkService) privateHandler(fallback http.Handler)
 		}
 		fingerprint := sha256.Sum256(leaf.Raw)
 		switch r.URL.Path {
+		case voicewire.PrivateBrowserPlanPath:
+			service.privateBrowserPlan(w, r, fingerprint)
 		case voicewire.CallbackBrowserLinkCheckout:
 			service.checkout(w, r, fingerprint)
 		case voicewire.CallbackBrowserLinkAnswer:
@@ -974,7 +1052,8 @@ func (service *callbackBrowserLinkService) acceptAnswer(w http.ResponseWriter, r
 		return
 	}
 	lease, valid := parseCallbackBrowserLinkLease(input.Lease)
-	if !valid || !input.Valid() || !voicewire.BrowserSDP(input.Answer, true) {
+	private := service.privateClaim != ([32]byte{})
+	if !valid || !input.Valid() || (private && !voicewire.PrivateBrowserAnswer(input.Answer)) || (!private && !voicewire.BrowserSDP(input.Answer, true)) {
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
@@ -1016,13 +1095,16 @@ func (service *callbackBrowserLinkService) adapterLease(w http.ResponseWriter, r
 	slot.mu.Lock()
 	defer slot.mu.Unlock()
 	if continuation {
-		if service.connectedMedia && slot.nativeConfirmed.Load() {
+		if service.connectedMedia && (slot.nativeConfirmed.Load() || service.privateClaim != ([32]byte{})) {
 			if slot.closed.Load() || lease != slot.lease {
 				w.WriteHeader(http.StatusNotFound)
 				return
 			}
 			connected, err := service.connectedLease(r.Context(), slot, &slot.adapterPresented)
 			if err == nil {
+				if service.connectedV2() {
+					slot.adapterLimit = time.Now().Add(3 * time.Second)
+				}
 				write(w, http.StatusOK, voicewire.CallbackBrowserLinkReady{Deadline: slot.intent.Cutoff, ReadyUntil: slot.readyUntil,
 					ConnectedUntil: &connected.until, ConnectedLeaseID: connected.id})
 				return

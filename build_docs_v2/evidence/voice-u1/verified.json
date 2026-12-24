@@ -1,0 +1,378 @@
+{
+  "scope": "Local V2 maintenance window with disabled routes",
+  "image": {
+    "image": "docker.io/projectpoutine-v2/voice@sha256:a7ea3443714c83da059edafb2fb0d4a3896d186889639b76fd926f4f01de48e4",
+    "voicewatch": "32cf025302390e9b26ab26ffe723e69afafe777a2eaec04a213966fe346f9f7b",
+    "prompt": "3812caadf098ad00c3ae47a3895471234c5d562790a676761dd65cadcc444540"
+  },
+  "canary": {
+    "candidate": {
+      "image": "docker.io/projectpoutine-v2/voice@sha256:a7ea3443714c83da059edafb2fb0d4a3896d186889639b76fd926f4f01de48e4",
+      "pod": "00ad6249-4595-4af0-8f44-192fa50a98e1",
+      "policy": "b99616d1-2026-417d-abd3-8688435eabb5",
+      "result": {
+        "pod": "voice-u1-28c993bcbb42",
+        "uid": "00ad6249-4595-4af0-8f44-192fa50a98e1",
+        "image": "docker.io/projectpoutine-v2/voice@sha256:a7ea3443714c83da059edafb2fb0d4a3896d186889639b76fd926f4f01de48e4",
+        "probe": "b8e8d10a81563f49b1bfa2670dbb72dde4d09dd13fd6ce9cea5f304bbda45c02",
+        "journal": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "checks": [
+          "private 9358 rejected 404",
+          "admission 1 <nil>",
+          "admission 2 <nil>",
+          "admission 3 <nil>",
+          "admission 4 <nil>",
+          "admission 5 <nil>",
+          "admission 6 <nil>",
+          "admission 7 <nil>",
+          "seven independent PCMU echoes",
+          "eighth rejected 503",
+          "confirmed BYE 1",
+          "confirmed BYE 2",
+          "confirmed BYE 3",
+          "confirmed BYE 4",
+          "confirmed BYE 5",
+          "confirmed BYE 6",
+          "confirmed BYE 7",
+          "recovery echo verified",
+          "zero channels"
+        ]
+      }
+    },
+    "recovery": {
+      "image": "docker.io/projectpoutine-v2/voice@sha256:3c2bade5cdc7de446867d7822e0a9d36528fc284ad46045075acd25c96e73d74",
+      "pod": "69974da7-c37a-41f5-a80b-45bfc0ded21c",
+      "policy": "13099c0b-e964-486f-9438-15551acb4710",
+      "result": {
+        "pod": "voice-u1-4646cf4a9aa7",
+        "uid": "69974da7-c37a-41f5-a80b-45bfc0ded21c",
+        "image": "docker.io/projectpoutine-v2/voice@sha256:3c2bade5cdc7de446867d7822e0a9d36528fc284ad46045075acd25c96e73d74",
+        "probe": "b8e8d10a81563f49b1bfa2670dbb72dde4d09dd13fd6ce9cea5f304bbda45c02",
+        "journal": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "checks": [
+          "private 9358 rejected 404",
+          "admission 1 <nil>",
+          "admission 2 <nil>",
+          "admission 3 <nil>",
+          "admission 4 <nil>",
+          "admission 5 <nil>",
+          "admission 6 <nil>",
+          "admission 7 <nil>",
+          "seven independent PCMU echoes",
+          "eighth rejected 503",
+          "confirmed BYE 1",
+          "confirmed BYE 2",
+          "confirmed BYE 3",
+          "confirmed BYE 4",
+          "confirmed BYE 5",
+          "confirmed BYE 6",
+          "confirmed BYE 7",
+          "recovery echo verified",
+          "zero channels"
+        ]
+      }
+    },
+    "data": "0e2791cb36ebdedd7620b71f20ad47ea746569b9abe8a28828944d53f16effce",
+    "target": "dbd7bc938cad2c7f719d14615fac78746dea30d25f36d6b4d3a0f4aa630e3972",
+    "at": "2026-12-23T15:05:15.249Z"
+  },
+  "drill": {
+    "image": "docker.io/projectpoutine-v2/voice@sha256:a7ea3443714c83da059edafb2fb0d4a3896d186889639b76fd926f4f01de48e4",
+    "pod": "a9681a42-c088-4b45-ab40-77659c24b858",
+    "policy": "95fa04c7-48c3-4e03-bdb2-e8edcf035821",
+    "drill": true,
+    "result": {
+      "pod": "voice-u1-5ca180dedeb4",
+      "uid": "a9681a42-c088-4b45-ab40-77659c24b858",
+      "image": "docker.io/projectpoutine-v2/voice@sha256:a7ea3443714c83da059edafb2fb0d4a3896d186889639b76fd926f4f01de48e4",
+      "probe": "b8e8d10a81563f49b1bfa2670dbb72dde4d09dd13fd6ce9cea5f304bbda45c02",
+      "journal": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "checks": [
+        "private 9358 rejected 404",
+        "admission 1 <nil>",
+        "admission 2 <nil>",
+        "admission 3 <nil>",
+        "admission 4 <nil>",
+        "admission 5 <nil>",
+        "admission 6 <nil>",
+        "admission 7 <nil>",
+        "seven independent PCMU echoes",
+        "eighth rejected 503",
+        "confirmed BYE 1",
+        "confirmed BYE 2",
+        "confirmed BYE 3",
+        "confirmed BYE 4",
+        "confirmed BYE 5",
+        "confirmed BYE 6",
+        "confirmed BYE 7",
+        "recovery echo verified",
+        "zero channels"
+      ]
+    },
+    "at": "2026-12-23T15:07:56.695Z",
+    "switchRestarts": 1,
+    "observerContinuity": true,
+    "disconnected": true
+  },
+  "previous": {
+    "pod": "06cbc713-03ac-4388-9f79-44ecc0579977",
+    "stationBase": "ff0618e3a7e446a55deee8dff8ff313f0e84ff00bfe2eb755e4a193bef83b6be",
+    "journal": "f46da5500f7857a9a0fa9246f5dcd64ce647a117678233b706ba162b789c91f1",
+    "archive": "83|1ec9c8ddc2bda81406d046bd8bbff6034ae2759164f68a02a53fbc0480c58d0d",
+    "claims": {
+      "count": 227,
+      "sha256": "df7a5ca9888ef1c30d046180828137c53e4dc205c951e0e601b7c9843f74414d"
+    }
+  },
+  "receipt": {
+    "mode": "upgrade",
+    "image": "docker.io/projectpoutine-v2/voice@sha256:a7ea3443714c83da059edafb2fb0d4a3896d186889639b76fd926f4f01de48e4",
+    "config": "voice-u1-a7ea3443714c",
+    "templateHash": "dbd7bc938cad2c7f719d14615fac78746dea30d25f36d6b4d3a0f4aa630e3972",
+    "pod": "4ba91e2a-2c3d-4dd2-8c73-1133fb861071",
+    "rs": "1df2c544-75b9-4f8f-9b82-6ae15851503e",
+    "stationBase": "ab0fd300c5406821d1353cd6990fa937d0ebd2c2214febc8935c10b7a8d5fc70",
+    "prior": "06cbc713-03ac-4388-9f79-44ecc0579977",
+    "journal": "f46da5500f7857a9a0fa9246f5dcd64ce647a117678233b706ba162b789c91f1",
+    "at": "2026-12-23T15:06:35.749Z",
+    "result": {
+      "pod": "voice-switch-5549795849-gqvp8",
+      "uid": "4ba91e2a-2c3d-4dd2-8c73-1133fb861071",
+      "image": "docker.io/projectpoutine-v2/voice@sha256:a7ea3443714c83da059edafb2fb0d4a3896d186889639b76fd926f4f01de48e4",
+      "probe": "b8e8d10a81563f49b1bfa2670dbb72dde4d09dd13fd6ce9cea5f304bbda45c02",
+      "journal": "f46da5500f7857a9a0fa9246f5dcd64ce647a117678233b706ba162b789c91f1",
+      "checks": [
+        "private 9358 rejected 404",
+        "admission 1 <nil>",
+        "admission 2 <nil>",
+        "admission 3 <nil>",
+        "admission 4 <nil>",
+        "admission 5 <nil>",
+        "admission 6 <nil>",
+        "admission 7 <nil>",
+        "seven independent PCMU echoes",
+        "eighth rejected 503",
+        "confirmed BYE 1",
+        "confirmed BYE 2",
+        "confirmed BYE 3",
+        "confirmed BYE 4",
+        "confirmed BYE 5",
+        "confirmed BYE 6",
+        "confirmed BYE 7",
+        "recovery echo verified",
+        "zero channels"
+      ]
+    },
+    "trust": {
+      "ok": true,
+      "at": "2026-12-23T15:06:32.693Z",
+      "serving": {
+        "server": "2027-03-01T19:26:24.000Z",
+        "client": "2027-03-01T19:26:24.000Z",
+        "browser": "2027-03-01T19:26:25.000Z"
+      },
+      "stations": [
+        {
+          "scope": "333dec1607",
+          "expires": "2026-12-28T21:02:03.000Z"
+        },
+        {
+          "scope": "333dec1608",
+          "expires": "2026-12-28T21:22:07.000Z"
+        },
+        {
+          "scope": "333dec1609",
+          "expires": "2026-12-28T21:37:30.000Z"
+        },
+        {
+          "scope": "333dec1610",
+          "expires": "2026-12-28T21:52:04.000Z"
+        },
+        {
+          "scope": "333dec1611",
+          "expires": "2026-12-28T22:07:33.000Z"
+        }
+      ],
+      "plans": 0,
+      "liveArms": 0,
+      "inactiveStationCertificates": {
+        "publicLeaves": 20,
+        "expired": 0
+      }
+    }
+  },
+  "report": {
+    "at": "2026-12-23T15:09:00.034Z",
+    "context": "k3d-projectpoutine-v2-dev",
+    "host": {
+      "stationBase": "ab0fd300c5406821d1353cd6990fa937d0ebd2c2214febc8935c10b7a8d5fc70",
+      "stationActors": "e5232e6129c5327488d5e05484ee8ab52bd774f9f064973959b1645b44e036be",
+      "switchUID": "4ba91e2a-2c3d-4dd2-8c73-1133fb861071",
+      "priorStationBase": "ff0618e3a7e446a55deee8dff8ff313f0e84ff00bfe2eb755e4a193bef83b6be",
+      "deployments": {
+        "count": 7,
+        "sha256": "fe75257bbbbedbfed9403726d999424de5862422209226289cef9b1c29a6a8b4"
+      },
+      "statefulSets": {
+        "count": 3,
+        "sha256": "47b4db3afdf94e4b6c8d06e32bdf28904d7bfdb6dfd31e74d7f580c3aab57f4b"
+      },
+      "readyPods": 15,
+      "containers": {
+        "count": 57,
+        "sha256": "5a2c4d93bda9bfa2fcf843668da3378626718ec4bfb216b06175afc3852527b5"
+      },
+      "restarts": 1,
+      "claims": {
+        "count": 227,
+        "sha256": "df7a5ca9888ef1c30d046180828137c53e4dc205c951e0e601b7c9843f74414d"
+      },
+      "otherContainers": {
+        "count": 22,
+        "sha256": "bf5edecce3afe80a3aed27e550655724dc9462063951f1cc40f931ea13d8450f"
+      },
+      "voice": {
+        "healthy": true,
+        "enabled": false,
+        "mediaEnabled": false,
+        "observing": false,
+        "pending": 0,
+        "channels": 0
+      }
+    },
+    "archive": "83|1ec9c8ddc2bda81406d046bd8bbff6034ae2759164f68a02a53fbc0480c58d0d",
+    "counts": "1|0|0|0|4|0|0|2",
+    "jointRelease": "ee9e06510eef889d5e0ec2e7bf699929c6b446e156ad566dfd7592961fbc8762",
+    "backup": "5629f49412fbe1c31569e9ada44f2e8162d123516fbe6b76d6eee0b9d8eaa130",
+    "image": "docker.io/projectpoutine-v2/platform@sha256:faaf1891acafcb2c872525b3eb7a3d840ec54c06693e258c2ad0253c2ac05954",
+    "pod": "92b08335-665c-4f9b-82c6-ebd9580a0cbe",
+    "claim": "6f6d78a3-218a-402d-a583-fd367fadea15",
+    "health": [
+      204,
+      204
+    ],
+    "providers": 0,
+    "hostedApproval": false
+  },
+  "trust": {
+    "ok": true,
+    "at": "2026-12-23T15:09:13.827Z",
+    "serving": {
+      "server": "2027-03-01T19:26:24.000Z",
+      "client": "2027-03-01T19:26:24.000Z",
+      "browser": "2027-03-01T19:26:25.000Z"
+    },
+    "stations": [
+      {
+        "scope": "333dec1607",
+        "expires": "2026-12-28T21:02:03.000Z"
+      },
+      {
+        "scope": "333dec1608",
+        "expires": "2026-12-28T21:22:07.000Z"
+      },
+      {
+        "scope": "333dec1609",
+        "expires": "2026-12-28T21:37:30.000Z"
+      },
+      {
+        "scope": "333dec1610",
+        "expires": "2026-12-28T21:52:04.000Z"
+      },
+      {
+        "scope": "333dec1611",
+        "expires": "2026-12-28T22:07:33.000Z"
+      }
+    ],
+    "plans": 0,
+    "liveArms": 0,
+    "inactiveStationCertificates": {
+      "publicLeaves": 20,
+      "expired": 0
+    }
+  },
+  "independentQA": {
+    "pod": "voice-switch-5549795849-gqvp8",
+    "uid": "4ba91e2a-2c3d-4dd2-8c73-1133fb861071",
+    "image": "docker.io/projectpoutine-v2/voice@sha256:a7ea3443714c83da059edafb2fb0d4a3896d186889639b76fd926f4f01de48e4",
+    "probe": "b8e8d10a81563f49b1bfa2670dbb72dde4d09dd13fd6ce9cea5f304bbda45c02",
+    "journal": "f46da5500f7857a9a0fa9246f5dcd64ce647a117678233b706ba162b789c91f1",
+    "checks": [
+      "private 9358 rejected 404",
+      "admission 1 <nil>",
+      "admission 2 <nil>",
+      "admission 3 <nil>",
+      "admission 4 <nil>",
+      "admission 5 <nil>",
+      "admission 6 <nil>",
+      "admission 7 <nil>",
+      "seven independent PCMU echoes",
+      "eighth rejected 503",
+      "confirmed BYE 1",
+      "confirmed BYE 2",
+      "confirmed BYE 3",
+      "confirmed BYE 4",
+      "confirmed BYE 5",
+      "confirmed BYE 6",
+      "confirmed BYE 7",
+      "recovery echo verified",
+      "zero channels"
+    ]
+  },
+  "post": {
+    "at": "2026-12-23T15:09:43.701Z",
+    "context": "k3d-projectpoutine-v2-dev",
+    "host": {
+      "stationBase": "ab0fd300c5406821d1353cd6990fa937d0ebd2c2214febc8935c10b7a8d5fc70",
+      "stationActors": "e5232e6129c5327488d5e05484ee8ab52bd774f9f064973959b1645b44e036be",
+      "switchUID": "4ba91e2a-2c3d-4dd2-8c73-1133fb861071",
+      "priorStationBase": "ff0618e3a7e446a55deee8dff8ff313f0e84ff00bfe2eb755e4a193bef83b6be",
+      "deployments": {
+        "count": 7,
+        "sha256": "fe75257bbbbedbfed9403726d999424de5862422209226289cef9b1c29a6a8b4"
+      },
+      "statefulSets": {
+        "count": 3,
+        "sha256": "47b4db3afdf94e4b6c8d06e32bdf28904d7bfdb6dfd31e74d7f580c3aab57f4b"
+      },
+      "readyPods": 15,
+      "containers": {
+        "count": 57,
+        "sha256": "5a2c4d93bda9bfa2fcf843668da3378626718ec4bfb216b06175afc3852527b5"
+      },
+      "restarts": 1,
+      "claims": {
+        "count": 227,
+        "sha256": "df7a5ca9888ef1c30d046180828137c53e4dc205c951e0e601b7c9843f74414d"
+      },
+      "otherContainers": {
+        "count": 22,
+        "sha256": "bf5edecce3afe80a3aed27e550655724dc9462063951f1cc40f931ea13d8450f"
+      },
+      "voice": {
+        "healthy": true,
+        "enabled": false,
+        "mediaEnabled": false,
+        "observing": false,
+        "pending": 0,
+        "channels": 0
+      }
+    },
+    "archive": "83|1ec9c8ddc2bda81406d046bd8bbff6034ae2759164f68a02a53fbc0480c58d0d",
+    "counts": "1|0|0|0|4|0|0|2",
+    "jointRelease": "ee9e06510eef889d5e0ec2e7bf699929c6b446e156ad566dfd7592961fbc8762",
+    "backup": "5629f49412fbe1c31569e9ada44f2e8162d123516fbe6b76d6eee0b9d8eaa130",
+    "image": "docker.io/projectpoutine-v2/platform@sha256:faaf1891acafcb2c872525b3eb7a3d840ec54c06693e258c2ad0253c2ac05954",
+    "pod": "92b08335-665c-4f9b-82c6-ebd9580a0cbe",
+    "claim": "6f6d78a3-218a-402d-a583-fd367fadea15",
+    "health": [
+      204,
+      204
+    ],
+    "providers": 0,
+    "hostedApproval": false
+  },
+  "servingRollbackExecuted": false,
+  "tenantCallsVerified": false,
+  "hostFailoverVerified": false
+}

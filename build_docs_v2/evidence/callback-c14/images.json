@@ -1,0 +1,27 @@
+{
+  "at": "2026-12-23T19:04:01.257Z",
+  "platform": "linux/amd64",
+  "worker": {
+    "tag": "docker.io/projectpoutine-v2/callback-service:c14-e35a3e3329bbe298f2e8",
+    "id": "sha256:7f819b8e29bf0b92272c4de20ce3a5a595fb58e2d6f1b5a0d34f511f136c966a",
+    "hashes": {
+      "callbackservice": "6f7c22376ded3becbc34a1c0ec4b4359372d2fe6a81c4d455e8a6a4aede5badd"
+    }
+  },
+  "receiver": {
+    "tag": "docker.io/projectpoutine-v2/callback-native:c14-0d107e77b2ec8bb8386b",
+    "id": "sha256:1b9c161201e8f6d2d923671a52abca91a394e2b835ba2b65be453c2cb2ddac21",
+    "hashes": {
+      "voicewatch": "2b7eff563394bf0e1694ba1d631f332358aa87d8340b57b911c3fe9a1f1a47e8"
+    }
+  },
+  "tenant": {
+    "tag": "docker.io/projectpoutine-v2/platform:c14-00ff645263a633cf159b",
+    "id": "sha256:eed9e8fed839b6a366ed360e4022a730a6d07573d7882e75a609188c4b857049",
+    "hashes": {
+      "platform": "928f443da311c0ff42c4bc62c4042098f60f2d0ad520b41969760af8f754cf47",
+      "statebackup": "5629f49412fbe1c31569e9ada44f2e8162d123516fbe6b76d6eee0b9d8eaa130"
+    }
+  },
+  "installed": false
+}

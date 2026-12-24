@@ -72,7 +72,15 @@ func (binding *callbackBrowserBinding) start(ctx context.Context, tenant, agent 
 			return routing.CallbackBrowserIntent{}, errCallbackBindUnconfirmed
 		}
 		claimCtx, cancel := context.WithDeadline(ctx, receipt.Deadline)
-		epoch, err := claimCallbackBrowserBindingEpoch(claimCtx, binding.link.control, tenant, binding.generation)
+		var epoch int64
+		if binding.link.privateClaim != ([32]byte{}) {
+			err = binding.link.control.QueryRowContext(claimCtx, "SELECT v2_voice.private_station_epoch($1,$2,$3)", tenant, binding.link.activation.runtime, receipt.AttemptID).Scan(&epoch)
+			if epoch <= 0 {
+				err = errCallbackBindUnconfirmed
+			}
+		} else {
+			epoch, err = claimCallbackBrowserBindingEpoch(claimCtx, binding.link.control, tenant, binding.generation)
+		}
 		cancel()
 		if err != nil || !time.Now().Before(receipt.Deadline) {
 			return routing.CallbackBrowserIntent{}, errCallbackBindUnconfirmed
@@ -114,7 +122,7 @@ func (binding *callbackBrowserBinding) recordConfirmedBind(expected callbackBrow
 }
 
 func callbackBrowserBindingConfigured() bool {
-	return os.Getenv(callbackBrowserBindingProfileEnv) != "" || os.Getenv(callbackBrowserBindingDBEnv) != "" ||
+	return os.Getenv(privateStationEnv) != "" || os.Getenv(callbackBrowserBindingProfileEnv) != "" || os.Getenv(callbackBrowserBindingDBEnv) != "" ||
 		callbackBrowserActivationConfigured() || callbackStationActivationConfigured() || callbackRecipientActivationConfigured()
 }
 
@@ -127,6 +135,9 @@ func callbackBrowserBindingExclusive() bool {
 func configuredCallbackBrowserBinding(ctx context.Context, app *application) (*callbackBrowserBinding, error) {
 	if !callbackBrowserBindingConfigured() {
 		return nil, nil
+	}
+	if os.Getenv(privateStationEnv) != "" {
+		return privateStationBinding(ctx, app)
 	}
 	enrollment, dsn := app.callbackStationEnrollment, os.Getenv(callbackBrowserBindingDBEnv)
 	if os.Getenv(callbackBrowserBindingProfileEnv) != "installed-local" || !app.callbackBrowserPendingAvailable() ||
@@ -168,6 +179,7 @@ func configuredCallbackBrowserBinding(ctx context.Context, app *application) (*c
 			_ = station.evidenceDB.Close()
 		}
 	}
+
 	recipient, err := configuredCallbackRecipientActivation(ctx, link, station)
 	if err != nil {
 		closeStation()
@@ -190,8 +202,10 @@ func configuredCallbackBrowserBinding(ctx context.Context, app *application) (*c
 		_ = link.Close()
 		return nil, err
 	}
+	store := app.router.WithPromotedCallbackBrowserIntents()
+
 	return &callbackBrowserBinding{link: link, station: station, recipient: recipient, generation: enrollment.generation,
-		store: app.router.WithPromotedCallbackBrowserIntents()}, nil
+		store: store}, nil
 }
 
 func (app *application) stopCallbackBrowserLink(session [32]byte, attempt string) {

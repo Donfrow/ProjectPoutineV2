@@ -28,6 +28,8 @@ const (
 	stationExecutorDirectory   = "/station-executor"
 	stationExecutorTLS         = "/station-pair-executor"
 	stationExecutorRelayTarget = "/station-relay-control/input"
+	stationExecutorFaultEnv    = "V2_CALLBACK_STATION_PREFLIGHT_FAULT"
+	stationExecutorRingingEnv  = "V2_CALLBACK_STATION_PHYSICAL_RINGING"
 )
 
 type stationExecutorProvision struct {
@@ -84,6 +86,29 @@ func executeStationOnce(ctx context.Context, out io.Writer) error {
 		ObservationID: provision.ObservationID, TokenDigest: provision.TokenDigest, Deadline: provision.Deadline, BrowserLinked: provision.BrowserLinked,
 		WindowedRecipient: provision.WindowedRecipient, RecipientParkReceipt: provision.RecipientParkReceipt,
 		PhysicalBridgeMode: provision.PhysicalBridgeMode,
+	}
+	switch faultMode := os.Getenv(stationExecutorFaultEnv); faultMode {
+	case "1", "only":
+		if provision.PhysicalBridgeMode != "live" || !provision.BrowserLinked || !provision.WindowedRecipient ||
+			!provision.RecipientParkReceipt {
+			return errors.New("station fault preflight requires the protected physical Browser scope")
+		}
+		scope.ReportMissingRecipientProfile = true
+		scope.RequireMissingRecipientProfile = faultMode == "only"
+	case "":
+	default:
+		return errors.New("station fault preflight configuration is invalid")
+	}
+	switch os.Getenv(stationExecutorRingingEnv) {
+	case "1":
+		if provision.PhysicalBridgeMode != "live" || !provision.BrowserLinked || !provision.WindowedRecipient ||
+			!provision.RecipientParkReceipt || scope.RequireMissingRecipientProfile {
+			return errors.New("station physical ringing requires the protected physical Browser scope")
+		}
+		scope.ProvePhysicalNoAnswer = true
+	case "":
+	default:
+		return errors.New("station physical ringing configuration is invalid")
 	}
 	var handoff stationrelay.HandoffScope
 	var handoffClock time.Time

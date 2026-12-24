@@ -1,0 +1,24 @@
+.vf-sim {
+  background:#f2f7fa;
+  border:1px solid #cfdee7;
+  border-radius:14px;
+  padding:clamp(.75rem,2vw,1.2rem);
+  color:#19344b;
+  overflow-wrap:anywhere;
+}
+.vf-sim, .vf-sim-stage { display:grid; gap:.85rem; grid-template-columns:minmax(0,1fr); align-content:start; }
+.vf-sim :is(h3,h4,p,ol) { margin:0; }
+.vf-sim h3 { margin-right:auto; }
+.vf-sim h4 { font-size:1.04rem; color:#0b625e; }
+.vf-sim-actions { display:flex; align-items:center; flex-wrap:wrap; gap:.5rem; }
+.vf-sim button { min-height:2.5rem; height:auto; white-space:normal; }
+.vf-sim-body { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,19rem),1fr)); gap:.8rem; }
+.vf-sim-stage,.vf-sim-log { min-width:0; padding:1rem; border-radius:10px; background:white; border:1px solid #dae6ec; }
+.vf-sim-stage > button { justify-self:start; }
+.vf-sim-stage label { display:grid; gap:.3rem; min-width:0; }
+.vf-sim-stage input { min-width:0; width:100%; }
+.vf-sim-log ol { margin-top:.5rem; max-height:14rem; padding-left:1.75rem; overflow:auto; }
+.vf-sim-log li { padding:.35rem; font-size:.89rem; }
+.vf-sim-log li::marker { color:#147871; font-weight:bold; }
+.vf-sim-result, .vf-sim-error { padding:.7rem; border-radius:7px; background:#def5ec; color:#0c5a4a; }
+.vf-sim-error { background:#fff2e6; color:#86390b; }

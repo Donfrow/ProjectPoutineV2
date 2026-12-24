@@ -56,7 +56,7 @@ func TestCallbackDeferralResolutionRequiresPriorDeferral(t *testing.T) {
 		TenantID: "10000000-0000-4000-8000-000000000002", InteractionID: "10000000-0000-4000-8000-000000000003",
 		OccurredAt: time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC),
 	}
-	for _, kind := range []string{"interaction.callback_resumed", "interaction.callback_deferred_cancelled",
+	for _, kind := range []string{"interaction.callback_resumed", "interaction.callback_deferred_cancelled", "interaction.callback_cancelled",
 		"interaction.callback_platform_fault_deferred", "interaction.callback_platform_exhausted"} {
 		event.Kind = kind
 		for _, revision := range []int64{1, 2, 3, 4} {

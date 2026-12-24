@@ -133,6 +133,10 @@ function Invoke-BrowserStation($Name, $Runtime) {
         foreach ($file in @('identity','routing','workflowauthor','voice')) {
             $sql += Get-Content -LiteralPath (Join-Path $root "internal/$file/schema.sql") -Raw -Encoding UTF8
         }
+        if ($C9History) {
+            $sql += 'CREATE ROLE v2_event_relay NOLOGIN; CREATE ROLE v2_event_projector NOLOGIN;'
+            $sql += Get-Content -LiteralPath (Join-Path $root 'internal/history/schema.sql') -Raw -Encoding UTF8
+        }
         [IO.File]::WriteAllText($schema,($sql -join "`n"),[Text.UTF8Encoding]::new($false))
 
         Invoke-Kube -n $namespace cp "bin/projectpoutine-v2/$Name-schema.sql" "${Name}:/qa-db/schema.sql" -c station-postgres
@@ -330,6 +334,7 @@ fi
 exec /qa-adapter/station-adapter -test.run '^TestCallbackStationBrowserAdapter$' -test.v -test.timeout 95s
 '@
         $controller = $controller.Replace('__PLATFORM_SHA__',(Get-FileHash -LiteralPath $platform).Hash.ToLowerInvariant()).Replace('__DB__',$db)
+        if ($C9History) { $controller = "export V2_CALLBACK_C9_HISTORY=1`n" + $controller }
         $joinedFlag = if ($CallbackStationBrowserBridge -or $CallbackStationBrowserRingingReceipt -or $CallbackStationBrowserRingingCancel) { '1' } else { '0' }
         $proofLossFlag = if ($CallbackStationProofLoss) { '1' } else { '0' }
         if ($CallbackStationBrowserBridge -or $CallbackStationBrowserRingingReceipt -or $CallbackStationBrowserRingingCancel) {
@@ -339,6 +344,11 @@ exec /qa-adapter/station-adapter -test.run '^TestCallbackStationBrowserAdapter$'
         $worker = $worker.Replace('__ADAPTER_SHA__',(Get-FileHash -LiteralPath $adapter).Hash.ToLowerInvariant()).
             Replace('__NATIVE_END__',$nativeEndFlag)
         $controllerLog = Join-Path $Runtime "$Name-controller.log"
+        if ($Callback335Baseline -and $CallbackStationBrowserRingingCancel) {
+            Write-Output "Platform SHA256 $((Get-FileHash -LiteralPath $platform).Hash.ToLowerInvariant())"
+            Write-Output "Adapter SHA256 $((Get-FileHash -LiteralPath $adapter).Hash.ToLowerInvariant())"
+            Write-Output "Recipient SHA256 $recipientSHA"
+        }
         $adapterLog = Join-Path $Runtime "$Name-adapter.log"
         $main = Start-StationExec $work $Name 'voice-switch' ($controller.Replace('__STATION_MODE__','V2_CALLBACK_STATION_BROWSER').
             Replace('__STATION_STOP__','station-browser-stop').Replace('__JOINED__',$joinedFlag).Replace('__PROOF_LOSS__',$proofLossFlag).
@@ -387,6 +397,11 @@ exec /qa-adapter/station-adapter -test.run '^TestCallbackStationBrowserAdapter$'
         $stopArgs = @('-n',$namespace,'exec',$Name,'-c','voice-switch','--','touch','/voice-runtime/station-browser-stop')
         Invoke-Kube @stopArgs
         Assert-StationExit $main $controllerLog
+        if ($C9History) {
+            $proof = @(Select-String -LiteralPath $controllerLog -Pattern '^C9_HISTORY [a-f0-9]{64} (settled|proof_lost) (1|3)$')
+            if ($proof.Count -ne 1) { throw 'Missing C9 same-attempt history proof.' }
+            Write-Output $proof[0].Line
+        }
         Assert-StationExit $media $adapterLog
         if ($CallbackStationObserverRecovery) {
             Write-Output "Observer replacement evidence is in $controllerLog."

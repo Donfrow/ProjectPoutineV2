@@ -25,6 +25,9 @@ func commandStationRelay(action string) error {
 	if action == "station-execute" {
 		return executeStationOnce(ctx, os.Stdout)
 	}
+	if action == "station-retire-manual-generation" {
+		return retireStationManualGeneration(ctx, os.Stdout)
+	}
 	if action == "station-witness-park" {
 		return witnessStationPark(ctx, os.Stdout)
 	}
@@ -61,6 +64,9 @@ func commandStationRelay(action string) error {
 	if action == "station-execute-physical-admission" {
 		return executeStationPhysicalAdmission(ctx, os.Stdout)
 	}
+	if action == "station-execute-physical-admission-no-answer" {
+		return executeStationPhysicalAdmissionMode(ctx, os.Stdout, true)
+	}
 	if action == "station-request-physical-recipient-transfer" {
 		return requestStationPhysicalRecipientTransfer(ctx, os.Stdout)
 	}
@@ -77,6 +83,8 @@ func commandStationRelay(action string) error {
 		return runPhysicalRecipientParkReader(ctx, os.Stdout, false)
 	case "station-recipient-admission-read-bridge-media":
 		return runPhysicalRecipientParkReader(ctx, os.Stdout, true)
+	case "station-recipient-admission-read-ringing":
+		return runPhysicalRecipientRingingReader(ctx, os.Stdout)
 	case "station-recipient-admission-broker-park":
 		return runRecipientAdmissionBrokerMode(ctx, os.Stdout, true)
 	case "station-recipient-admission-inspect-park":
@@ -103,6 +111,14 @@ func commandStationRelay(action string) error {
 		return submitPhysicalTerminalPair(ctx, os.Stdout)
 	case "station-witness-terminal-pair-replay":
 		return replayPhysicalTerminalPair(ctx, os.Stdout)
+	case "station-witness-no-answer-station":
+		return runNoAnswerStation(ctx, os.Stdout)
+	case "station-witness-no-answer-recipient":
+		return runNoAnswerRecipient(ctx, os.Stdout)
+	case "station-witness-no-answer-recipient-gated":
+		return runGatedNoAnswerRecipient(ctx, os.Stdout)
+	case "station-apply-no-answer":
+		return runNoAnswerApply(ctx, os.Stdout)
 	case "station-terminal-custody-recipient-proof":
 		return stationTerminalCustodyRecipientProof(ctx, os.Stdout)
 	}

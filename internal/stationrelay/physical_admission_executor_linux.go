@@ -2,8 +2,12 @@ package stationrelay
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"strconv"
 	"strings"
@@ -11,6 +15,9 @@ import (
 
 	"projectpoutinev2/internal/voicewire"
 )
+
+// The durable receipt requires the first SIP 180 before this point.
+const physicalNoAnswerMinimumReady = 2350 * time.Millisecond
 
 // PhysicalAdmissionProvision binds one native signer to the separately
 // prepared grant scope, station credentials, and observed switch generation.
@@ -43,16 +50,51 @@ func (p PhysicalAdmissionProvision) matches(grant voicewire.CallbackPhysicalTran
 // sends one admission-only join and one literal guarded recipient originate.
 // A lost reply leaves any forwarded action in effect and is never retried.
 func ExecutePhysicalAdmission(ctx context.Context, provision PhysicalAdmissionProvision, creds PhysicalAdmissionCredentials, ready, joined, originated func()) error {
-	return executePhysicalAdmission(ctx, provision, creds, ready, joined, originated, readPhysicalRecipientGrant,
-		func(ctx context.Context) (net.Conn, error) {
-			return (&net.Dialer{}).DialContext(ctx, "tcp4", nativeAddress)
-		},
-		time.Now)
+	return executePhysicalAdmission(ctx, provision, creds, ready, joined, originated, readPhysicalRecipientGrant, dialPhysicalAdmission, time.Now)
+}
+
+// ExecutePhysicalNoAnswerAdmission requires the subscribed recipient witness
+// to acknowledge the exact signed read scope before the single native write.
+// The gate must honor cancellation and return only after consuming readiness.
+// The sent callback confirms the write only. The independent witness must
+// establish the recipient outcome, including when the native reply is lost.
+func ExecutePhysicalNoAnswerAdmission(ctx context.Context, provision PhysicalAdmissionProvision, creds PhysicalAdmissionCredentials,
+	browserReadyUntil time.Time, gate func(context.Context, PhysicalNoAnswerRecipientScope) error, ready, joined, sent func()) error {
+	return executePhysicalNoAnswerAdmission(ctx, provision, creds, browserReadyUntil, gate, ready, joined, sent,
+		readPhysicalRecipientGrant, dialPhysicalAdmission, time.Now)
+}
+
+func dialPhysicalAdmission(ctx context.Context) (net.Conn, error) {
+	return (&net.Dialer{}).DialContext(ctx, "tcp4", nativeAddress)
 }
 
 func executePhysicalAdmission(ctx context.Context, p PhysicalAdmissionProvision, creds PhysicalAdmissionCredentials, ready, joined, originated func(),
 	handoff func(context.Context, voicewire.CallbackPhysicalTransferScope) (voicewire.CallbackPhysicalTransferResponse, error),
 	dial nativeDial, now func() time.Time) error {
+	return executePhysicalAdmissionWithGate(ctx, p, creds, ready, joined, originated, handoff, dial, now, nil)
+}
+
+type physicalNoAnswerGate struct {
+	readyUntil time.Time
+	wait       func(context.Context, PhysicalNoAnswerRecipientScope) error
+}
+
+func executePhysicalNoAnswerAdmission(ctx context.Context, p PhysicalAdmissionProvision, creds PhysicalAdmissionCredentials,
+	browserReadyUntil time.Time, gate func(context.Context, PhysicalNoAnswerRecipientScope) error, ready, joined, sent func(),
+	handoff func(context.Context, voicewire.CallbackPhysicalTransferScope) (voicewire.CallbackPhysicalTransferResponse, error),
+	dial nativeDial, now func() time.Time) error {
+	if !p.PhysicalBridge || gate == nil || !validSocketTime(browserReadyUntil) ||
+		!p.IssuedAt.Before(browserReadyUntil) || !browserReadyUntil.Before(p.Deadline) ||
+		browserReadyUntil.Sub(p.IssuedAt) > voicewire.CallbackStationBrowserReadyLimit {
+		return errors.New("physical no-answer requires an exact Browser Ready window and recipient gate")
+	}
+	return executePhysicalAdmissionWithGate(ctx, p, creds, ready, joined, sent, handoff, dial, now,
+		&physicalNoAnswerGate{readyUntil: browserReadyUntil, wait: gate})
+}
+
+func executePhysicalAdmissionWithGate(ctx context.Context, p PhysicalAdmissionProvision, creds PhysicalAdmissionCredentials, ready, joined, originated func(),
+	handoff func(context.Context, voicewire.CallbackPhysicalTransferScope) (voicewire.CallbackPhysicalTransferResponse, error),
+	dial nativeDial, now func() time.Time, gate *physicalNoAnswerGate) error {
 	if !p.Valid() || !validHex(creds.ESLPassword) || creds.SigningKey == ([32]byte{}) || ready == nil || joined == nil || originated == nil {
 		return errors.New("physical admission executor provision is invalid")
 	}
@@ -70,6 +112,9 @@ func executePhysicalAdmission(ctx context.Context, p PhysicalAdmissionProvision,
 	}
 	received := now()
 	effective := *grant.ExecuteUntil
+	if gate != nil && (effective.After(gate.readyUntil) || !gate.hasRingingWindow(received)) {
+		return errors.New("physical no-answer grant does not leave the original ringing window")
+	}
 	remaining = effective.Sub(received)
 	if received.Before(p.IssuedAt) || remaining <= 0 || remaining > time.Second {
 		return errors.New("physical admission effective window is unavailable")
@@ -110,10 +155,75 @@ func executePhysicalAdmission(ctx context.Context, p PhysicalAdmissionProvision,
 		return errors.New("physical admission join was unconfirmed")
 	}
 	joined()
+	if gate != nil {
+		scope := physicalNoAnswerScope(p, grant, gate.readyUntil, creds.SigningKey)
+		forwardUntil := gate.readyUntil.Add(-physicalNoAnswerMinimumReady)
+		forwardCtx, cancelForward := context.WithDeadline(ctx, earlierPhysicalAdmissionCutoff(
+			start.Add(forwardUntil.Sub(start)), received.Add(forwardUntil.Sub(received))))
+		defer cancelForward()
+		canForward := func() bool { return forwardCtx.Err() == nil && within() && gate.hasRingingWindow(now()) }
+		if !scope.valid(now()) || !canForward() || !gate.confirm(forwardCtx, scope) || !canForward() {
+			return errors.New("physical no-answer recipient readiness was not confirmed before forwarding")
+		}
+		if err := sendPhysicalNoAnswerOriginate(forwardCtx, native, p, canForward); err != nil {
+			return err
+		}
+		originated()
+		return nil
+	}
 	if reply, err := native.apiWithin(ctx, physicalAdmissionOriginate(p), within); err != nil || reply != "+OK "+p.Recipient {
 		return errors.New("physical admission originate was unconfirmed")
 	}
 	originated()
+	return nil
+}
+
+func (gate physicalNoAnswerGate) hasRingingWindow(now time.Time) bool {
+	return now.Before(gate.readyUntil.Add(-physicalNoAnswerMinimumReady))
+}
+
+func (gate physicalNoAnswerGate) confirm(ctx context.Context, scope PhysicalNoAnswerRecipientScope) bool {
+	result := make(chan error, 1)
+	go func() { result <- gate.wait(ctx, scope) }()
+	select {
+	case err := <-result:
+		return err == nil && ctx.Err() == nil
+	case <-ctx.Done():
+		return false
+	}
+}
+
+func physicalNoAnswerScope(p PhysicalAdmissionProvision, grant voicewire.CallbackPhysicalTransferResponse, readyUntil time.Time,
+	key [32]byte) PhysicalNoAnswerRecipientScope {
+	message := strings.Join([]string{"station-v2 physical-no-answer", p.SwitchCore, p.Runtime, p.AdapterBoot,
+		p.Attempt, p.StationTokenDigest, grant.Station, p.Recipient, p.ReadinessNonce}, " ")
+	mac := hmac.New(sha256.New, key[:])
+	_, _ = io.WriteString(mac, message)
+	return PhysicalNoAnswerRecipientScope{
+		CallbackNoAnswerScope: voicewire.CallbackNoAnswerScope{
+			Tenant: p.Tenant, Attempt: p.Attempt, Runtime: p.Runtime, SwitchCore: p.SwitchCore, AdapterBoot: p.AdapterBoot,
+		},
+		Station: grant.Station, Recipient: p.Recipient, ReadinessNonce: p.ReadinessNonce, OriginalDeadline: p.Deadline,
+		ReadyUntil: readyUntil, TokenDigest: p.StationTokenDigest, ReadMAC: hex.EncodeToString(mac.Sum(nil)),
+	}
+}
+
+func sendPhysicalNoAnswerOriginate(ctx context.Context, native nativeSource, p PhysicalAdmissionProvision, canForward func() bool) error {
+	conn, _, err := native.connect(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
+	deadline, _ := ctx.Deadline()
+	if err := conn.SetWriteDeadline(deadline); err != nil || !canForward() {
+		return errors.New("physical no-answer window closed before originating")
+	}
+	command := "api " + physicalAdmissionOriginate(p) + "\n\n"
+	if count, err := io.WriteString(conn, command); err != nil || count != len(command) {
+		return errors.New("physical no-answer originate write was unconfirmed")
+	}
 	return nil
 }
 

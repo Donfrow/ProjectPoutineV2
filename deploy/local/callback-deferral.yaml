@@ -1,0 +1,112 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: callback-deferral
+  namespace: projectpoutine-v2
+  labels:
+    projectpoutine.version: v2
+spec:
+  replicas: 0
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: callback-deferral
+      projectpoutine.version: v2
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: callback-deferral
+        projectpoutine.version: v2
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65546
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: worker
+          image: docker.io/projectpoutine-v2/callback-deferral:local
+          imagePullPolicy: Never
+          command: [/callbackdeferral]
+          env:
+            - {name: V2_CALLBACK_DEFERRAL_WORKER, value: installed-local}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 25m, memory: 16Mi}
+            limits: {cpu: 250m, memory: 64Mi}
+          readinessProbe:
+            exec:
+              command: [/callbackdeferral, --check]
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 1
+          volumeMounts:
+            - {name: scan, mountPath: /callback-deferral-scan, readOnly: true}
+            - {name: resume, mountPath: /callback-deferral-resume, readOnly: true}
+      volumes:
+        - name: scan
+          secret:
+            secretName: callback-deferral-scan-db
+            defaultMode: 0440
+            items:
+              - {key: database-url, path: database-url}
+        - name: resume
+          secret:
+            secretName: callback-deferral-resume-db
+            defaultMode: 0440
+            items:
+              - {key: database-url, path: database-url}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: callback-deferral-egress
+  namespace: projectpoutine-v2
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: callback-deferral
+      projectpoutine.version: v2
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: postgres
+              app.kubernetes.io/component: foundation-data
+      ports:
+        - {protocol: TCP, port: 5432}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels: {k8s-app: kube-dns}
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: callback-deferral-database-access
+  namespace: projectpoutine-v2
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: postgres
+      app.kubernetes.io/component: foundation-data
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: callback-deferral
+              projectpoutine.version: v2
+      ports:
+        - {protocol: TCP, port: 5432}

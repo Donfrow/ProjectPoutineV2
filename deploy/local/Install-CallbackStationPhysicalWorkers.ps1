@@ -207,15 +207,19 @@ function Read-Trust($Platform,$Live) {
     $leafIdentities
 }
 
-function Assert-BoundClaim([string] $Name,[string] $UID) {
-    $claim = Kube get pvc $Name -o json | ConvertFrom-Json
+function Assert-BoundClaim([string] $Name,[string] $UID,$ClaimSnapshot,$VolumeSnapshot) {
+    $claim = if ($ClaimSnapshot) { $ClaimSnapshot[$Name] } else { Kube get pvc $Name -o json | ConvertFrom-Json }
+    if ($claim.metadata.name -cne $Name -or $claim.metadata.namespace -cne $namespace -or !$claim.metadata.uid) {
+        throw "Missing or mismatched V2 storage claim $Name."
+    }
     if (($UID -and $claim.metadata.uid -cne $UID) -or $claim.status.phase -cne 'Bound' -or
         $claim.spec.storageClassName -cne 'local-path' -or ($claim.spec.accessModes -join '|') -cne 'ReadWriteOnce' -or
         !$claim.spec.volumeName -or $claim.metadata.deletionTimestamp -or ($UID -and
             ($claim.metadata.labels.$rolloutLabel -cne $Scope -or $claim.metadata.labels.'projectpoutine.callback-tenant' -cne $tenant))) {
         throw "Storage claim $Name is not the expected bound V2 claim."
     }
-    $pv = Kube get pv $claim.spec.volumeName -o json | ConvertFrom-Json
+    $pv = if ($VolumeSnapshot) { $VolumeSnapshot[$claim.spec.volumeName] } else { Kube get pv $claim.spec.volumeName -o json | ConvertFrom-Json }
+    if ($pv.metadata.name -cne $claim.spec.volumeName -or !$pv.metadata.uid) { throw "Missing volume for $Name." }
     $selector = @($pv.spec.nodeAffinity.required.nodeSelectorTerms)
     if ($pv.status.phase -cne 'Bound' -or $pv.metadata.deletionTimestamp -or
         $pv.spec.storageClassName -cne 'local-path' -or $pv.spec.persistentVolumeReclaimPolicy -cne 'Delete' -or

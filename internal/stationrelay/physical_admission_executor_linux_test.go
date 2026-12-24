@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -90,6 +91,119 @@ func TestPhysicalAdmissionExecutor(t *testing.T) {
 	}
 }
 
+func TestPhysicalNoAnswerAdmissionExecutor(t *testing.T) {
+	for _, scenario := range []struct {
+		name         string
+		deny         bool
+		late         bool
+		shortWrite   bool
+		lateAuth     bool
+		grantTooLong bool
+	}{
+		{name: "exact subscribed gate then one full write without reply"},
+		{name: "witness denial", deny: true},
+		{name: "witness consumes ringing margin", late: true},
+		{name: "authentication consumes ringing margin", lateAuth: true},
+		{name: "short originate write is not retried", shortWrite: true},
+		{name: "grant exceeds Ready cutoff", grantTooLong: true},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			p, grant, creds, steps := physicalAdmissionTestPlan()
+			p.PhysicalBridge = true
+			readyUntil := p.IssuedAt.Add(voicewire.CallbackStationBrowserReadyLimit)
+			join := strings.Join([]string{"station-v2 join-admission-window-physical", p.SwitchCore, p.Runtime, p.AdapterBoot,
+				p.Attempt, p.StationTokenDigest, strconv.FormatInt(p.Deadline.UnixMicro(), 10),
+				strconv.FormatInt(grant.ExecuteUntil.UnixMicro(), 10), p.Recipient, p.ReadinessNonce}, " ")
+			steps[2].command = "api poutine_station_guard " + strings.TrimPrefix(join, "station-v2 ") + " " + physicalAdmissionTestMAC(creds, join)
+			steps[3].reply = ""
+			var advance atomic.Bool
+			var ready, joined, gated, sent, writes int
+			if scenario.deny || scenario.late {
+				steps = steps[:3]
+			}
+			if scenario.lateAuth || scenario.shortWrite {
+				steps[3].command = ""
+			}
+			if scenario.lateAuth {
+				steps[3].afterAuth = func() { advance.Store(true) }
+			}
+			if scenario.grantTooLong {
+				invalid := readyUntil.Add(time.Microsecond)
+				grant.ExecuteUntil = &invalid
+				steps = nil
+			}
+			native := newExecutorNativeTest(t, creds.ESLPassword, steps...)
+			dial := func(ctx context.Context) (net.Conn, error) {
+				conn, err := native.dial(ctx)
+				if err == nil && native.dials.Load() == 4 && scenario.shortWrite {
+					return shortPhysicalOriginateConn{Conn: conn, count: &writes}, nil
+				}
+				return conn, err
+			}
+			gate := func(ctx context.Context, scope PhysicalNoAnswerRecipientScope) error {
+				gated++
+				message := strings.Join([]string{"station-v2 physical-no-answer", p.SwitchCore, p.Runtime, p.AdapterBoot,
+					p.Attempt, p.StationTokenDigest, grant.Station, p.Recipient, p.ReadinessNonce}, " ")
+				want := PhysicalNoAnswerRecipientScope{
+					CallbackNoAnswerScope: voicewire.CallbackNoAnswerScope{Tenant: p.Tenant, Runtime: p.Runtime,
+						Attempt: p.Attempt, SwitchCore: p.SwitchCore, AdapterBoot: p.AdapterBoot},
+					Station: grant.Station, Recipient: p.Recipient, ReadinessNonce: p.ReadinessNonce,
+					OriginalDeadline: p.Deadline, ReadyUntil: readyUntil, TokenDigest: p.StationTokenDigest,
+					ReadMAC: physicalAdmissionTestMAC(creds, message),
+				}
+				cutoff, bounded := ctx.Deadline()
+				if scope != want || joined != 1 || native.dials.Load() != 3 || !bounded ||
+					cutoff.After(readyUntil.Add(-physicalNoAnswerMinimumReady)) {
+					t.Error("no-answer witness did not receive the exact bounded scope before forwarding")
+				}
+				if scenario.deny {
+					return errors.New("fixture witness rejected")
+				}
+				if scenario.late {
+					advance.Store(true)
+				}
+				return nil
+			}
+			err := executePhysicalNoAnswerAdmission(t.Context(), p, creds, readyUntil, gate,
+				func() { ready++ }, func() { joined++ }, func() { sent++ },
+				func(context.Context, voicewire.CallbackPhysicalTransferScope) (voicewire.CallbackPhysicalTransferResponse, error) {
+					return grant, nil
+				}, dial, func() time.Time {
+					if advance.Load() {
+						return readyUntil.Add(-physicalNoAnswerMinimumReady)
+					}
+					return time.Now()
+				})
+			wantSent := !scenario.deny && !scenario.late && !scenario.shortWrite && !scenario.lateAuth && !scenario.grantTooLong
+			if ready != 1 || (joined == 1) == scenario.grantTooLong || (gated == 1) == scenario.grantTooLong ||
+				(sent == 1) != wantSent || (err == nil) != wantSent || native.dials.Load() != int64(len(steps)) ||
+				(writes == 1) != scenario.shortWrite {
+				t.Fatalf("unexpected no-answer sequence: ready=%d joined=%d gated=%d sent=%d dials=%d writes=%d err=%v",
+					ready, joined, gated, sent, native.dials.Load(), writes, err)
+			}
+		})
+	}
+}
+
+type shortPhysicalOriginateConn struct {
+	net.Conn
+	count *int
+}
+
+func (conn shortPhysicalOriginateConn) Write(body []byte) (int, error) {
+	if strings.HasPrefix(string(body), "api originate ") {
+		(*conn.count)++
+		return len(body) - 1, nil
+	}
+	return conn.Conn.Write(body)
+}
+
+func physicalAdmissionTestMAC(creds PhysicalAdmissionCredentials, message string) string {
+	mac := hmac.New(sha256.New, creds.SigningKey[:])
+	_, _ = mac.Write([]byte(message))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
 func physicalAdmissionTestPlan() (PhysicalAdmissionProvision, voicewire.CallbackPhysicalTransferResponse, PhysicalAdmissionCredentials, []executorNativeTestStep) {
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	original, effective := now.Add(5*time.Second), now.Add(900*time.Millisecond)
@@ -111,9 +225,7 @@ func physicalAdmissionTestPlan() (PhysicalAdmissionProvision, voicewire.Callback
 	}
 	creds := PhysicalAdmissionCredentials{ESLPassword: strings.Repeat("5", 64), SigningKey: sha256.Sum256([]byte("fixture only key"))}
 	sign := func(command string) string {
-		mac := hmac.New(sha256.New, creds.SigningKey[:])
-		_, _ = mac.Write([]byte("station-v2 " + command))
-		return "api poutine_station_guard " + command + " " + hex.EncodeToString(mac.Sum(nil))
+		return "api poutine_station_guard " + command + " " + physicalAdmissionTestMAC(creds, "station-v2 "+command)
 	}
 	station := strings.Join([]string{p.SwitchCore, p.Runtime, p.AdapterBoot, p.Attempt, p.StationTokenDigest}, " ")
 	steps := []executorNativeTestStep{

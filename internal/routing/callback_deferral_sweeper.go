@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"math"
+	"strings"
 	"time"
 
 	"projectpoutinev2/internal/voicewire"
@@ -78,32 +79,76 @@ type CallbackDeferralSweepResult struct {
 type CallbackDeferralSweeper struct {
 	scanner *sql.DB
 	mutator *sql.DB
+	catalog callbackDeferralCatalog
+}
+
+type callbackDeferralCatalog struct {
+	scanRole, mutateRole string
+	scanProc, mutateProc string
+	readinessProc        string
+}
+
+var scratchCallbackDeferralCatalog = callbackDeferralCatalog{
+	scanRole: callbackDeferralScanRole, mutateRole: callbackDeferralMutateRole,
+	scanProc: callbackDeferralScanProc, mutateProc: callbackDeferralMutateProc,
+}
+
+var installedCallbackDeferralCatalog = callbackDeferralCatalog{
+	scanRole: "v2_callback_deferral_scan_runtime", mutateRole: "v2_callback_deferral_mutate_runtime",
+	scanProc:      "v2_voice.installed_scan_callback_deferrals(integer,timestamptz,uuid,uuid,bigint)",
+	mutateProc:    "v2_voice.installed_apply_callback_deferral(uuid,uuid,bigint,timestamptz,text)",
+	readinessProc: "v2_voice.installed_callback_deferral_role_ready()",
 }
 
 // NewCallbackDeferralSweeper validates separate scratch scanner and mutator
 // logins. The caller owns both pools and decides when to invoke SweepOnce.
 func NewCallbackDeferralSweeper(ctx context.Context, scanner, mutator *sql.DB) (*CallbackDeferralSweeper, error) {
+	return newCallbackDeferralSweeper(ctx, scanner, mutator, scratchCallbackDeferralCatalog)
+}
+
+// NewInstalledCallbackDeferralSweeper verifies the installed catalog and the
+// independent database authorities before allowing the worker to scan.
+func NewInstalledCallbackDeferralSweeper(ctx context.Context, scanner, mutator *sql.DB) (*CallbackDeferralSweeper, error) {
+	return newCallbackDeferralSweeper(ctx, scanner, mutator, installedCallbackDeferralCatalog)
+}
+
+func newCallbackDeferralSweeper(ctx context.Context, scanner, mutator *sql.DB, catalog callbackDeferralCatalog) (*CallbackDeferralSweeper, error) {
 	if scanner == nil || mutator == nil || scanner == mutator {
 		return nil, errors.New("callback deferral sweep requires distinct database connections")
 	}
 	for _, authority := range []struct {
-		pool           *sql.DB
-		role, function string
+		pool                         *sql.DB
+		role, function, peerFunction string
 	}{
-		{scanner, callbackDeferralScanRole, callbackDeferralScanProc},
-		{mutator, callbackDeferralMutateRole, callbackDeferralMutateProc},
+		{scanner, catalog.scanRole, catalog.scanProc, catalog.mutateProc},
+		{mutator, catalog.mutateRole, catalog.mutateProc, catalog.scanProc},
 	} {
 		check, cancel := context.WithTimeout(ctx, callbackDeferralScanBudget)
 		var allowed bool
-		err := authority.pool.QueryRowContext(check, `SELECT session_user::text=$1 AND current_user::text=$1
-			AND coalesce(pg_catalog.has_function_privilege(current_user,pg_catalog.to_regprocedure($2)::oid,'EXECUTE'),false)`,
-			authority.role, authority.function).Scan(&allowed)
+		tx, err := beginCallbackDeferralTransaction(check, authority.pool, authority.role, true)
+		if err == nil {
+			err = tx.QueryRowContext(check, `SELECT
+				coalesce(pg_catalog.has_function_privilege(current_user,pg_catalog.to_regprocedure($1)::oid,'EXECUTE'),false)
+				AND NOT coalesce(pg_catalog.has_function_privilege(current_user,pg_catalog.to_regprocedure($2)::oid,'EXECUTE'),false)`,
+				authority.function, authority.peerFunction).Scan(&allowed)
+			if err == nil && allowed && catalog.readinessProc != "" {
+				err = tx.QueryRowContext(check, "SELECT "+catalog.readinessProc).Scan(&allowed)
+			}
+			_ = tx.Rollback()
+		}
 		cancel()
 		if err != nil || !allowed {
 			return nil, errors.New("callback deferral sweep database authority is unavailable")
 		}
 	}
-	return &CallbackDeferralSweeper{scanner: scanner, mutator: mutator}, nil
+	return &CallbackDeferralSweeper{scanner: scanner, mutator: mutator, catalog: catalog}, nil
+}
+
+// procedureName extracts a function name from a fixed internal catalog
+// signature. No request or configuration data becomes part of the SQL.
+func procedureName(signature string) string {
+	name, _, _ := strings.Cut(signature, "(")
+	return name
 }
 
 func (s *CallbackDeferralSweeper) SweepOnce(ctx context.Context, after CallbackDeferralCursor, limit int) (CallbackDeferralSweepResult, error) {
@@ -182,7 +227,7 @@ func beginCallbackDeferralTransaction(ctx context.Context, pool *sql.DB, role st
 }
 
 func (s *CallbackDeferralSweeper) scan(ctx context.Context, after CallbackDeferralCursor, limit int) ([]CallbackDeferralCursor, error) {
-	tx, err := beginCallbackDeferralTransaction(ctx, s.scanner, callbackDeferralScanRole, true)
+	tx, err := beginCallbackDeferralTransaction(ctx, s.scanner, s.catalog.scanRole, true)
 	if err != nil {
 		return nil, err
 	}
@@ -192,7 +237,7 @@ func (s *CallbackDeferralSweeper) scan(ctx context.Context, after CallbackDeferr
 		due, tenant, interaction, revision = after.DueAt, after.TenantID, after.InteractionID, after.Revision
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT due_at,tenant_id,interaction_id,revision FROM
-		v2_voice.pilot_scan_callback_deferrals($1,$2,$3,$4,$5)
+		`+procedureName(s.catalog.scanProc)+`($1,$2,$3,$4,$5)
 		ORDER BY due_at,tenant_id,interaction_id,revision`, limit, due, tenant, interaction, revision)
 	if err != nil {
 		return nil, err
@@ -220,7 +265,7 @@ func (s *CallbackDeferralSweeper) scan(ctx context.Context, after CallbackDeferr
 }
 
 func (s *CallbackDeferralSweeper) resume(ctx context.Context, key CallbackDeferralCursor) (string, error) {
-	tx, err := beginCallbackDeferralTransaction(ctx, s.mutator, callbackDeferralMutateRole, false)
+	tx, err := beginCallbackDeferralTransaction(ctx, s.mutator, s.catalog.mutateRole, false)
 	if err != nil {
 		return "", err
 	}
@@ -229,7 +274,7 @@ func (s *CallbackDeferralSweeper) resume(ctx context.Context, key CallbackDeferr
 		return "", err
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT outcome,interaction_state,revision,occurred_at FROM
-		v2_voice.pilot_apply_callback_deferral($1,$2,$3,$4,'resume')`, key.TenantID, key.InteractionID, key.Revision, key.DueAt)
+		`+procedureName(s.catalog.mutateProc)+`($1,$2,$3,$4,'resume')`, key.TenantID, key.InteractionID, key.Revision, key.DueAt)
 	if err != nil {
 		return "", err
 	}

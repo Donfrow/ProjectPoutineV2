@@ -15,6 +15,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
+	"projectpoutinev2/internal/voicewire"
 )
 
 const (
@@ -147,8 +148,17 @@ func (activation *callbackStationActivation) privateHandler(service *callbackSta
 		var pin [sha256.Size]byte
 		var handle func(http.ResponseWriter, *http.Request, [sha256.Size]byte)
 		switch r.URL.Path {
+		case privatePlanPath:
+			purpose, pin, handle = callbackStationServiceExecutorName, activation.claimLeaf, service.privatePlan
 		case callbackStationServiceClaimV2Path:
 			purpose, pin, handle = callbackStationServiceExecutorName, activation.claimLeaf, service.claimV2
+		case voicewire.CallbackPlatformPreflightPath:
+			if !service.platformPreflight {
+				w.Header().Set("Cache-Control", "no-store")
+				http.NotFound(w, r)
+				return
+			}
+			purpose, pin, handle = callbackStationServiceExecutorName, activation.claimLeaf, service.reportPlatformPreflight
 		case callbackStationServicePairPath:
 			purpose, pin, handle = callbackStationServiceWitnessName, activation.witnessLeaf, service.evidencePair
 		case callbackStationServiceClaimPath, callbackStationServiceEvidencePath:

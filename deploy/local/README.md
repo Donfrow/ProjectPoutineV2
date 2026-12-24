@@ -1,5 +1,13 @@
 # ProjectPoutine V2 local foundation
 
+**Build for production here.** The [production implementation standard](../../build_docs_v2/SYSTEM_BUILD_SPEC.md#production-implementation-standard) applies to all local services and deployment work. Keep the installed system usable across restarts. Run disposable tests separately and preserve the installed configuration and business data.
+
+See [System Admin console](SystemAdminConsole.md) for tenant edits, operator roles, tenant-specific URLs, provider and dial-plan configuration, and isolated FreeSWITCH verification.
+
+**FreeSWITCH is the native voice infrastructure for ProjectPoutine V2.** Verify the running switch, its station topology and each feature separately. A stale pod identity or missing station launcher calls for requalification. Local voice tests use FreeSWITCH without an external carrier. [FreeSWITCH qualification and station recovery](FreeSwitch.md).
+
+See [standalone connectors and Agent tools](StandaloneConnectors.md) for account-free startup, tenant opt-in, persistent state, signed webhooks and mail configuration. The base installer refuses upgraded deferral catalogs.
+
 The [implementation plan](../../build_docs_v2/V2_IMPLEMENTATION_PLAN.md) covers the product and hosted release. This directory runs the standalone V2 infrastructure, workspaces, routing and workflow services on Windows Docker Desktop.
 
 | Item | Local configuration |
@@ -110,34 +118,34 @@ The V2 cluster hosts separate System Admin and tenant services. The tenant servi
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\deploy\local\Start-Platform.ps1
 ```
 
-The installer runs the V2-only schema setup and starts both HTTPS services. From separate PowerShell sessions with access to the V2 cluster, start the loopback tunnels.
+### Docker web access
+
+On a fresh V2 installation, finish the platform deployment above first. On a commissioned cluster with the two platform services already installed, skip the base installer. From the repository root run
 
 ```powershell
-$kubectl = 'C:/Program Files/Docker/Docker/resources/bin/kubectl.exe'
-$config = '.\bin\projectpoutine-v2\kubeconfig.yaml'
-& $kubectl --kubeconfig $config --context k3d-projectpoutine-v2-dev -n projectpoutine-v2 `
-  port-forward --address 127.0.0.1 service/platform-system 28444:8443
+node deploy/local/Install-WebAccess.cjs install
+node deploy/local/web/check.cjs
 ```
 
+The installation command needs Windows Docker Desktop with Linux containers, Compose, Go, Node, kubectl, the private V2 kubeconfig and access to the V2 cluster. It builds from this checkout. If both setup resources are absent, it builds and imports the Linux setup image, initializes its database role and schema, and deploys the image by digest. It leaves existing setup releases in place. Use `node deploy/local/Install-WebAccess.cjs check-setup` for a build and server dry run without installation.
+
+The installer creates missing portal certificates and copies the public platform CA when absent. Keep the three files under `bin/projectpoutine-v2` in place. Only these files are mounted read-only. No kubeconfig or platform signing key goes into the gateway. The portal certificate is self-signed. Check expiry before rotation and recreate the gateway after replacing certificate files.
+
+On first install the gateway checks ports 29443 through 29446 on loopback before taking over 28443 through 28446. It disables only matching legacy web tasks and records their previous states under `bin/projectpoutine-v2/web-tasks.json`. Docker restarts the gateway and the k3d node unless explicitly stopped. The gateway supervises the tenant portal as a child. The two restart together if either exits. No terminal or Windows sign-in task is required to serve web traffic once Docker is running.
+
+The three added NodePort services use local traffic policy on the single V2 node. An ingress policy permits the gateway's fixed Docker address on TCP 8443. The gateway accepts the Docker bridge host and the portal's two required loopback routes. It relays TLS to the platform without terminating it. The tenant portal terminates its own TLS on loopback. See [tenant URLs](SystemAdminConsole.md). Port 28446 serves the authenticated setup API. This configuration assumes a trusted Docker host and a dedicated V2 network. It does not expose remote access or provide multi-node failover.
+
+Rerun the installer to rebuild or reconcile. Retain the previous source revision for upgrade rollback. To remove web access and restore any saved legacy tasks, run `node deploy/local/Install-WebAccess.cjs remove` before removing the cluster. This leaves application data, setup and certificate files intact. To check isolation with a locally available Node image, run
+
 ```powershell
-$kubectl = 'C:/Program Files/Docker/Docker/resources/bin/kubectl.exe'
-$config = '.\bin\projectpoutine-v2\kubeconfig.yaml'
-& $kubectl --kubeconfig $config --context k3d-projectpoutine-v2-dev -n projectpoutine-v2 `
-  port-forward --address 127.0.0.1 service/platform-tenant 28443:8443
+Get-Content -Raw deploy/local/web/deny.cjs | docker --context desktop-linux run --rm -i --pull=never --network k3d-projectpoutine-v2-dev --user 65532:65532 --cap-drop ALL --read-only node:22-alpine node -
 ```
 
 Use `https://127.0.0.1:28444/` for System Admin and `https://localhost:28443/` for the tenant workspaces. The certificates use the V2 lab CA. Its public certificate is available at `bin/projectpoutine-v2/platform-ca.pem` for this installation. The signed-in verification uses CA validation for API calls and server certificate pins in an isolated browser profile. Workstation trust settings are unchanged.
 
-The operator token lives in the V2 Kubernetes Secret `platform-operator`. An authorized local operator can copy it directly to the clipboard for the System Admin sign-in form.
+Sign in to System Admin with a system username and password. On first sign-in, replace the temporary password before continuing. Choose **Admin users** to list accounts and create another full System Admin. Choose **Change password** to rotate your own password. Accounts persist in PostgreSQL. Browser sessions expire after eight hours or when the system service restarts. Temporary sessions last ten minutes.
 
-```powershell
-$kubectl = 'C:/Program Files/Docker/Docker/resources/bin/kubectl.exe'
-$config = '.\bin\projectpoutine-v2\kubeconfig.yaml'
-$encoded = & $kubectl --kubeconfig $config --context k3d-projectpoutine-v2-dev -n projectpoutine-v2 `
-  get secret platform-operator -o 'jsonpath={.data.token}'
-[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($encoded)) | Set-Clipboard
-Remove-Variable encoded
-```
+The installer creates an empty account table on a fresh database. A local database administrator must seed the first row in `v2_identity.system_accounts` with a lowercase username and a bcrypt password hash at cost 12. Leave `must_change` set to true. No default password ships with the application. The `platform-operator` Kubernetes secret remains in use for provisioning and existing API automation. Browser tests against a running deployment use a dedicated, already rotated test account via `V2_TEST_SYSTEM_USERNAME` and `V2_TEST_SYSTEM_PASSWORD`.
 
 In System Admin, create a synthetic tenant and its first Admin. Sign in to the tenant service using the tenant slug and the new Admin credentials. Create an Agent and queue, assign the Agent to the queue, and enqueue synthetic work using a unique intake key. Sign in as the Agent, set availability, request an offer, and advance it through acceptance, wrap-up and completion. The Admin interaction list shows its final state.
 
@@ -145,13 +153,13 @@ The local router selects candidates in Redis, commits offers and event intent in
 
 ### Platform verification
 
-With the workspace tunnels closed, run the independent checks with:
+Run the independent checks in a disposable test environment.
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\deploy\local\Test-Platform.ps1 -Browser
 ```
 
-The test opens its own tunnels, creates uniquely named synthetic tenants, and replaces the V2 tenant pod. Test tenants remain available in the System Admin directory for inspection.
+The test uses the installed Docker gateway when present, falls back to temporary tunnels on legacy installations, creates uniquely named synthetic tenants, and replaces the V2 tenant pod. Test tenants remain available in the System Admin directory for inspection.
 
 The initial two-deployment acceptance test ran `sha256:d9120dd4519c802299c2718034d7c508ff7abe6ff1c4a05d6d81bce829e34381`. The second installer run kept the deployments, credentials and CA. The installer compared non-V2 Docker inventory and the default kubeconfig before and after.
 
@@ -808,3 +816,37 @@ Signed-in Quality used an explicit Admin queue grant to play the completed recor
 Reporting showed one voicemail queued, accepted and completed, with zero live-call pickups. The counts also rendered in the signed-in Reporting workspace at 390 CSS pixels. The granted Supervisor queue showed one waiting voicemail, one handling voicemail after acceptance, and zero after completion. A foreign tenant's totals remained zero.
 
 The final cleanup check found the route disabled, no native channels or pending observer events, and the local media forward closed. V1 Docker metadata, the default kubeconfig, the four V2 claims, foundation pods and all 41 protected V2 identities matched the pre-test baseline.
+
+## Building the callback deferral worker candidate
+
+Build the worker as a Linux amd64 static binary with the local lab's offline Go module cache. Place the binary at `callbackdeferral` in a dedicated image build directory and build it with [callback-deferral.Dockerfile](callback-deferral.Dockerfile).
+
+```powershell
+$candidate = Join-Path (Resolve-Path .).Path 'bin/projectpoutine-v2/callback-deferral-image'
+New-Item -ItemType Directory -Force -Path $candidate | Out-Null
+$env:GOOS = 'linux'
+$env:GOARCH = 'amd64'
+$env:CGO_ENABLED = '0'
+$env:GOMODCACHE = (Resolve-Path 'bin/projectpoutine-v2/go-module-cache').Path
+$env:GOPROXY = 'off'
+$env:GOSUMDB = 'off'
+go build -trimpath -o (Join-Path $candidate 'callbackdeferral') ./cmd/callbackdeferral
+if ($LASTEXITCODE -ne 0) { throw 'Callback deferral worker build failed.' }
+docker --context desktop-linux build --network none --pull=false -f deploy/local/callback-deferral.Dockerfile -t projectpoutine-v2/callback-deferral:local $candidate
+```
+
+The [worker manifest](callback-deferral.yaml) starts at zero replicas. Its separate scan and resume Secret volumes each project a `database-url` key. Use independent credentials for `v2_callback_deferral_scan_runtime` and `v2_callback_deferral_mutate_runtime`, with the private PostgreSQL service `postgres.projectpoutine-v2.svc.cluster.local:5432` and database `poutine_v2`. The worker checks both database authorities and exits to reload rotated Secret inputs. Keep the worker running while committed deferrals drain if the Agent action is disabled.
+
+The [installed 3.33 worker deployment](Deploy-Callback333DueWorker.ps1) pins the reviewed local image and the installed PostgreSQL endpoint. It launches one worker after creating the two immutable Secrets and verifies both authenticated database sessions and three clean sweeps. The deployment leaves Call Later disabled and the existing callback policy unchanged.
+
+The tenant Platform flag `V2_CALLBACK_CALL_LATER_ENABLED=true` requires the installed physical callback owner and both Call Later procedures. The release sequence and outstanding acceptance checks are in the [3.33 qualification plan](../../build_docs_v2/V2_IMPLEMENTATION_PLAN.md#333-installed-integration-plan-and-qualification).
+
+The platform retry candidate uses `V2_CALLBACK_PLATFORM_PREFLIGHT_ENABLED=true` on the tenant Platform and `V2_CALLBACK_STATION_PREFLIGHT_FAULT=1` on the exact protected physical Station Executor. Both default to off. The only eligible fault is a confirmed missing local recipient guard before Claim. For database verification, apply the due and preflight catalogs to an independent installed-schema clone and run the [rollback-only catalog fixture](../voice/callback332/Test-PlatformPreflightCatalog.sql) with `psql -v clone_system_identifier=<clone identifier>`.
+
+Run [the disposable Chrome Call Later qualification](../voice/callback332/Test-DisposableCallLaterChrome.ps1) for the normal Agent route, exact response recovery, and durable due readback using synthetic V6 terminal evidence. For a real FreeSWITCH profile check, build the Linux amd64 test binary from `./internal/stationrelay` with `go test -c` and pass it to [the isolated native preflight fixture](../voice/callback332/Test-NativePlatformPreflight.ps1) with the pinned local Voice digest. The fixture creates its own denied network namespace and changes only its disposable guard profile.
+
+[The combined 3.33 runner](../voice/callback332/Test-Callback333.ps1) runs the native preflight, Chrome Call Later, platform retry mTLS, and pinned physical no-answer SIP fixtures. It submits the original native no-answer evidence through the two witness endpoints and applies it through a third authenticated endpoint in a disposable PostgreSQL clone. It requires the offline candidate archive and both pinned digests. The applied fixture uses authority rows recreated from the original native IDs and clocks.
+
+[The opt-in candidate render](CallbackStationNoAnswerWorkerLayout.ps1) adds three actors with separate identities and two distinct witness PVCs. [The candidate sequencing module](Callback333NoAnswerActors.cjs) requires a protected caller to acquire the scope once, publish the exact input for each actor, and read the durable receipts independently. Resealing requires the same acquisition token, including after a lost acquisition acknowledgment. The deployment template leaves these actors out unless the candidate scope and both PVC names are supplied. [Render fixture](../voice/callback332/Test-StationNoAnswerWorkerLayout.ps1)
+
+Run `node --test deploy/local/Callback333NoAnswerActors.test.cjs` to exercise the sequence and recovery logic. Set `V2_QUALIFY_NO_ANSWER_EXEC=1` to include the subprocess `kubectl` fixture where Go and Node subprocesses can run. The fixture validates the launch arguments and the acknowledgment frames with disposable actors.

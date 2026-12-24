@@ -1,0 +1,40 @@
+{
+    "scope":  "333dec1605",
+    "interaction":  "09d344e4-68a5-4989-9a1b-3c61f863d53a",
+    "attempt":  "3b88b215-7e76-4de8-97f0-c7e808c6be1d",
+    "binding":  "53f972eb-8f8d-4c13-b24a-7b37676b93d2",
+    "runtime":  "d098987d-b373-4aa1-8b76-2b97ea475c1b",
+    "voicePod":  "5c9f2da4-9a55-4a0f-a4d2-c7e62d9b52dc",
+    "switchCore":  "27c14e41-84ba-4fac-b1cc-e24d39f7a42a",
+    "report":  {
+                   "stage":  "trunk_lookup_failed",
+                   "request":  "ab96ea20-eca3-403a-8b06-b1b40616c9c0",
+                   "digest":  "b4da625f0c1aa9d3e17f5893b040fb7b4c1282d26960dccbdabbb3073b4de217",
+                   "observedAt":  "2026-12-17T04:46:44.152755Z",
+                   "occurredAt":  "2026-12-17T04:46:44.369185Z",
+                   "dueAt":  "2026-12-17T04:51:44.369185Z",
+                   "deferredRevision":  4,
+                   "platformFaultCount":  1,
+                   "customerOutcomeCount":  0,
+                   "claimCount":  0,
+                   "observedBeforeDue":  true,
+                   "resumeCountBeforeDue":  0
+               },
+    "resume":  {
+                   "revision":  5,
+                   "source":  "29786e22-01f7-42c4-87fe-7d979e8ab934",
+                   "originalEnqueuedAt":  "2026-12-17T04:45:55.208495Z",
+                   "resumedAt":  "2026-12-17T04:51:48.539353Z"
+               },
+    "attemptRolesSealed":  2,
+    "runtimeRetiredAt":  "2026-12-17T04:46:55.898242Z",
+    "cleanup":  {
+                    "featureDisabled":  true,
+                    "routeClosed":  true,
+                    "receiverRolesSealed":  12,
+                    "guardRestored":  true,
+                    "guardedCore":  "858a0dda-5d58-4c82-83ee-a5ebc6e4717e",
+                    "guardedConfigUID":  "ca92b1fb-3e4d-4464-95b9-a5124e654adf",
+                    "guardedConfigSHA256":  "f803a962567bb9db94c50cb4726be92e895c4cee7e1bdfaac56041ef53b7a7de"
+                }
+}

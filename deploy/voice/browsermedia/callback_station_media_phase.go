@@ -20,6 +20,7 @@ type callbackStationMediaPhase struct {
 	sampled          time.Time
 	original         time.Time
 	ready            time.Time
+	allowExtended    bool
 	allowConnected   bool
 	unavailable      bool
 	connectedLeaseID string
@@ -32,6 +33,12 @@ func newCallbackStationMediaPhase(now, original, ready time.Time, allowConnected
 		changed: make(chan struct{}, 1)}
 }
 
+func (p *callbackStationMediaPhase) ceiling() time.Time {
+	if p.allowConnected && p.allowExtended {
+		return p.original.Add(15 * time.Minute)
+	}
+	return p.original
+}
 func (p *callbackStationMediaPhase) remaining(now time.Time) time.Duration {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -65,7 +72,7 @@ func (p *callbackStationMediaPhase) accept(now time.Time, reply callbackStationO
 			return true
 		} else if p.allowConnected && reply.ConnectedUntil != nil && callbackStationClock(*reply.ConnectedUntil) &&
 			voicewire.IsUUID(reply.ConnectedLeaseID) && reply.ConnectedLeaseID != "00000000-0000-0000-0000-000000000000" &&
-			reply.ConnectedUntil.After(p.ready) && !reply.ConnectedUntil.After(p.original) {
+			reply.ConnectedUntil.After(p.ready) && !reply.ConnectedUntil.After(p.ceiling()) {
 			p.connectedLeaseID, p.connectedUntil = reply.ConnectedLeaseID, *reply.ConnectedUntil
 			p.changed <- struct{}{}
 			return true

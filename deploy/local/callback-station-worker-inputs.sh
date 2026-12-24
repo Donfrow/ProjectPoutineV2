@@ -1,6 +1,8 @@
 set -eu
 
 cutoff=$2
+mode=${3:-physical}
+case "$mode" in physical|fault-only) ;; *) exit 1 ;; esac
 case $cutoff in ''|*[!0-9]*) exit 1 ;; esac
 test "${#cutoff}" = 13
 before_cutoff() { test "$(date +%s%3N)" -lt "$cutoff"; }
@@ -15,10 +17,13 @@ test ! -e /station-sip-plan/browser.json && test ! -L /station-sip-plan/browser.
 
 IFS= read -r executor
 IFS= read -r browser
-IFS= read -r witness
+witness=''
+if [ "$mode" = physical ]; then IFS= read -r witness; fi
 extra=''
 if IFS= read -r extra || test -n "$extra"; then exit 1; fi
-for payload in "$executor" "$browser" "$witness"; do
+set -- "$executor" "$browser"
+if [ "$mode" = physical ]; then set -- "$@" "$witness"; fi
+for payload in "$@"; do
     case $payload in ''|*[!A-Za-z0-9+/=]*) exit 1 ;; esac
     test "${#payload}" -le 2048
     printf '%s' "$payload" | base64 -d > /dev/null
@@ -55,11 +60,13 @@ test -s "$executor_file" && test -s "$browser_file"
 chmod 0400 "$executor_file"
 chmod 0440 "$browser_file"
 before_cutoff
-chmod 0600 /station-witness-provision/scope.json
-witness_written=yes
-printf '%s' "$witness" | base64 -d > /station-witness-provision/scope.json
-test -s /station-witness-provision/scope.json
-chmod 0440 /station-witness-provision/scope.json
+if [ "$mode" = physical ]; then
+    chmod 0600 /station-witness-provision/scope.json
+    witness_written=yes
+    printf '%s' "$witness" | base64 -d > /station-witness-provision/scope.json
+    test -s /station-witness-provision/scope.json
+    chmod 0440 /station-witness-provision/scope.json
+fi
 before_cutoff
 ln "$browser_file" /station-sip-plan/browser.json
 browser_linked=yes

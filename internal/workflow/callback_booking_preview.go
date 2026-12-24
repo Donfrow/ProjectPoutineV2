@@ -30,7 +30,30 @@ var callbackBookingTimestamp = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}T[
 // live callback plan or publish a workflow revision.
 func PreviewCallbackBooking(ctx context.Context, input PreviewInput, policy CallbackBookingPreviewPolicy) PreviewResult {
 	input.VoiceEffects = true
-	return preview(ctx, input, &policy)
+	return preview(ctx, input, &policy, false)
+}
+
+// ValidateBookedVoiceGraph is only used by explicit booked publication and
+// the local voice executor. A booked graph cannot contain immediate callbacks.
+func ValidateBookedVoiceGraph(graph Graph) []Issue {
+	if issues := validateExecutionGraph(graph, true, true); len(issues) > 0 {
+		return issues
+	}
+	for _, node := range graph.Nodes {
+		if node.Kind == VoiceCallback {
+			return nil
+		}
+	}
+	return []Issue{{Code: "booking_required", Field: "nodes", Message: "Include a Callback with a callAtVariable."}}
+}
+
+// PlanBookedVoice retains the live private snapshot only after a pinned graph
+// and the original Menu result agree. Preview never receives this capability.
+func PlanBookedVoice(ctx context.Context, input PreviewInput, policy CallbackBookingPreviewPolicy) PreviewResult {
+	if input.ExpectedDigest == "" || !input.VoiceEffects {
+		return PreviewResult{Status: "invalid_input"}
+	}
+	return preview(ctx, input, &policy, true)
 }
 
 func parseCallbackBooking(node Node) (callbackBookingConfig, bool) {

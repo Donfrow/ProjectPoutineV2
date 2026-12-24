@@ -1,0 +1,57 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tenant-admin-setup
+  labels: {projectpoutine.version: v2}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: tenant-admin-setup}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: tenant-admin-setup, app.kubernetes.io/part-of: platform, projectpoutine.version: v2}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: setup
+          image: docker.io/projectpoutine-v2/tenantadmin@sha256:36d6de3187d602773f214854644d7408f6f46ce66bdb8778dda684a1e3d09ffc
+          imagePullPolicy: Never
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          ports:
+            - {name: https, containerPort: 8443}
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {cpu: 300m, memory: 128Mi}
+          env:
+            - name: SETUP_DB
+              valueFrom:
+                secretKeyRef: {name: tenant-admin-db, key: dsn}
+          volumeMounts:
+            - {name: tls, mountPath: /tls, readOnly: true}
+          readinessProbe:
+            httpGet: {scheme: HTTPS, path: /healthz, port: https}
+            periodSeconds: 3
+            timeoutSeconds: 2
+      volumes:
+        - name: tls
+          secret: {secretName: platform-tenant-tls, defaultMode: 288}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: platform-setup
+  labels: {projectpoutine.version: v2}
+spec:
+  selector: {app.kubernetes.io/name: tenant-admin-setup}
+  ports:
+    - {name: https, port: 8443, targetPort: https}

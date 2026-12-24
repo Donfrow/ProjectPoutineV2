@@ -30,18 +30,20 @@ var nativeBridgeCutoff = fmt.Sprintf(`least(coalesce(c.media_deadline,c.deadline
 	int((voicewire.MediaLimit-voicewire.ParkLimit)/time.Second), int((voicewire.MediaLimit-voicewire.StationParkLimit)/time.Second))
 
 type Store struct {
-	db        *sql.DB
-	voicemail cipher.AEAD
+	db                     *sql.DB
+	voicemail              cipher.AEAD
+	privateCallbackBinding string
 }
 
 func New(db *sql.DB) *Store { return &Store{db: db} }
 
 type binding struct {
 	id, tenant, queue string
+	privateCallback   bool
 }
 
 func (s *Store) resolveBinding(ctx context.Context, generation string) (binding, error) {
-	b := binding{id: generation}
+	b := binding{id: generation, privateCallback: s.privateCallbackBinding != "" && s.privateCallbackBinding == generation}
 	err := s.db.QueryRowContext(ctx, `SELECT tenant_id,queue_id FROM v2_voice.bindings WHERE generation=$1`, b.id).Scan(&b.tenant, &b.queue)
 	if errors.Is(err, sql.ErrNoRows) {
 		return binding{}, ErrUnknownBinding
@@ -125,6 +127,9 @@ func receiveFact(ctx context.Context, tx *sql.Tx, b binding, enabled bool, event
 			if held {
 				return "retired", endCall(ctx, tx, b, event)
 			}
+			if err := settleSurvey(ctx, tx, b, event); err != nil {
+				return "", err
+			}
 			return "retired", recordEnd(ctx, tx, b, event)
 		}
 		if event.Kind == "station_end" {
@@ -181,16 +186,34 @@ func receiveFact(ctx context.Context, tx *sql.Tx, b binding, enabled bool, event
 	if deadline.After(now.Add(voicewire.ParkLimit)) {
 		deadline = now.Add(voicewire.ParkLimit)
 	}
+	decision, err := inboundDecision(ctx, tx, b, now)
+	if err != nil {
+		return "", err
+	}
+	args := []any{b.tenant, b.id, b.queue, event.CallID(), event.Observation, deadline, event.Core, event.Leg}
+	column, value := "", ""
+	if decision.Valid {
+		column, value = ",tenant_decision", ",$9"
+		args = append(args, decision.String)
+	}
+	if b.privateCallback && event.ReturnIdentity != "" {
+		column += ",callback_identity"
+		args = append(args, event.ReturnIdentity)
+		value += fmt.Sprintf(",$%d", len(args))
+	}
 	result, err := tx.ExecContext(ctx, `INSERT INTO v2_voice.calls
-		(tenant_id,binding,queue_id,id,observation,state,deadline,core_uuid,caller_leg)
-		VALUES ($1,$2,$3,$4,$5,'parked',$6,$7,$8)
-		ON CONFLICT (id) DO NOTHING`, b.tenant, b.id, b.queue, event.CallID(), event.Observation, deadline, event.Core, event.Leg)
+		(tenant_id,binding,queue_id,id,observation,state,deadline,core_uuid,caller_leg`+column+`)
+		VALUES ($1,$2,$3,$4,$5,'parked',$6,$7,$8`+value+`)
+		ON CONFLICT (id) DO NOTHING`, args...)
 	if err != nil {
 		return "", err
 	}
 	n, err := result.RowsAffected()
 	if n == 0 {
 		return "retired", err
+	}
+	if decision.String == "deny" {
+		return "accepted", closeCall(ctx, tx, b, event.Observation, event.CallID(), "interrupted")
 	}
 	return "accepted", err
 }
@@ -276,6 +299,9 @@ func endCall(ctx context.Context, tx *sql.Tx, b binding, event voicewire.Event) 
 		return nil
 	}
 	if err := recordEnd(ctx, tx, b, event); err != nil {
+		return err
+	}
+	if err := settleSurvey(ctx, tx, b, event); err != nil {
 		return err
 	}
 	return closeCall(ctx, tx, b, event.Observation, id, outcome)
@@ -391,13 +417,24 @@ func (s *Store) sweep(ctx context.Context) error {
 }
 
 func advance(ctx context.Context, tx *sql.Tx, b binding) error {
-	var enabled, mediaEnabled, browserEnabled bool
-	if err := tx.QueryRowContext(ctx, `SELECT enabled,media_enabled,browser_enabled FROM v2_voice.bindings
-		WHERE generation=$1 AND tenant_id=$2`, b.id, b.tenant).Scan(&enabled, &mediaEnabled, &browserEnabled); err != nil {
+	// A lost terminal must not turn into an answer or restart the question.
+	if _, err := tx.ExecContext(ctx, `UPDATE v2_voice.media_attempts SET survey_result='timeout',
+	 survey_finished_at=end_dispatched_at+interval '10 minutes'
+	 WHERE tenant_id=$1 AND binding=$2 AND survey_version=1 AND survey_result IS NULL
+	 AND end_dispatched_at<=clock_timestamp()-interval '10 minutes'`, b.tenant, b.id); err != nil {
 		return err
 	}
+	var enabled, mediaEnabled, browserEnabled, managed bool
+	if err := tx.QueryRowContext(ctx, `SELECT enabled,media_enabled,browser_enabled,(to_jsonb(b)->>'tenant_did_id') IS NOT NULL FROM v2_voice.bindings b
+		WHERE generation=$1 AND tenant_id=$2`, b.id, b.tenant).Scan(&enabled, &mediaEnabled, &browserEnabled, &managed); err != nil {
+		return err
+	}
+	decisionColumn := "NULL::text"
+	if managed {
+		decisionColumn = "c.tenant_decision"
+	}
 	rows, err := tx.QueryContext(ctx, `WITH pending AS (
-		SELECT c.id,c.observation,c.deadline,c.state,c.interaction_id,
+		SELECT c.id,c.observation,c.deadline,c.state,c.interaction_id,`+decisionColumn+` AS tenant_decision,
 		       m.station_ended_at IS NOT NULL AS station_ended,
 		       c.state='parked' AND m.dispatched_at IS NOT NULL AND m.confirmed_at IS NULL AS unconfirmed,
 		       m.id IS NOT NULL AND m.dispatched_at IS NULL AS waiting_station,
@@ -413,7 +450,7 @@ func advance(ctx context.Context, tx *sql.Tx, b binding) error {
 		SELECT *,cutoff<=clock_timestamp() OR (NOT $3 AND NOT unconfirmed AND NOT station_ended AND NOT transferring) AS due
 		FROM pending
 	)
-	SELECT id,observation,deadline,due,waiting_station,unconfirmed,station_ended
+	SELECT id,observation,deadline,due,waiting_station,unconfirmed,station_ended,coalesce(tenant_decision,'')
 	FROM work WHERE due OR ($3 AND state='parked' AND interaction_id IS NULL AND deadline>clock_timestamp()+interval '250 milliseconds'
 	  AND NOT EXISTS(SELECT FROM v2_voice.workflow_runs r WHERE r.tenant_id=$1 AND r.call_id=work.id AND r.status<>'running'))
 	ORDER BY due DESC,deadline,id LIMIT 16`, b.tenant, b.id, enabled)
@@ -421,6 +458,7 @@ func advance(ctx context.Context, tx *sql.Tx, b binding) error {
 		return err
 	}
 	type work struct {
+		decision        string
 		id, observation string
 		deadline        time.Time
 		due             bool
@@ -432,7 +470,7 @@ func advance(ctx context.Context, tx *sql.Tx, b binding) error {
 	for rows.Next() {
 		var item work
 		if err := rows.Scan(&item.id, &item.observation, &item.deadline, &item.due, &item.waitingStation,
-			&item.unconfirmed, &item.stationEnded); err != nil {
+			&item.unconfirmed, &item.stationEnded, &item.decision); err != nil {
 			rows.Close()
 			return err
 		}
@@ -458,11 +496,21 @@ func advance(ctx context.Context, tx *sql.Tx, b binding) error {
 			}
 			continue
 		}
-		handled, err := routePublishedVoice(ctx, tx, b, item.id, item.deadline, mediaEnabled, browserEnabled, nil)
-		if err != nil {
-			return err
+		// A managed call may bypass a pinned IVR only for an explicit queue
+		// decision. A missing publication must never fall back to the queue.
+		if (!managed && item.decision == "") || (managed && item.decision == "workflow") {
+			handled, err := routePublishedVoice(ctx, tx, b, item.id, item.deadline, mediaEnabled, browserEnabled, nil)
+			if err != nil {
+				return err
+			}
+			if handled {
+				continue
+			}
 		}
-		if handled {
+		if (managed && item.decision != "queue") || (!managed && item.decision != "") {
+			if err := closeCall(ctx, tx, b, item.observation, item.id, "interrupted"); err != nil {
+				return err
+			}
 			continue
 		}
 		interaction, err := routing.EnqueueVoice(ctx, tx, b.tenant, b.queue, item.id, item.deadline, mediaEnabled, browserEnabled)

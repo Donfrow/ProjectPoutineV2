@@ -27,5 +27,40 @@ BEGIN
     GRANT SELECT (tenant_id, interaction_id, revision, kind, occurred_at, received_at) ON v2_history.events TO v2_ops_reporting;
     GRANT SELECT (tenant_id, id, queue_id, work_kind) ON v2_routing.interactions TO v2_ops_reporting;
     GRANT SELECT (tenant_id, id, name) ON v2_routing.queues TO v2_ops_reporting;
+    -- This private registry contains only identifiers and the canonical digest
+    -- of the accepted leg. The reporting login has no access to it.
+    CREATE TABLE IF NOT EXISTS v2_history.review_segments (
+        tenant_id uuid NOT NULL, task_id uuid NOT NULL, leg_id uuid NOT NULL,
+        segment_id uuid NOT NULL, binding bytea NOT NULL CHECK(octet_length(binding)=32),
+        PRIMARY KEY(tenant_id,task_id,leg_id),
+        UNIQUE(tenant_id,segment_id),
+        FOREIGN KEY(tenant_id,task_id) REFERENCES v2_routing.interactions(tenant_id,id)
+    );
+    ALTER TABLE v2_history.review_segments ENABLE ROW LEVEL SECURITY;
+    ALTER TABLE v2_history.review_segments FORCE ROW LEVEL SECURITY;
+    DROP POLICY IF EXISTS scoped_review_segments ON v2_history.review_segments;
+    CREATE POLICY scoped_review_segments ON v2_history.review_segments TO v2_event_projector
+        USING(tenant_id=nullif(current_setting('app.current_tenant',true),'')::uuid);
+    GRANT SELECT,INSERT ON v2_history.review_segments TO v2_event_projector;
+    -- One immutable observation per owner revision. A reopened evaluation
+    -- supersedes the previous submission without destroying the old fact.
+    CREATE TABLE IF NOT EXISTS v2_history.review_facts (
+        tenant_id uuid NOT NULL, task_id uuid NOT NULL, leg_id uuid NOT NULL,
+        segment_id uuid NOT NULL, evaluator_id uuid NOT NULL, card_id uuid NOT NULL,
+        revision bigint NOT NULL CHECK(revision>0),
+        recorded_at timestamptz NOT NULL, submitted_at timestamptz, score double precision,
+        PRIMARY KEY(tenant_id,task_id,leg_id,segment_id,evaluator_id,card_id,revision),
+        FOREIGN KEY(tenant_id,task_id) REFERENCES v2_routing.interactions(tenant_id,id),
+        CHECK((submitted_at IS NULL)=(score IS NULL)),
+        CHECK(score BETWEEN 0 AND 100 AND submitted_at>=recorded_at)
+    );
+    ALTER TABLE v2_history.review_facts ENABLE ROW LEVEL SECURITY;
+    ALTER TABLE v2_history.review_facts FORCE ROW LEVEL SECURITY;
+    DROP POLICY IF EXISTS scoped_reviews ON v2_history.review_facts;
+    CREATE POLICY scoped_reviews ON v2_history.review_facts TO v2_event_projector,v2_ops_reporting
+        USING(tenant_id=nullif(current_setting('app.current_tenant',true),'')::uuid);
+    GRANT SELECT,INSERT ON v2_history.review_facts TO v2_event_projector;
+    GRANT SELECT(tenant_id,task_id,leg_id,segment_id,evaluator_id,card_id,revision,recorded_at,submitted_at,score)
+        ON v2_history.review_facts TO v2_ops_reporting;
 END;
 $operations_history$;

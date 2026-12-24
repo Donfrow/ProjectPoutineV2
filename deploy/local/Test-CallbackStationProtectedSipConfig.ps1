@@ -83,11 +83,42 @@ Assert-Rejected { Assert-CallbackStationProtectedSipConfigMap -Candidate $readba
 $readback.immutable = $true
 $readback.data.'freeswitch.xml' = $readback.data.'freeswitch.xml'.Replace('127.0.0.1','0.0.0.0')
 Assert-Rejected { Assert-CallbackStationProtectedSipConfigMap -Candidate $readback -Plan $first }
+
+$fault = New-CallbackStationPlatformPreflightSipConfigMap -Baseline $stock -Scope 'a11ce00001' -ReplacementScope '333dec1604'
+$guarded = Read-CallbackStationPublicSipXML $first.Manifest.data.'freeswitch.xml'
+$removed = $guarded.SelectSingleNode("$profiles/profile[@name='voice-callback-guard']")
+$bytes = $first.Manifest.data.'freeswitch.xml'
+$offset = $bytes.IndexOf($removed.OuterXml,[StringComparison]::Ordinal)
+$faultBytes = $fault.Manifest.data.'freeswitch.xml'
+$faultXML = Read-CallbackStationPublicSipXML $faultBytes
+Assert-Exact ($offset -ge 0 -and $faultBytes -ceq $bytes.Remove($offset,$removed.OuterXml.Length) -and
+    $faultBytes.Insert($offset,$removed.OuterXml) -ceq $bytes -and $fault.RestorePlan.SHA256 -ceq $first.SHA256 -and
+    $fault.RestorePlan.Manifest.data.'freeswitch.xml' -ceq $bytes) 'Fault configuration changed bytes outside the exact guard span.'
+Assert-Exact ($faultXML.SelectNodes("$profiles/profile").Count -eq 2 -and
+    $faultXML.SelectNodes("$profiles/profile[@name='voice-callback-guard']").Count -eq 0 -and
+    $faultXML.SelectSingleNode($dialplan).OuterXml -ceq $guarded.SelectSingleNode($dialplan).OuterXml) 'Fault configuration lost its exact ordinary and Station profiles or dialplan.'
+$faultReadback = $fault.Manifest | ConvertTo-Json -Depth 10 -Compress | ConvertFrom-Json
+$faultReadback.metadata | Add-Member -NotePropertyName uid -NotePropertyValue 'f73e5e6a-059a-4824-8ab5-6c10329c1d43'
+$faultReadback.metadata | Add-Member -NotePropertyName resourceVersion -NotePropertyValue '1235'
+Assert-CallbackStationPlatformPreflightSipConfigMap -Candidate $faultReadback -Plan $fault
+Assert-Rejected { Assert-CallbackStationProtectedSipConfigMap -Candidate $faultReadback -Plan $fault.RestorePlan }
+$faultReadback.metadata.labels.'projectpoutine.station-replacement' = '333dec1603'
+Assert-Rejected { Assert-CallbackStationPlatformPreflightSipConfigMap -Candidate $faultReadback -Plan $fault }
+$faultReadback.metadata.labels.'projectpoutine.station-replacement' = '333dec1604'
+$faultReadback.metadata.annotations.'projectpoutine.station-sip-restore-sha256' = $fault.SHA256
+Assert-Rejected { Assert-CallbackStationPlatformPreflightSipConfigMap -Candidate $faultReadback -Plan $fault }
+Assert-Rejected { New-CallbackStationPlatformPreflightSipConfigMap -Baseline $stock -Scope 'a11ce00001' -ReplacementScope '333dec1603' }
+$probe = Get-CallbackStationPlatformPreflightSipNativeProbe -SHA256 $fault.SHA256
+Assert-Exact ($probe.Contains($fault.SHA256) -and $probe.Contains('Invalid Profile!') -and
+    $probe.Contains('ordinary == 1 && station == 1 && profiles == 2 && !guard') -and $probe.Contains('platform-preflight-station-sip-ready')) `
+    'Fault native readback does not pin the exact disabled guard and running ordinary/Station SIP profiles.'
+
 $stock.metadata.resourceVersion = '63307'
 Assert-Rejected { New-CallbackStationProtectedSipConfigMap -Baseline $stock -Scope 'a11ce00001' }
+Assert-Rejected { New-CallbackStationPlatformPreflightSipConfigMap -Baseline $stock -Scope 'a11ce00001' -ReplacementScope '333dec1604' }
 $stock.metadata.resourceVersion = '63306'
 $stock.data.'freeswitch.xml' = $stock.data.'freeswitch.xml'.Replace('value="2"','value="4"')
 Assert-Rejected { New-CallbackStationProtectedSipConfigMap -Baseline $stock -Scope 'a11ce00001' }
 Assert-Rejected { Read-CallbackStationPublicSipXML '<!DOCTYPE config [<!ENTITY probe "not allowed">]><config>&probe;</config>' }
 
-Write-Output 'Exact immutable SIP map, four-node composition, two-leg rate, stock roundtrip, private loopback profiles, Park fences, and invalid maps passed.'
+Write-Output 'Protected SIP and platform-fault maps, exact guard byte removal and restoration, private loopback profiles, and scope refusals passed.'

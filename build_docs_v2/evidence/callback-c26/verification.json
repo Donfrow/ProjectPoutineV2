@@ -1,0 +1,218 @@
+{
+  "date": "2026-12-23 America/New_York",
+  "scope": "Private callback C26. No live calls.",
+  "schema": {
+    "sha256": "9a5fd53b52398c8e409700409e7c048e50f291e94131f925249b2a3f176860fb",
+    "rehearsal": "2026-12-24T00:57:46.036Z",
+    "installed": "2026-12-24T00:58:46.666Z",
+    "verified": "2026-12-24T00:59:01.781Z",
+    "privileges": "passed"
+  },
+  "monitor": {
+    "schema": 1,
+    "scope": "local sealed callback observation",
+    "started": "2026-12-24T00:59:12.784Z",
+    "at": "2026-12-24T00:59:29.626Z",
+    "status": "warning",
+    "checks": {
+      "environment": "ok",
+      "deployment": "ok",
+      "database": "ok",
+      "channels": "ok",
+      "certificates": "warning",
+      "neighbors": "warning",
+      "consistent": "ok",
+      "fresh": "ok"
+    },
+    "data": {
+      "counts": {
+        "databaseTLSOff": 0,
+        "commissioned": 0,
+        "dispatchPending": 0,
+        "dispatchUnknown": 0,
+        "bindings": 0,
+        "waiting": 0,
+        "overdueBookings": 0,
+        "overdueDeferrals": 0,
+        "reservations": 0,
+        "runtimes": 0,
+        "liveArms": 0,
+        "qaAuthority": 0,
+        "pendingAlerts": 0,
+        "lateWatches": 0,
+        "expiredLeases": 0,
+        "connections": 0,
+        "sealedRoles": 10
+      },
+      "channels": 0,
+      "earliestExpiry": "2026-12-28T21:02:03.000Z",
+      "expiredInactive": 0
+    },
+    "activationApproved": false
+  },
+  "release": {
+    "at": "2026-12-24T00:59:12.643Z",
+    "readyPods": 16,
+    "containers": 58,
+    "strictInventory": "passed"
+  },
+  "images": {
+    "at": "2026-12-24T00:58:18.398Z",
+    "platform": "linux/amd64",
+    "worker": {
+      "tag": "docker.io/projectpoutine-v2/callback-service:private-284aad34341087accb65",
+      "id": "sha256:cf390213fe04d2b2e43bfa754bbd29556ea3a8231e39d22dcbe72fecd1f26c01",
+      "hashes": {
+        "callbackservice": "e0b8711fb989796e490720e15ed68c73fc988c4e886b4e24d91c0ac343826ed2"
+      }
+    },
+    "receiver": {
+      "tag": "docker.io/projectpoutine-v2/callback-native:private-5494e6e3d3ad6bd961c7",
+      "id": "sha256:433cba6c31259c73a231349a4198c0861af367996e0d9f95c91b8fd405290782",
+      "hashes": {
+        "voicewatch": "c20444a8c69c9a5621563e14a179865f6af6efed8088f36e6b4621d5e5e4030a"
+      }
+    },
+    "media": {
+      "tag": "docker.io/projectpoutine-v2/callback-media:private-d421674c9c0fca6f80a0",
+      "id": "sha256:a8b5d494dec87163844cef2c72ed2acd58dd6318c696ccd6448b4d934b596b53",
+      "hashes": {
+        "browsermedia": "af3b7b316055adb1fb345e5764339a21a43465cf23556745a06753ac0fc50a3d"
+      }
+    },
+    "tenant": {
+      "tag": "docker.io/projectpoutine-v2/platform:private-314cf7c0f565725bd50c",
+      "id": "sha256:23cc25bae1eed11d04117227050270c7aaa9dd4764e5446816536a2662374cbc",
+      "hashes": {
+        "platform": "783f739909df8ba0e0e21f3bb3066387508069edddae504c0417d48c4a10c083",
+        "statebackup": "5629f49412fbe1c31569e9ada44f2e8162d123516fbe6b76d6eee0b9d8eaa130"
+      }
+    },
+    "installed": false
+  },
+  "clientDryRunResources": 8,
+  "goPackages": [
+    "projectpoutinev2/cmd/callbackalerts",
+    "projectpoutinev2/cmd/callbackdeferral",
+    "projectpoutinev2/cmd/callbackservice",
+    "projectpoutinev2/cmd/callbackstationpki",
+    "projectpoutinev2/cmd/platform",
+    "projectpoutinev2/cmd/tenantadmin",
+    "projectpoutinev2/cmd/tenantportal",
+    "projectpoutinev2/cmd/voicewatch",
+    "projectpoutinev2/internal/callbacknative",
+    "projectpoutinev2/internal/callbacknotification",
+    "projectpoutinev2/internal/callbacksignal",
+    "projectpoutinev2/internal/callmedia",
+    "projectpoutinev2/internal/customapi",
+    "projectpoutinev2/internal/guardedweb",
+    "projectpoutinev2/internal/history",
+    "projectpoutinev2/internal/identity",
+    "projectpoutinev2/internal/interactiontools",
+    "projectpoutinev2/internal/localsip",
+    "projectpoutinev2/internal/mailbox",
+    "projectpoutinev2/internal/operations",
+    "projectpoutinev2/internal/privatepeer",
+    "projectpoutinev2/internal/protecteddigits",
+    "projectpoutinev2/internal/quality",
+    "projectpoutinev2/internal/queueposition",
+    "projectpoutinev2/internal/recordingevidence",
+    "projectpoutinev2/internal/routing",
+    "projectpoutinev2/internal/sms",
+    "projectpoutinev2/internal/stationrelay",
+    "projectpoutinev2/internal/voice",
+    "projectpoutinev2/internal/voicemailreturn",
+    "projectpoutinev2/internal/voicewire",
+    "projectpoutinev2/internal/whatsapp",
+    "projectpoutinev2/internal/workflow",
+    "projectpoutinev2/deploy/voice/mediaqa"
+  ],
+  "browserMedia": "pass",
+  "focusedVet": "pass",
+  "node": [
+    "tests 119",
+    "suites 0",
+    "pass 119",
+    "fail 0",
+    "cancelled 0",
+    "skipped 0",
+    "todo 0",
+    "duration_ms 14124.7165"
+  ],
+  "policyChrome": "390px synthetic admin, connected, wrap-up, supervisor and privacy checks passed",
+  "suites": {
+    "due": [
+      "PASS HTTPS Call Later active",
+      "PASS HTTPS Call Later replay",
+      "PASS HTTPS Call Later wrap",
+      "PASS HTTPS Call Later replay",
+      "PASS real due time, FIFO age, scheduled duration, cancellation and conflicting replay",
+      "PASS private pause"
+    ],
+    "telecom": [
+      "PASS private SIP evidence and boot capacity"
+    ],
+    "Test-CallbackNext": [
+      "--- PASS: TestCallbackNextAlertsPostgres",
+      "--- PASS: TestCallbackNextBookingsPostgres",
+      "--- PASS: TestCallbackOffersPostgres",
+      "--- PASS: TestCallbackNextPositionPostgres",
+      "--- PASS: TestCallbackNextBookingVoicePostgres",
+      "--- PASS: TestCallbackNextSurveyPostgres",
+      "--- PASS: TestCallbackNextBookingAdminHTTP",
+      "--- PASS: TestInstalledCallbackAlertRules",
+      "--- PASS: TestCallbackNextPositionHTTP",
+      "--- PASS: TestCallbackNextAlertCLI"
+    ],
+    "Test-CallbackWorkflow": [
+      "PASS callback variable security, tenant isolation, reference fence, overrides, defaults, TTL, purge and failed-store cleanup"
+    ],
+    "Test-CallbackPolicySQL": [
+      "PASS migration rollback, custom delay, exact replay and supervisor scope"
+    ],
+    "Test-CallbackService": [
+      "PASS C14"
+    ],
+    "Test-CallbackLifecycle": [
+      "PASS private callback lifecycle"
+    ],
+    "CallbackCredentials.pg": [
+      "C16 disposable PostgreSQL SCRAM login, ownership, seal, rotation passed"
+    ],
+    "Test-CallbackAdminChrome": [
+      "Passed synthetic Admin 390px Chrome creation, save, focus, booked preview, alert validation, publication flags and synthetic execution denial"
+    ],
+    "voicewatch": [
+      "--- PASS: TestDispatchPersistsBeforeUnknownSwitchWriteAndProof",
+      "--- PASS: TestPrivateCallbackDispatch",
+      "--- PASS: TestReturnIdentityRequiresAuthenticatedPark",
+      "--- PASS: TestPrivateStationWitness",
+      "--- PASS: TestPrivateEndExactPair",
+      "--- PASS: TestEndDispatchFencesUnknownWritesAndDifferentPairs",
+      "--- PASS: TestPhysicalEndDispatchKeysetReset",
+      "--- PASS: TestPhysicalEndDispatchPersistentAttemptFence",
+      "--- PASS: TestSurveyEndRequiresDispatchAndExactCaller",
+      "--- PASS: TestESLTransferParkRequiresPrivateContextAndMarker",
+      "--- PASS: TestTransferDispatchAndReleaseAllowOneSecondBridge",
+      "--- PASS: TestNativeWorkflowDispatchAndProofFenceOldOrDuplicateEffects"
+    ],
+    "privatepeer": [
+      "--- PASS: TestRelayAndHangup",
+      "--- PASS: TestFinalResponses",
+      "--- PASS: TestSetupCancellation",
+      "--- PASS: TestPublicBoundary",
+      "--- PASS: TestLocalClose",
+      "--- PASS: TestMediaBoundary",
+      "--- PASS: TestNoAnswerRequiresDialogAndReason"
+    ],
+    "stationrelay": [
+      "--- PASS: TestPrivateCancelDuringDial",
+      "--- PASS: TestPrivateRecipientFailureRequiresReceipt"
+    ],
+    "callbacknative": [
+      "--- PASS: TestPrivateTarget",
+      "--- PASS: TestDispatchBoundary",
+      "--- PASS: TestTargetAllowlist"
+    ]
+  }
+}

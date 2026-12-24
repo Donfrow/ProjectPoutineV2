@@ -26,8 +26,11 @@ import (
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"projectpoutinev2/internal/chat"
+	"projectpoutinev2/internal/directory"
 	"projectpoutinev2/internal/history"
 	"projectpoutinev2/internal/identity"
+	"projectpoutinev2/internal/interactiontools"
+	"projectpoutinev2/internal/mailbox"
 	"projectpoutinev2/internal/operations"
 	"projectpoutinev2/internal/quality"
 	"projectpoutinev2/internal/redismatch"
@@ -51,39 +54,50 @@ var (
 )
 
 type application struct {
-	system          bool
-	host            string
-	origin          string
-	token           string
-	identity        *identity.Store
-	router          *routing.Store
-	routingDB       *sql.DB
-	workflows       *workflowauthor.Store
-	runKey          []byte
-	chats           *chat.Store
-	operations      *operations.Store
-	quality         *quality.Store
-	sms             *sms.Store
-	smsKey          []byte
-	voice           *voice.Store
-	callbackStation *callbackStationService
-	browser         browserRendezvous
-	databases       []*sql.DB
-	hashSlots       chan struct{}
-	attempts        loginLimiter
+	systemAccounts   systemAccounts
+	system           bool
+	host             string
+	origin           string
+	token            string
+	identity         *identity.Store
+	lifecycleEnabled bool
+	directory        *directory.Store
+	tools            *interactiontools.Owner
+	toolPolicy       *localToolPolicy
+	router           *routing.Store
+	routingDB        *sql.DB
+	workflows        *workflowauthor.Store
+	runKey           []byte
+	chats            *chat.Store
+	operations       *operations.Store
+	quality          *quality.Store
+	sms              *sms.Store
+	mailbox          *mailbox.Store
+	connectors       []*connector
+	stateLease       *os.File
+	smsKey           []byte
+	voice            *voice.Store
+	callbackStation  *callbackStationService
+	browser          browserRendezvous
+	databases        []*sql.DB
+	hashSlots        chan struct{}
+	attempts         loginLimiter
 
 	callbackBrowserPendingEnabled       bool
 	callbackPhysicalEndEnabled          bool
 	callbackPhysicalConnectedEndEnabled bool
 	callbackPhysicalEndTransport        *callbackPhysicalEndTransport
 	callbackPhysicalTerminalTransport   *callbackPhysicalTerminalTransport
+	callbackNoAnswerReceipts            *callbackNoAnswerReceiptTransport
 	callbackPhysicalParkTransport       *callbackPhysicalParkTransport
 	callbackPhysicalDeliveryTransport   *callbackPhysicalDeliveryTransport
 	callbackPhysicalConnectedTransport  *callbackPhysicalConnectedTransport
 	callbackPhysicalOwner               *callbackPhysicalEndScope
 	callbackStationEnrollment           *callbackStationEnrollmentTransport
 	callbackPhysicalCompletionEnabled   bool
+	callbackCallLaterEnabled            bool
 	callbackLifecycleDB                 *sql.DB
+	callbackLifecycleLocal              bool
 	callbackBrowserLink                 *callbackBrowserLinkService
 	callbackBrowserBinding              *callbackBrowserBinding
 	callbackRecipientActivation         *callbackRecipientActivation
@@ -115,25 +129,26 @@ func (limiter *loginLimiter) allow(account string) bool {
 	return true
 }
 
-func main() {
+func platformMain() {
 	app := &application{hashSlots: make(chan struct{}, 4)}
 	switch os.Getenv("PLATFORM_MODE") {
 	case "system":
 		app.system = true
 		app.host = "127.0.0.1:28444"
 		app.token = os.Getenv("OPERATOR_TOKEN")
-		if len(app.token) != 64 || os.Getenv("ROUTING_DB") != "" || os.Getenv("WORKFLOW_DB") != "" || os.Getenv("CHAT_DB") != "" ||
+		if len(app.token) != 64 || os.Getenv("DIRECTORY_DB") != "" || os.Getenv("ROUTING_DB") != "" || os.Getenv("WORKFLOW_DB") != "" || os.Getenv("CHAT_DB") != "" ||
 			os.Getenv("OPS_SCOPE_DB") != "" || os.Getenv("OPS_SUPERVISOR_DB") != "" || os.Getenv("OPS_REPORTING_DB") != "" ||
 			os.Getenv("QUALITY_DB") != "" || os.Getenv("MATCH_REDIS_ADDR") != "" || os.Getenv("MATCH_REDIS_PASSWORD") != "" ||
 			os.Getenv("WORKFLOW_RUN_KEY") != "" || os.Getenv("SMS_DB") != "" || os.Getenv("SMS_FIXTURE_KEY") != "" ||
-			os.Getenv("VOICE_INGRESS_ENABLED") != "" || callbackStationServiceConfigured() || os.Getenv(callbackBrowserPendingEnv) != "" ||
+			os.Getenv(callbackLifecycleEnv) != "" || os.Getenv("VOICE_INGRESS_ENABLED") != "" || callbackStationServiceConfigured() || os.Getenv(callbackBrowserPendingEnv) != "" ||
 			os.Getenv(callbackBrowserLinkEnabledEnv) != "" || os.Getenv(callbackBrowserLinkControlDSNEnv) != "" ||
 			os.Getenv(callbackBrowserLinkRuntimeDSNEnv) != "" || os.Getenv(callbackBrowserLinkTenantEnv) != "" ||
 			os.Getenv(callbackBrowserActiveEnabledEnv) != "" || callbackRecipientEligibilityConfigured() || callbackCustodyTransferConfigured() ||
 			callbackPhysicalCustodyWitnessConfigured() || callbackPhysicalCustodyTransferConfigured() ||
 			callbackPhysicalEndTransportConfigured() || callbackPhysicalTerminalTransportConfigured() ||
 			callbackStationEnrollmentConfigured() || callbackBrowserBindingConfigured() || callbackPhysicalParkTransportConfigured() ||
-			callbackPhysicalDeliveryTransportConfigured() || callbackPhysicalConnectedTransportConfigured() || callbackPhysicalOwnerConfigured() {
+			callbackPhysicalDeliveryTransportConfigured() || callbackPhysicalConnectedTransportConfigured() || callbackPhysicalOwnerConfigured() ||
+			os.Getenv(callbackCallLaterEnv) != "" || os.Getenv(callbackPlatformPreflightEnv) != "" || callbackNoAnswerReceiptConfigured() {
 			log.Fatal("invalid system credentials or mode")
 		}
 	case "tenant":
@@ -145,10 +160,56 @@ func main() {
 		log.Fatal("invalid platform mode")
 	}
 	app.origin = "https://" + app.host
+	if app.system && (os.Getenv("V2_CONNECTOR_CONFIG") != "" || os.Getenv("V2_CONNECTOR_STATE") != "") {
+		log.Fatal("connector configuration belongs to tenant platform only")
+	}
 	auth := openDB("IDENTITY_DB")
+	if app.system {
+		app.systemAccounts.db = auth
+	}
 	app.identity = identity.New(auth)
 	app.databases = append(app.databases, auth)
+	switch os.Getenv("V2_LIFECYCLE_ENABLED") {
+	case "true":
+		// A new pod can start before cluster DNS and database egress are
+		// available. Retry connectivity only, then check privileges once.
+		waitForPlatformDB(auth)
+		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+		proc := "v2_identity.remove_workspace(uuid,bytea,uuid,text)"
+		if app.system {
+			proc = "v2_identity.lifecycle_step(uuid,bigint,text)"
+		}
+		err := auth.QueryRowContext(ctx, "SELECT has_function_privilege(current_user,$1::text,'EXECUTE')", proc).Scan(&app.lifecycleEnabled)
+		cancel()
+		if err != nil || !app.lifecycleEnabled {
+			log.Fatal("lifecycle database access unavailable")
+		}
+	case "", "false":
+	default:
+		log.Fatal("invalid lifecycle configuration")
+	}
 	if !app.system {
+		if os.Getenv("DIRECTORY_DB") != "" {
+			db := openDB("DIRECTORY_DB")
+			db.SetMaxOpenConns(3)
+			db.SetMaxIdleConns(1)
+			waitForPlatformDB(db)
+			ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+			var valid bool
+			err := db.QueryRowContext(ctx, `SELECT current_user='v2_directory' AND current_user=session_user
+				AND NOT (rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb)
+				AND NOT EXISTS (SELECT FROM pg_auth_members WHERE member=r.oid)
+				AND (SELECT count(*) FROM pg_class c JOIN pg_namespace n ON c.relnamespace=n.oid
+				WHERE n.nspname='v2_directory' AND c.relname IN ('access','books','contacts','data_rows')
+				AND c.relrowsecurity AND c.relforcerowsecurity AND has_table_privilege(current_user,c.oid,'SELECT'))=4
+				FROM pg_roles r WHERE rolname=current_user`).Scan(&valid)
+			cancel()
+			if err != nil || !valid {
+				log.Fatal("invalid directory database role or schema")
+			}
+			app.databases = append(app.databases, db)
+			app.directory = directory.New(db)
+		}
 		work := openDB("ROUTING_DB")
 		matchAddress, matchPassword := os.Getenv("MATCH_REDIS_ADDR"), os.Getenv("MATCH_REDIS_PASSWORD")
 		if matchAddress == "" || len(matchPassword) != 64 {
@@ -160,6 +221,9 @@ func main() {
 		app.routingDB = work
 		if os.Getenv("VOICE_INGRESS_ENABLED") == "true" {
 			app.voice = voice.New(work)
+			if err := app.voice.ConfigurePrivateCallbacks(os.Getenv("V2_PRIVATE_CALLBACK_BINDING")); err != nil {
+				log.Fatal(err)
+			}
 			if err := app.voice.ConfigureVoicemail(os.Getenv("VOICEMAIL_MEDIA_KEY")); err != nil {
 				log.Fatal("invalid V2 voicemail configuration")
 			}
@@ -312,6 +376,17 @@ func main() {
 			database.SetMaxIdleConns(2)
 		}
 		app.operations = operations.New(scopeDB, supervisorDB, reportingDB)
+		if os.Getenv(callbackLifecycleEnv) != "" {
+			reader := openDB(callbackLifecycleEnv)
+			reader.SetMaxOpenConns(2)
+			reader.SetMaxIdleConns(1)
+			if !validCallbackLifecycleReader(reader) {
+				log.Fatal("callback lifecycle reader unavailable or invalid")
+			}
+			app.callbackLifecycleDB = reader
+			app.callbackLifecycleLocal = true
+			app.databases = append(app.databases, reader)
+		}
 		qualityDB := openDB("QUALITY_DB")
 		qualityDB.SetMaxOpenConns(3)
 		qualityDB.SetMaxIdleConns(2)
@@ -342,7 +417,9 @@ func main() {
 			app.callbackStation = binding.station
 			// The Station logins can stay sealed during promotion and arm.
 			defer binding.station.claimDB.Close()
-			defer binding.station.evidenceDB.Close()
+			if binding.station.evidenceDB != nil {
+				defer binding.station.evidenceDB.Close()
+			}
 		}
 		if binding.recipient != nil {
 			app.callbackRecipientActivation = binding.recipient
@@ -362,7 +439,24 @@ func main() {
 		app.callbackPhysicalConnectedTransport = connectedTransport
 		app.databases = append(app.databases, connectedTransport.db)
 	}
+	if link := app.callbackBrowserLink; link != nil && link.privateClaim != ([32]byte{}) {
+		if app.system || link.tenant == "" || callbackPhysicalOwnerConfigured() || connectedTransport != nil || app.callbackPhysicalDeliveryTransport != nil {
+			cancelBindingStartup()
+			log.Fatal("private callback station requires an exclusive tenant profile")
+		}
+		app.callbackPhysicalConnectedEndEnabled = true
+		app.callbackPhysicalCompletionEnabled = true
+	}
 	err = app.configureCallbackPhysicalOwner(bindingStartup)
+	if err == nil {
+		err = app.configureCallbackCallLater(bindingStartup)
+	}
+	if err == nil {
+		err = app.configureCallbackPlatformPreflight(bindingStartup)
+	}
+	if err == nil {
+		err = app.configureCallbackNoAnswerReceipts(bindingStartup)
+	}
 	cancelBindingStartup()
 	if err != nil {
 		log.Fatal(err)
@@ -370,7 +464,14 @@ func main() {
 	for _, database := range app.databases {
 		defer database.Close()
 	}
+	if app.callbackNoAnswerReceipts != nil {
+		defer app.callbackNoAnswerReceipts.close()
+	}
 
+	if err := app.loadConnectors(os.Getenv("V2_CONNECTOR_CONFIG"), os.Getenv("V2_CONNECTOR_STATE")); err != nil {
+		log.Fatal("invalid or unavailable tenant connector configuration or storage")
+	}
+	defer app.closeConnectors()
 	server := &http.Server{
 		Addr: ":8443", Handler: app.routes(),
 		ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 8 * time.Second,
@@ -379,24 +480,62 @@ func main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	var voiceDrained <-chan struct{}
+	for _, c := range app.connectors {
+		go c.run(ctx, app)
+	}
 	if app.chats != nil {
+		go runCallbackRetention(ctx, app.routingDB)
+		if os.Getenv("V2_CALLBACK_ALERTS") == "true" {
+			go runCallbackAlerts(ctx, app.routingDB)
+		}
 		go app.chats.Relay(ctx, app.enqueueInteraction)
 		go app.sms.RunRelay(ctx, app.enqueueInteraction)
 		go app.sms.RunReplyRelay(ctx)
 		if app.voice != nil {
-			if err := serveVoice(ctx, app); err != nil {
+			voiceDrained, err = serveVoice(ctx, app)
+			if err != nil {
 				log.Fatal(err)
 			}
 		}
 	}
+	drained := make(chan struct{})
 	go func() {
+		defer close(drained)
 		<-ctx.Done()
 		timeout, cancel := context.WithTimeout(context.Background(), 7*time.Second)
 		defer cancel()
-		_ = server.Shutdown(timeout)
+		if err := server.Shutdown(timeout); err != nil {
+			_ = server.Close()
+		}
 	}()
 	if err := server.ListenAndServeTLS("/tls/tls.crt", "/tls/tls.key"); !errors.Is(err, http.ErrServerClosed) {
 		log.Fatal("platform HTTPS listener could not run")
+	}
+	<-drained
+	for _, c := range app.connectors {
+		<-c.done
+	}
+	if voiceDrained != nil {
+		<-voiceDrained
+	}
+}
+
+func waitForPlatformDB(db *sql.DB) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	for {
+		attempt, stop := context.WithTimeout(ctx, 1500*time.Millisecond)
+		err := db.PingContext(attempt)
+		stop()
+		if err == nil {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			log.Fatal("platform database startup timed out")
+		case <-time.After(300 * time.Millisecond):
+		}
 	}
 }
 
@@ -418,10 +557,19 @@ func openDB(key string) *sql.DB {
 func (app *application) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", app.health)
-	mux.HandleFunc("GET /{$}", serveAsset("index.html", "text/html; charset=utf-8"))
+	if app.system {
+		app.consoleRoutes(mux)
+	} else {
+		mux.HandleFunc("GET /{$}", serveAsset("index.html", "text/html; charset=utf-8"))
+	}
 	mux.HandleFunc("GET /assets/app.css", serveAsset("app.css", "text/css; charset=utf-8"))
 	mux.HandleFunc("GET /assets/app.js", serveAsset("app.js", "text/javascript; charset=utf-8"))
+	mux.HandleFunc("GET /assets/recording.js", serveAsset("recording.js", "text/javascript; charset=utf-8"))
+	if app.lifecycleEnabled {
+		app.lifecycleRoutes(mux)
+	}
 	if app.system {
+		app.systemRoutes(mux)
 		mux.HandleFunc("GET /api/tenants", app.tenants)
 		mux.HandleFunc("POST /api/tenants", app.createTenant)
 	} else {
@@ -433,6 +581,10 @@ func (app *application) routes() http.Handler {
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; media-src 'self' blob:; img-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 		w.Header().Set("Permissions-Policy", "microphone=(self), camera=()")
+		if !app.system && r.Host == app.host && strings.HasPrefix(r.URL.Path, "/webhooks/") {
+			app.connectorWebhook(w, r)
+			return
+		}
 		if r.URL.Path != "/healthz" && (r.Host != app.host || (r.Method != http.MethodGet && r.Method != http.MethodHead && r.Header.Get("Origin") != app.origin)) {
 			writeError(w, errAccess)
 			return
@@ -468,6 +620,14 @@ func (app *application) health(w http.ResponseWriter, r *http.Request) {
 }
 
 func (app *application) operatorAuthorized(w http.ResponseWriter, r *http.Request) bool {
+	if r.Header.Get("Authorization") == "" {
+		permission := "read"
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			permission = "tenants"
+		}
+		_, ok := app.consoleAccess(w, r, permission)
+		return ok
+	}
 	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if !ok || subtle.ConstantTimeCompare([]byte(token), []byte(app.token)) != 1 {
 		write(w, http.StatusUnauthorized, map[string]string{"error": "system operator credentials required"})
@@ -500,7 +660,17 @@ func (app *application) createTenant(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer func() { <-app.hashSlots }()
-	tenant, err := app.identity.CreateTenant(r.Context(), input, []byte(app.token))
+	var audit func(*sql.Tx, identity.Tenant) error
+	if r.Header.Get("Authorization") == "" {
+		actor, ok := app.consoleAccess(w, r, "tenants")
+		if !ok {
+			return
+		}
+		audit = func(tx *sql.Tx, t identity.Tenant) error {
+			return consoleAudit(r.Context(), tx, actor, "tenant.create", t.ID, t.Slug)
+		}
+	}
+	tenant, err := app.identity.CreateTenantWithAudit(r.Context(), input, []byte(app.token), audit)
 	if err != nil {
 		writeError(w, err)
 		return
@@ -616,13 +786,28 @@ func mutation[T any](app *application, role string, status int, run func(*http.R
 }
 
 func (app *application) tenantRoutes(mux *http.ServeMux) {
+	if app.tools != nil {
+		mux.HandleFunc("POST /api/agent/tools", app.authorized("agent", app.agentTools))
+	}
+	if app.directory != nil {
+		app.directoryRoutes(mux)
+	}
 	app.workflowRoutes(mux)
 	app.chatRoutes(mux)
 	app.operationsRoutes(mux)
 	app.callbackLifecycleRoutes(mux)
+	app.callbackHistoryRoutes(mux)
+	app.callbackPolicyRoutes(mux)
+	app.callbackAlertRoutes(mux)
+	app.callbackBookingRoutes(mux)
 	app.qualityRoutes(mux)
+	app.recordingRoutes(mux)
 	app.voicemailRoutes(mux)
 	app.smsRoutes(mux)
+	app.connectorRoutes(mux)
+	if app.mailbox != nil || len(app.connectors) > 0 {
+		app.mailboxRoutes(mux)
+	}
 	app.dispositionRoutes(mux)
 	mux.HandleFunc("POST /api/login", app.login)
 	mux.HandleFunc("POST /api/logout", app.logout)
@@ -691,7 +876,7 @@ func (app *application) tenantRoutes(mux *http.ServeMux) {
 		}
 		reservedID := strings.ToLower(externalID)
 		if externalID == "" || strings.HasPrefix(reservedID, "chat:") || strings.HasPrefix(reservedID, "sms:") ||
-			strings.HasPrefix(reservedID, "voice:") || len(externalID) > 120 || subject == "" || len(subject) > 200 {
+			strings.HasPrefix(reservedID, "voice:") || strings.HasPrefix(reservedID, "whatsapp:") || strings.HasPrefix(reservedID, "customapi:") || len(externalID) > 120 || subject == "" || len(subject) > 200 {
 			return nil, errInput
 		}
 		return app.router.Enqueue(r.Context(), s.TenantID, input.QueueID, externalID, subject)
@@ -718,6 +903,12 @@ func (app *application) tenantRoutes(mux *http.ServeMux) {
 		mux.HandleFunc("POST /api/agent/voice"+route, app.authorized("agent", app.transferAction(action)))
 	}
 	mux.HandleFunc("POST /api/agent/voice/hold", app.authorized("agent", app.holdAgent))
+	type positionInput struct {
+		TaskID string `json:"taskId"`
+	}
+	mux.HandleFunc("POST /api/agent/position", mutation(app, "agent", http.StatusOK, func(r *http.Request, s identity.Session, input positionInput) (any, error) {
+		return app.router.AgentPosition(r.Context(), s.TenantID, s.UserID, input.TaskID, sha256.Sum256([]byte(tokenFrom(r))))
+	}))
 	type availability struct {
 		Available *bool `json:"available"`
 	}
@@ -737,6 +928,9 @@ func (app *application) tenantRoutes(mux *http.ServeMux) {
 	app.callbackBrowserPendingRoutes(mux)
 	if app.callbackPhysicalEndEnabled || app.callbackPhysicalConnectedEndEnabled {
 		mux.HandleFunc("POST "+callbackPhysicalEndPath, app.authorized("agent", app.requestCallbackPhysicalEnd))
+	}
+	if app.callbackCallLaterEnabled {
+		mux.HandleFunc("POST "+callbackManualDeferralPath, app.authorized("agent", app.requestCallbackCallLater))
 	}
 	mux.HandleFunc("POST /api/agent/voice/browser/start", app.authorized("agent", app.browserStart))
 	mux.HandleFunc("POST /api/agent/voice/browser/poll", app.authorized("agent", app.browserPoll))
@@ -767,11 +961,14 @@ func (app *application) adminHistory(w http.ResponseWriter, r *http.Request, ses
 		return
 	}
 	type historyItem struct {
-		EventID       string    `json:"eventId"`
-		InteractionID string    `json:"interactionId"`
-		Revision      int64     `json:"revision"`
-		Kind          string    `json:"kind"`
-		OccurredAt    time.Time `json:"occurredAt"`
+		VariablesFailed bool      `json:"variablesFailed,omitempty"`
+		Reason          string    `json:"callbackReason,omitempty"`
+		HasNote         bool      `json:"hasNote,omitempty"`
+		EventID         string    `json:"eventId"`
+		InteractionID   string    `json:"interactionId"`
+		Revision        int64     `json:"revision"`
+		Kind            string    `json:"kind"`
+		OccurredAt      time.Time `json:"occurredAt"`
 	}
 	items := make([]historyItem, 0, len(events))
 	for _, event := range events {
@@ -779,6 +976,60 @@ func (app *application) adminHistory(w http.ResponseWriter, r *http.Request, ses
 			EventID: event.EventID, InteractionID: event.InteractionID, Revision: event.Revision,
 			Kind: event.Kind, OccurredAt: event.OccurredAt,
 		})
+	}
+	if os.Getenv("V2_CALLBACK_ALERTS") == "true" && len(items) > 0 {
+		_, err = routing.InTenant(r.Context(), app.routingDB, session.TenantID, func(tx *sql.Tx) (bool, error) {
+			ids := make([]string, 0, len(items))
+			for _, e := range items {
+				ids = append(ids, e.InteractionID)
+			}
+			if len(ids) == 0 {
+				return true, nil
+			}
+			failed, err := tx.QueryContext(r.Context(), `SELECT callback_task FROM v2_voice.callback_requests
+ WHERE tenant_id=$1 AND callback_task=ANY($2::uuid[]) AND NOT variables_saved`, session.TenantID, ids)
+			if err != nil {
+				return false, err
+			}
+			for failed.Next() {
+				var id string
+				if err := failed.Scan(&id); err != nil {
+					failed.Close()
+					return false, err
+				}
+				for i := range items {
+					if items[i].InteractionID == id {
+						items[i].VariablesFailed = true
+						break
+					}
+				}
+			}
+			if err := failed.Err(); err != nil {
+				return false, err
+			}
+			rows, err := tx.QueryContext(r.Context(), `SELECT interaction_id,revision,CASE WHEN reason_kind='free_text' THEN 'Agent supplied reason' ELSE reason_label END,note<>'' FROM v2_routing.callback_pauses WHERE tenant_id=$1 AND interaction_id=ANY($2::uuid[])`, session.TenantID, ids)
+			if err != nil {
+				return false, err
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var p historyItem
+				if err := rows.Scan(&p.InteractionID, &p.Revision, &p.Reason, &p.HasNote); err != nil {
+					return false, err
+				}
+				for i, e := range items {
+					if e.InteractionID == p.InteractionID && e.Revision == p.Revision {
+						items[i].Reason = p.Reason
+						items[i].HasNote = p.HasNote
+					}
+				}
+			}
+			return true, rows.Err()
+		})
+		if err != nil {
+			writeError(w, err)
+			return
+		}
 	}
 	write(w, http.StatusOK, struct {
 		Events []historyItem `json:"events"`

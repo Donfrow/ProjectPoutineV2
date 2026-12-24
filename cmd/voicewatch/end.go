@@ -138,11 +138,18 @@ func (s *deliverySpool) executeEnd(ctx context.Context, command voicewire.EndCom
 		if !verifySwitchPeers(conn, reader, command.BridgeCommand) {
 			return nil
 		}
-		// FreeSWITCH propagates the end to the other leg of this fixed
-		// bridge. Observe its end through the existing lifecycle stream.
-		return writeSwitchEffect(ctx, conn, reader, "uuid_kill "+command.Caller+" NORMAL_CLEARING",
+		return writeSwitchEffect(ctx, conn, reader, endEffect(command),
 			func(write func() error) error { return s.dispatchEnd(command, time.Now(), write) })
 	})
+}
+
+// Transfer only the caller. The station exits the bridge and the private
+// dialplan bounds the remaining call independently of the observer.
+func endEffect(command voicewire.EndCommand) string {
+	if command.Survey {
+		return "uuid_transfer " + command.Caller + " 9358 XML poutine-survey"
+	}
+	return "uuid_kill " + command.Caller + " NORMAL_CLEARING"
 }
 
 func verifySwitchPeers(conn net.Conn, reader *bufio.Reader, pair voicewire.BridgeCommand) bool {

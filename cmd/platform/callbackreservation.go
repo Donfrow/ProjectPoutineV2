@@ -2,6 +2,7 @@ package main
 
 import (
 	"crypto/sha256"
+	"database/sql"
 	"net/http"
 
 	"projectpoutinev2/internal/identity"
@@ -47,7 +48,9 @@ func (app *application) agentCallbackReservation(w http.ResponseWriter, r *http.
 	}
 	type reservationView struct {
 		*routing.CallbackReservation
-		Browser *browserView `json:"browser,omitempty"`
+		PlatformFault bool                      `json:"platformFault,omitempty"`
+		CallLater     *callbackCallLaterOptions `json:"callLater,omitempty"`
+		Browser       *browserView              `json:"browser,omitempty"`
 	}
 	var view *reservationView
 	if reservation != nil {
@@ -85,7 +88,24 @@ func (app *application) agentCallbackReservation(w http.ResponseWriter, r *http.
 			w.Header().Set("Cache-Control", "no-store")
 			view = &reservationView{CallbackReservation: connected, Browser: &browserView{Revision: metadata.Revision,
 				RequestID: metadata.RequestID, Active: true, EndSupported: endSupported && app.callbackPhysicalEndAvailable(session.TenantID)}}
+			if view.Browser.EndSupported && app.callbackCallLaterEnabled && app.privateCallbackFor(session.TenantID) {
+				view.CallLater = app.readCallbackCallLaterOptions(r, session, &callbackPhysicalWrapView{AttemptID: connected.AttemptID, InteractionID: connected.InteractionID, Revision: metadata.Revision + 1})
+			}
 		}
+	}
+	if view != nil && app.privateCallbackFor(session.TenantID) && app.callbackCallLaterEnabled {
+		fault, err := routing.InTenant(r.Context(), app.routingDB, session.TenantID, func(tx *sql.Tx) (bool, error) {
+			var flagged bool
+			err := tx.QueryRowContext(r.Context(), `SELECT coalesce((SELECT reason_kind='system' AND reason_label='Platform fault'
+ FROM v2_routing.callback_pauses WHERE tenant_id=$1 AND interaction_id=$2 ORDER BY revision DESC LIMIT 1),false)`,
+				session.TenantID, view.InteractionID).Scan(&flagged)
+			return flagged, err
+		})
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		view.PlatformFault = fault
 	}
 	write(w, http.StatusOK, struct {
 		Reservation *reservationView `json:"reservation"`

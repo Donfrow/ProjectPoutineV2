@@ -22,6 +22,18 @@ func waitFixture() (Snapshot, Request) {
 	return snapshot, request
 }
 
+func TestWaitThresholdUsesCeilingMicros(t *testing.T) {
+	snapshot, request := waitFixture()
+	for i := range snapshot.Samples {
+		snapshot.Samples[i].AcceptedAt = snapshot.Samples[i].CompletedAt.Add(-120*time.Second - time.Microsecond)
+	}
+	snapshot.Slots = snapshot.Slots[:1]
+	wait := Evaluate(snapshot, request, testNow).Wait
+	if wait == nil || wait.Seconds != 60 || wait.Micros != 60000001 {
+		t.Fatalf("fractional wait lost: %+v", wait)
+	}
+}
+
 func TestWaitUsesExactTrimAndIndependentServingEvidence(t *testing.T) {
 	snapshot, request := waitFixture()
 	at := snapshot.Tasks[0].EnqueuedAt
@@ -35,7 +47,7 @@ func TestWaitUsesExactTrimAndIndependentServingEvidence(t *testing.T) {
 	snapshot.Slots = append(snapshot.Slots, ServingSlots{AgentID: testID(90), Channel: "chat", State: Available, Ready: true, Max: 5, Free: 5},
 		ServingSlots{AgentID: testID(99), Channel: "voice", State: Available, Ready: true, Max: 8, Free: 8})
 	result := Evaluate(snapshot, request, testNow)
-	want := WaitEstimate{Available: true, Seconds: 8, AverageHandleSeconds: 10, Samples: 10, RetainedSamples: 8, Confidence: Low, Basis: LiveSamples}
+	want := WaitEstimate{Available: true, Seconds: 8, Micros: 7500000, AverageHandleSeconds: 10, Samples: 10, RetainedSamples: 8, Confidence: Low, Basis: LiveSamples}
 	if result.State != Pending || result.Position != 3 || result.Wait == nil || *result.Wait != want {
 		t.Fatalf("expected 7.5 seconds rounded up from exact eligible slots, got %+v wait=%+v", result, result.Wait)
 	}

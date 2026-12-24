@@ -1,0 +1,141 @@
+{
+  "date": "2026-12-22",
+  "scope": "Isolated Linux amd64, fixed SQL for file restore, no deployed upgrade",
+  "installedCLI": "5629f49412fbe1c31569e9ada44f2e8162d123516fbe6b76d6eee0b9d8eaa130",
+  "independentCLI": [
+    "UID 999",
+    "network none",
+    "empty volume denied",
+    "wrong checkpoint denied",
+    "existing archive and target preserved",
+    "recursive comparison passed"
+  ],
+  "digital": {
+    "inputs": [
+      "internal/sms SHA256 81bbdf04f4f63866f61e2ae0caffcd0f6b7cfcaabf11cce23b3b52255a261198",
+      "internal/mailbox SHA256 c3f65b3319512fd05de8b2b9ab1c1a74c7f273755bfc2ebe27157fb8d2401e50",
+      "internal/whatsapp SHA256 8ef0b53b1bac2c3daf82da5c9b5085aefa183d88b8b2d64a1666d0b56b7ea581",
+      "internal/statebackup SHA256 75009cd5ba6e44b26321dd38c6a0d166d281a9de5ad40c637161abea81770b36",
+      "cmd/platform SHA256 fa7c98b8d5fc28832746cb4cb63ec0b0a3d5379c357a3adf32c55a13a016e511",
+      "cmd/statebackup SHA256 e840ac4db318a3ea07924fd6052741ce6170e998429b2098a387743c7c5ed26f",
+      "PostgreSQL postgres@sha256:f1c3376c26f2609ab9f29f71f824103fe2fcd8ee0346485cb6122a4f93df6f94 schema SHA256 a4d49e7637410c400752d22b94caaf61fd9c5daec94d0dcd569b78068dd71c13"
+    ],
+    "passes": [
+      "--- PASS: TestDigitalSMSPostgres (0.17s)",
+      "--- PASS: TestMailboxLoopback (0.07s)",
+      "--- PASS: TestCommitAndTLS (0.02s)",
+      "--- PASS: TestProviderMail (0.04s)",
+      "--- PASS: TestSignedWebhook (0.03s)",
+      "--- PASS: TestReplyAndEarlyReceipts (0.04s)",
+      "--- PASS: TestStopAndOwnership (0.01s)",
+      "--- PASS: TestExclusiveWriterAndRouteExpiry (0.02s)",
+      "--- PASS: TestConflictingStopSurvivesExpiry (0.01s)",
+      "--- PASS: TestArchive (0.03s)",
+      "--- PASS: TestInventory (0.01s)",
+      "--- PASS: TestPublication (0.03s)",
+      "--- PASS: TestStandaloneConnectorsPostgres (0.79s)",
+      "--- PASS: TestConnectorConfiguration (0.00s)",
+      "--- PASS: TestMailboxSignedInPostgres (0.17s)",
+      "--- PASS: TestDigitalReportingHTTP (0.09s)",
+      "--- PASS: TestDigitalSMSHTTP (0.05s)",
+      "--- PASS: TestOfflineRootLease (0.00s)",
+      "--- PASS: TestStandaloneToolsPostgres (0.27s)",
+      "--- PASS: TestCLIValidation (0.00s)"
+    ],
+    "removed": true
+  },
+  "extended": {
+    "goPassed": 12,
+    "chromeRoles": 6,
+    "logicalRestoreMs": 1985
+  },
+  "separateDatabaseRegression": {
+    "report": {
+      "run": "70bf750a-36e9-4a44-a1e9-a84a1458535b",
+      "started": "2026-12-22T20:19:37.400Z",
+      "ended": "2026-12-22T20:19:51.397Z",
+      "profile": {
+        "version": "local-dr-1",
+        "solo": 100,
+        "quiet": 100,
+        "noisy": 400,
+        "writers": 4,
+        "limit": 1000,
+        "p99Us": 2000000,
+        "rtoMs": 120000,
+        "lost": 1
+      },
+      "image": "postgres@sha256:f1c3376c26f2609ab9f29f71f824103fe2fcd8ee0346485cb6122a4f93df6f94",
+      "schema": "7e9206526627054a7aa757c6f350008f0dc1db0e5a51359cd292ee7775a78273",
+      "digest": "f72422ad9437e73343c54c3db8cdfaf119a946879ffd7d9792a5dbcac12ea6b4",
+      "backup": "b293b0b240a37e2d7df7add998e296e2c0a531bd48c2da6dd0bb02f2f5f0926f",
+      "cut": "0/402AF28",
+      "watermark": "1226|c3661422b1bd4d51d9e04cd68cb3481ec7ce4da7e92407be068c68436af4829f",
+      "evidence": "59699d4fa2228a4cf476ec21beee794a99d1ab3e5e6014446a5a19835482f24d",
+      "before": 1,
+      "after": 2,
+      "load": {
+        "baseline": [
+          1920,
+          2540,
+          3266,
+          6767
+        ],
+        "elapsedUs": 673233,
+        "noisy": [
+          6150,
+          8419,
+          20561,
+          37616
+        ],
+        "overlap": 100,
+        "quiet": [
+          1842,
+          3174,
+          3762,
+          4553
+        ]
+      },
+      "history": {
+        "drainUs": 134475,
+        "duplicates": 1,
+        "events": 20,
+        "gapsDetected": 1
+      },
+      "backupMs": 493,
+      "fenceMs": 1090,
+      "restoreMs": 2061,
+      "reconcileMs": 1722,
+      "journeyMs": 690,
+      "rtoMs": 5562,
+      "acknowledged": 2,
+      "recovered": 1,
+      "ackGapUs": 507596,
+      "checks": [
+        "rls",
+        "replay",
+        "capacity",
+        "retry",
+        "manifest",
+        "tamper",
+        "generation",
+        "source-fence",
+        "pitr",
+        "revocation",
+        "stale-offer",
+        "overdue-timer",
+        "stale-session",
+        "login",
+        "intake",
+        "report",
+        "cleanup"
+      ],
+      "bindings": {
+        "load": "f2fcfac771cb9dd0810126739c95c9e857629d3639cb4e3262d8228205dd692f",
+        "history": "6987870b8afdb4472701722f0bcd54375becab33dfcd92d9792c54b9142f8ae8",
+        "restore": "a6e0f183ddb9374c6ffe275a59d79f5abb934b6b86b8e029f867d565948ff82b"
+      }
+    },
+    "sha256": "df0f76e5953c2fca4b04079308f0fe92209fafe7c730e71c2f73c2712556a26c"
+  }
+}

@@ -1,0 +1,107 @@
+{
+  "at": "2026-12-23T16:43:40.457Z",
+  "context": "k3d-projectpoutine-v2-dev",
+  "installed": {
+    "at": "2026-12-23T16:43:16.121Z",
+    "reason": "C1 admission trial drained",
+    "image": "docker.io/projectpoutine-v2/platform@sha256:b6797b7390f140f2d5cafc461515648475fabfa08b96245d9e60e02c57af0fa9",
+    "pod": "1041efbc-a854-404a-b9a1-9743ab9c8e6f",
+    "templateHash": "cbf2e02af96ef9e3c9e12ee37528a196deff0c1665a4c9a3b6a7ba7bfb528065",
+    "voice": {
+      "mode": "upgrade",
+      "image": "docker.io/projectpoutine-v2/voice@sha256:dbe3d8312690e73c5a8acc8d9fc777fb4ef34e54ff8de226604cb3dbac5ba236",
+      "pod": "c76df302-1e22-4cd1-9684-be72a8cbe8fc",
+      "rs": "590a4a5f-b414-45d5-953f-93fd5aff71cd",
+      "config": "voice-u1-a7ea3443714c",
+      "templateHash": "84ecf07f06c3361b3e2cf662f1638cbc881b9fba7b919c054da28c20e36bf852",
+      "stationBase": "beb3868f792bfaf3e7843832e814ed07a073d5a66eeae58d0ecb51c7d2cfaf13",
+      "journal": "f46da5500f7857a9a0fa9246f5dcd64ce647a117678233b706ba162b789c91f1"
+    }
+  },
+  "health": [
+    204,
+    204
+  ],
+  "readyPods": 15,
+  "containers": {
+    "count": 57,
+    "sha256": "f763f875efce28322d6f701ba12543bfb26c41d0acac7b927242bf51f2571121"
+  },
+  "claims": {
+    "count": 227,
+    "sha256": "df7a5ca9888ef1c30d046180828137c53e4dc205c951e0e601b7c9843f74414d"
+  },
+  "voice": {
+    "healthy": true,
+    "enabled": false,
+    "mediaEnabled": false,
+    "observing": false,
+    "pending": 0,
+    "channels": 0
+  },
+  "providers": 0,
+  "hostedApproval": false,
+  "journal": "f46da5500f7857a9a0fa9246f5dcd64ce647a117678233b706ba162b789c91f1",
+  "isolatedU1": {
+    "image": "docker.io/projectpoutine-v2/voice@sha256:a7ea3443714c83da059edafb2fb0d4a3896d186889639b76fd926f4f01de48e4",
+    "pod": "a51721f5-a7eb-4485-a217-87cda7c9c3d7",
+    "probe": "57af26e0dd3ace0e3efa5820c4c58900ff8b8f7fd34f3091450f890658a14098",
+    "tests": [
+      "TestNativeCallbackStationBridgeQualification",
+      "TestNativeCallbackStationEndQualification",
+      "TestNativeCallbackStationNoAnswerQualification",
+      "TestCallbackReceiptSpool"
+    ],
+    "channels": 0
+  },
+  "isolatedC1": {
+    "image": "docker.io/projectpoutine-v2/voice@sha256:dbe3d8312690e73c5a8acc8d9fc777fb4ef34e54ff8de226604cb3dbac5ba236",
+    "probe": "18ac2b5afc4b0c452d7f5ad10d1a60daf7a47415e46a78d0cf28d96011a5ae59",
+    "position": true
+  },
+  "postgres": [
+    "TestCallbackNextAlertsPostgres",
+    "TestCallbackNextBookingsPostgres",
+    "TestCallbackOffersPostgres",
+    "TestCallbackNextPositionPostgres",
+    "TestCallbackNextBookingVoicePostgres",
+    "TestCallbackNextSurveyPostgres",
+    "TestCallbackNextBookingAdminHTTP",
+    "TestInstalledCallbackAlertRules",
+    "TestCallbackNextPositionHTTP",
+    "TestCallbackNextAlertCLI"
+  ],
+  "independentInstalled": {
+    "hits": [
+      "System and five tenant roles, identity and role isolation",
+      "Installed media grants and revocation, empty scoped results and role denial",
+      "Callback policy, stale update, role isolation, private pause reads and alerts",
+      "3.52 typed rows, normalization, rule and note masking",
+      "3.54 directory permissions and scoped search",
+      "3.36 signed-in booking UTC preview",
+      "3.38 alert validation and invalid schedule refusal, without worker execution",
+      "3.37 queue position, scoped Supervisor, Agent offer through completion",
+      "3.45 signed thread, replay, conflict, local delivery and STOP",
+      "3.44 two completed interactions, queue visits, accepted legs and single-use CSV",
+      "C1 five tenant roles at 390px",
+      "3.36 and 3.38 signed-in booked voice and digital alert publication",
+      "3.38 Admin enabled the position alert on the synthetic binding",
+      "3.36 two SIP conversions visible in the Admin booking list",
+      "3.36 guest and Agent denial, stale time refusal and idempotent Admin cancellation",
+      "3.36 due admission, cancelled booking excluded and late cancellation denied",
+      "3.38 one completed alert and one variable change, no replay or cancelled alert",
+      "3.50 workspace removal and stale revision refusal",
+      "C1 suspension refused for retained work, five test identities disabled, sessions purged and login denied"
+    ],
+    "spokenPosition": 1,
+    "retired": true,
+    "disposition": "identities-disabled-tenant-active",
+    "reservations": 0,
+    "joinedAttempts": 0,
+    "assignedCallbacks": 0
+  },
+  "pending": [
+    "Installed station pickup and customer connection through wrap-up, retry and reporting",
+    "External delivery"
+  ]
+}

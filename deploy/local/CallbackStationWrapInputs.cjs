@@ -35,7 +35,7 @@ function privateVoiceEndpoint(value) {
             (octets[0] === 192 && octets[1] === 168));
 }
 
-function buildWrapInput({ plan, custodyPlan, pickup, terminalAck, endpoint, serverSHA256, terminalWrapLeaf }, now = Date.now()) {
+function buildWrapInput({ plan, custodyPlan, pickup, terminalAck, terminalProof, endpoint, serverSHA256, terminalWrapLeaf }, now = Date.now()) {
     check(plan && Number.isSafeInteger(now) && now > 0 && privateVoiceEndpoint(endpoint) &&
         match(serverSHA256, pin) && match(terminalWrapLeaf, pin) && serverSHA256 !== terminalWrapLeaf);
     const custody = canonicalJSON(custodyPlan, 1024, problem);
@@ -65,13 +65,19 @@ function buildWrapInput({ plan, custodyPlan, pickup, terminalAck, endpoint, serv
     check(commit <= projected && projected < commit + 2000000n && projected < original && projected <= sampled + 999n);
 
     const ack = typeof terminalAck === 'string' && /^STATION_PHYSICAL_TERMINAL_PAIR_REPORTER_ACK ([a-f0-9-]{36}) stored ([a-f0-9]{64})$/.exec(terminalAck);
-    check(ack && ack[0] === terminalAck && ack[1] === custody.attempt && match(ack[2], pin));
+    if (terminalProof) {
+        check(terminalAck === undefined && terminalProof.kind === 'verified-installed-terminal' && terminalProof.ready === true &&
+            terminalProof.tenant === custody.tenant && terminalProof.attempt === custody.attempt && terminalProof.runtime === custody.runtime &&
+            terminalProof.grantId === anchor.grantId && match(terminalProof.digest, pin) && Number.isSafeInteger(terminalProof.deadline));
+    } else {
+        check(ack && ack[0] === terminalAck && ack[1] === custody.attempt && match(ack[2], pin));
+    }
     const cutoff = Number((capture + 30000000n) / 1000n);
-    const deadline = Math.min(cutoff, now + 30000);
+    const deadline = Math.min(cutoff, now + 30000, terminalProof?.deadline ?? cutoff);
     check(deadline > now);
     const stamp = new Date(deadline).toISOString().replace(/0+Z$/, 'Z').replace('.Z', 'Z');
     const wire = JSON.stringify({ tenant: custody.tenant, attempt: custody.attempt, runtime: custody.runtime, grantId: anchor.grantId,
-        digest: ack[2], endpoint, serverSha256: serverSHA256, clientSha256: terminalWrapLeaf, deadline: stamp });
+        digest: terminalProof?.digest ?? ack[2], endpoint, serverSha256: serverSHA256, clientSha256: terminalWrapLeaf, deadline: stamp });
     return { wire, deadline, attempt: custody.attempt };
 }
 

@@ -1,6 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const { execFileSync } = require('node:child_process');
 const { once } = require('node:events');
 const { PassThrough } = require('node:stream');
 const { test } = require('node:test');
@@ -64,6 +65,67 @@ test('prepared failures classify fixed remote outcomes only', async () => {
     assert.equal((await diagnostic('command terminated with exit code 1\n')).code, 'remote-command-exit');
     assert.equal(await diagnostic('STATION_BROWSER_ACTOR_DENIED unexpected\n'), undefined);
     assert.equal(await diagnostic('STATION_BROWSER_ACTOR_DENIED binary\nprivate payload\n'), undefined);
+});
+
+for (const trial of ['06','07','08','09','10']) test(`only the exact ${trial} no-answer rollout opens the ringing and original Browser control lanes`, () => {
+    const uid = 'abd356de-2345-478b-9872-056774548aac';
+    const tenant = 'abcdef12-3456-4789-abcd-123456789abc';
+    const profile = { replacementScope: '333dec16'+trial, candidateScope: '333dec16'+trial, rollout: '55555aaaaa',
+        image: diagnosticImages.voice, podUID: uid, pod: 'voice-switch-abc-def', voicewatchSHA256: 'a'.repeat(64), browserSHA256: 'b'.repeat(64) };
+    const options = { 'voice-switch': [65532, 65532], 'station-browser-adapter': [65534, 65534],
+        'station-relay': [65532, 65532], 'station-terminal-writer': [65533, 65533],
+        'station-physical-admission': [65538, 65532], 'station-recipient-reader': [65534, 65532] };
+    const pod = { metadata: { uid, name: profile.pod, labels: { 'projectpoutine.version': 'v2' }, annotations: {
+        'projectpoutine.station-physical-rollout': profile.rollout, 'projectpoutine.station-no-answer-candidate': profile.candidateScope,
+    } }, spec: { nodeName: 'k3d-projectpoutine-v2-dev-server-0', automountServiceAccountToken: false,
+        containers: Object.entries(options).map(([name, [runAsUser, runAsGroup]]) => ({ name, image: profile.image, imagePullPolicy: 'Never',
+            securityContext: { runAsUser, runAsGroup, readOnlyRootFilesystem: true, allowPrivilegeEscalation: false } })) },
+    status: { containerStatuses: Object.keys(options).map(name => ({ name, ready: true, imageID: profile.image })) } };
+    const cutoff = Date.now() + 15000;
+    const hash = 'c'.repeat(64);
+    const script = (phase, input, prepare, lane, release = profile) => Buffer.from(exactActorCommand(pod, uid, phase, cutoff, input, false,
+        prepare, lane, false, false, false, release).at(-1).match(/printf %s ([A-Za-z0-9+/=]+) \| base64 -d/)[1], 'base64').toString();
+    const browser = script('browser', undefined, tenant);
+    assert.match(browser, /IFS= read -r -n 281 release/);
+    assert.doesNotMatch(browser, /head -c 281/);
+    assert.match(browser, /V2_CALLBACK_STATION_NO_ANSWER_CLOSE=1/);
+    const lane = { tenant, attempt: tenant, nonce: uid, original: cutoff, executorDigest: hash };
+    assert.match(script('noAnswerExecutor', undefined, undefined, lane), /V2_CALLBACK_STATION_PHYSICAL_RINGING=1.*station-execute/);
+    const raw = script('noAnswerClaimScope', hash);
+    assert.match(raw, /exec cat '\/station-relay-control\/input\/scope.json'/);
+    assert.doesNotMatch(raw, /esl-password/);
+    assert.match(script('noAnswerAdmission', hash), /station-execute-physical-admission-no-answer/);
+    const reader = script('noAnswerClaimScope', undefined, undefined, lane);
+    assert.match(reader, /STATION_CLAIM_LANE_PREPARED noAnswerClaimScope[\s\S]*65532:65532:400:1[\s\S]*sha256sum "\$scope"[\s\S]*cat '\/station-relay-control\/input\/scope.json'/);
+    const admission = script('noAnswerAdmission', undefined, undefined, lane);
+    assert.match(admission, /STATION_CLAIM_LANE_PREPARED noAnswerAdmission[\s\S]*65532:65532:440:1[\s\S]*sha256sum "\$scope"[\s\S]*station-execute-physical-admission-no-answer/);
+    assert.match(script('noAnswerRecipient'), /station-recipient-admission-read-ringing/);
+    const relay = script('noAnswerRelay', undefined, undefined, lane);
+    const writer = script('noAnswerWriter');
+    assert.match(relay, /STATION_CLAIM_LANE_PREPARED noAnswerRelay[\s\S]*scope=\/station-relay-input\/scope.json[\s\S]*sha256sum "\$scope"[\s\S]*station-relay-terminal-custody-recipient-proof/);
+    assert.match(writer, /station-terminal-custody-recipient-proof/);
+    for (const command of [writer, relay]) {
+        assert.match(command, /exec env -u V2_CALLBACK_PHYSICAL_TERMINAL_CUSTODY_V6 -u V2_CALLBACK_PHYSICAL_PICKUP_NATIVE -u V2_CALLBACK_PHYSICAL_BRIDGE_NATIVE_QA /);
+        assert.doesNotMatch(command, /PICKUP_NATIVE=|CUSTODY_V6=|BRIDGE_NATIVE_QA=/);
+    }
+    assert.throws(() => script('noAnswerRelay', hash), /original release digest/);
+    assert.throws(() => script('custodyWriter'), /outside its commissioned/);
+    assert.throws(() => script('relay', hash), /outside its commissioned/);
+    assert.throws(() => script('bridge'), /outside its commissioned/);
+    assert.throws(() => script('noAnswerExecutor'), /original release digest/);
+    assert.throws(() => script('noAnswerClaimScope', hash, undefined, undefined, { ...profile, rollout: 'aaaaaaaaaa' }), /outside its commissioned/);
+});
+
+test('the 06 actor shell preserves the second private stdin frame across exec', {
+    skip: !process.env.V2_TEST_NO_ANSWER_BASH,
+}, () => {
+    const original = 'release ' + 'a'.repeat(245);
+    const close = '{"recipientReceiptDigest":"' + 'b'.repeat(64) + '"}';
+    const result = execFileSync(process.env.V2_TEST_NO_ANSWER_BASH, ['-ec',
+        'IFS= read -r -n 281 release; printf "%s\\n" "$release"; exec cat'], {
+        encoding: 'utf8', input: original + '\n' + close + '\n', timeout: 3000, windowsHide: true,
+    });
+    assert.equal(result.replace(/\r\n/g, '\n'), original + '\n' + close + '\n');
 });
 
 test('the prepared Park witness receives one exact release, checks its local socket and original cutoff, then executes once', () => {

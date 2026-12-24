@@ -139,6 +139,10 @@ type callbackOfferFixture struct {
 }
 
 func newCallbackOfferFixture(t *testing.T, ctx context.Context, db *sql.DB, optIn, proved, ordinaryRanksFirst bool) callbackOfferFixture {
+	return newCallbackOfferAt(t, ctx, db, optIn, proved, ordinaryRanksFirst, nil)
+}
+
+func newCallbackOfferAt(t *testing.T, ctx context.Context, db *sql.DB, optIn, proved, ordinaryRanksFirst bool, bookedFor *time.Time) callbackOfferFixture {
 	t.Helper()
 	f := callbackOfferFixture{ctx: ctx, db: db}
 	var active bool
@@ -202,8 +206,8 @@ func newCallbackOfferFixture(t *testing.T, ctx context.Context, db *sql.DB, optI
 		f.exec(t, `UPDATE v2_voice.calls SET state='closed', closed_at=$3, outcome='caller_hangup', switched_end_at=$3,
 			switched_end_reason='caller_hangup' WHERE tenant_id=$1 AND id=$2`, f.tenant, f.call, ended)
 	}
-	f.exec(t, `INSERT INTO v2_voice.callback_requests (tenant_id,id,call_id,binding,queue_id,source_task,callback_task,recipient_kind,confirmed_at,inbound_ended_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,'local_fixture',$8,$9)`, f.tenant, f.request, f.call, f.binding, f.queue, f.source, f.callback, confirm, inboundEnd)
+	f.exec(t, `INSERT INTO v2_voice.callback_requests (tenant_id,id,call_id,binding,queue_id,source_task,callback_task,recipient_kind,confirmed_at,inbound_ended_at,booked_for)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,'local_fixture',$8,$9,$10)`, f.tenant, f.request, f.call, f.binding, f.queue, f.source, f.callback, confirm, inboundEnd, bookedFor)
 	return f
 }
 

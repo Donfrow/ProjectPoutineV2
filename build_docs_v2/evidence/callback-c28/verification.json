@@ -1,0 +1,189 @@
+{
+  "scope": "C28 private callbacks. Isolated acceptance only. No production controller replacement or live calls.",
+  "connected": {
+    "sha256": "3e24908c1f4b6f053efee592c93278e520ac95589596ab9a1a853f64d1baecc9",
+    "rehearsed": "2026-12-24T02:19:46.878Z",
+    "installed": "2026-12-24T02:22:11.151Z"
+  },
+  "retry": {
+    "action": "install",
+    "at": "2026-12-24T02:29:40.115Z",
+    "installed": true,
+    "sha256": "2b4843e6a6af08ad888b4c5b55477b2b09cb55bbd523240b2cb77d644fc8b393",
+    "changed": true
+  },
+  "checked": {
+    "action": "status",
+    "at": "2026-12-24T02:32:01.468Z",
+    "installed": true,
+    "sha256": "2b4843e6a6af08ad888b4c5b55477b2b09cb55bbd523240b2cb77d644fc8b393",
+    "changed": false
+  },
+  "release": {
+    "at": "2026-12-24T02:32:10.920Z",
+    "strictInventory": "passed",
+    "pods": 16,
+    "containers": 58
+  },
+  "monitor": {
+    "at": "2026-12-24T02:32:28.957Z",
+    "status": "warning",
+    "checks": {
+      "environment": "ok",
+      "deployment": "ok",
+      "database": "ok",
+      "channels": "ok",
+      "certificates": "warning",
+      "neighbors": "warning",
+      "consistent": "ok",
+      "fresh": "ok"
+    },
+    "counts": {
+      "databaseTLSOff": 0,
+      "commissioned": 0,
+      "dispatchPending": 0,
+      "dispatchUnknown": 0,
+      "bindings": 0,
+      "waiting": 0,
+      "overdueBookings": 0,
+      "overdueDeferrals": 0,
+      "reservations": 0,
+      "runtimes": 0,
+      "liveArms": 0,
+      "qaAuthority": 0,
+      "pendingAlerts": 0,
+      "lateWatches": 0,
+      "expiredLeases": 0,
+      "connections": 0,
+      "sealedRoles": 10
+    },
+    "activationApproved": false
+  },
+  "suite": {
+    "browser and deployment": "pass 135",
+    "recipient SIP loopback": "PASS: TestPrivateSustainedDialog (35.01s)",
+    "agent SIP loopback": "PASS: TestPrivateConnectedDialogDuration (50.07s)",
+    "rotation": "PASS isolated signed rotation, late approval rollback, route drift, partial seal recovery, blocked unknown, new core, replay, preserved budget and reservation",
+    "retry": "PASS retry exhaustion and two-worker replay",
+    "connected": "PASS connected custody, session/epoch denial, terminal pair and exactly one End",
+    "lifecycle": "PASS private callback lifecycle",
+    "policy": "Passed synthetic 390px Chrome callback policy, reason order, custom choice, safe note rendering and revocation.",
+    "pause": "PASS private pause",
+    "goPackages": 34
+  },
+  "build": {
+    "at": "2026-12-24T02:26:45.222Z",
+    "platform": "linux/amd64",
+    "worker": {
+      "tag": "docker.io/projectpoutine-v2/callback-service:private-df323ba695c964c04c0d",
+      "id": "sha256:3b38ad774101552c2403cb0defc42a6619ae96027cd3e45c6f626b8c057ed8c1",
+      "hashes": {
+        "callbackservice": "d9f43a2b85ea4c40ee34be248025c6af10e9b33590c6948695303b109df6d3f6"
+      }
+    },
+    "receiver": {
+      "tag": "docker.io/projectpoutine-v2/callback-native:private-ea131d07b42ea986c1f5",
+      "id": "sha256:61d926d533e974de91efdfcad4e8415a5e99c65f7368ae2acda55f0c1382aacd",
+      "hashes": {
+        "voicewatch": "840ed892cf2b662379a247c66d8aecbe2b9793e42ddf39164310171340c05846"
+      }
+    },
+    "media": {
+      "tag": "docker.io/projectpoutine-v2/callback-media:private-e6248a032214e2463028",
+      "id": "sha256:6c669abe36319e22bb25cc4c8a37fb5306485d2c97225d9c3b963240b11d0488",
+      "hashes": {
+        "browsermedia": "d43b1d2652cd135a6a225cd5ebb184996869c3f668819aee3274db6099ec7ebe"
+      }
+    },
+    "tenant": {
+      "tag": "docker.io/projectpoutine-v2/platform:private-7c6d905145bdc63bf172",
+      "id": "sha256:c9b15a081a3c2e7ae2edaaa916c1f82c2f3c3f47020999e4cd4391f81d54cff1",
+      "hashes": {
+        "platform": "cd14887b5fbbb5e47f4f06a093499da69b7c88da5fc6cbef1d4207667972a4e1",
+        "statebackup": "5629f49412fbe1c31569e9ada44f2e8162d123516fbe6b76d6eee0b9d8eaa130"
+      }
+    },
+    "events": {
+      "tag": "docker.io/projectpoutine-v2/events:private-b512762b7f397cd43322",
+      "id": "sha256:b8d44f999650f402243b51f1048bf1d9c09a702fef6f4227dd0ced4420eb536d",
+      "hashes": {
+        "events": "26206836934be1d4e6cc50660dac4f9d7711e026b8b29c5c55e38fc288bd9ac4"
+      }
+    },
+    "installed": false
+  },
+  "admission": {
+    "at": "2026-12-24T02:30:26.432Z",
+    "schema": "2b4843e6a6af08ad888b4c5b55477b2b09cb55bbd523240b2cb77d644fc8b393",
+    "mode": "server dry run",
+    "applied": false,
+    "images": {
+      "eventsImage": "docker.io/projectpoutine-v2/events@sha256:b8d44f999650f402243b51f1048bf1d9c09a702fef6f4227dd0ced4420eb536d",
+      "tenantImage": "docker.io/projectpoutine-v2/platform@sha256:c9b15a081a3c2e7ae2edaaa916c1f82c2f3c3f47020999e4cd4391f81d54cff1",
+      "nativeImage": "docker.io/projectpoutine-v2/callback-native@sha256:61d926d533e974de91efdfcad4e8415a5e99c65f7368ae2acda55f0c1382aacd",
+      "workerImage": "docker.io/projectpoutine-v2/callback-service@sha256:3b38ad774101552c2403cb0defc42a6619ae96027cd3e45c6f626b8c057ed8c1",
+      "mediaImage": "docker.io/projectpoutine-v2/callback-media@sha256:6c669abe36319e22bb25cc4c8a37fb5306485d2c97225d9c3b963240b11d0488"
+    },
+    "additions": 6,
+    "controllers": [
+      {
+        "name": "history-projector",
+        "uid": "53a892ec-0e8a-43c3-b968-bf398451713e",
+        "predecessor": "8b1590c294a02ecb49d6dbf621bc9497bd91e8424cff91ed4273c114034cc722",
+        "admitted": "7299a5b19022ac51f3032a24e2e0822ad9a1b8ae1c9d0d20fb78ffb75942d2e6"
+      },
+      {
+        "name": "history-relay",
+        "uid": "88d674bc-7761-4af1-9d44-8d41b870e524",
+        "predecessor": "2493ed4db03b96450beaca012fe016e47c6f788216c13b91f976a8690135b4b1",
+        "admitted": "86fe7c4a7ea382e181de39f2bbb0b976930ac6204ff1e2da563a7294d04b1bee"
+      },
+      {
+        "name": "voice-switch",
+        "uid": "4a0a8333-d8c8-4ca5-8475-36fb6679e559",
+        "predecessor": "84ecf07f06c3361b3e2cf662f1638cbc881b9fba7b919c054da28c20e36bf852",
+        "admitted": "372e192d67b033f0826341fbda40388be467472839495caea75fa1fa13a2c5a3"
+      },
+      {
+        "name": "platform-tenant",
+        "uid": "53183434-8527-418d-b7d5-0410d96e5c8b",
+        "predecessor": "cbf2e02af96ef9e3c9e12ee37528a196deff0c1665a4c9a3b6a7ba7bfb528065",
+        "admitted": "d5fd20efd69fad997bb9d90bd886bfb035f5f0b00a3f2c9d7425a44200470b14"
+      }
+    ],
+    "restoration": "predecessor admitted",
+    "simulatedFailurePoints": 11,
+    "sample": true
+  },
+  "rollout": {
+    "at": "2026-12-24T02:27:59.885Z",
+    "mode": "isolated binary and controller qualification",
+    "results": [
+      {
+        "phase": "previous",
+        "generation": 1,
+        "pod": "9e69f686-ef3b-497a-a621-523c1fa29391",
+        "ready": true
+      },
+      {
+        "phase": "candidate",
+        "generation": 2,
+        "pod": "95478ba6-c7b9-4494-96ce-57be753d8abb",
+        "ready": true
+      },
+      {
+        "phase": "fault",
+        "generation": 3,
+        "pod": "53cd0767-d3b7-4d43-b3fc-70e2d148cef8",
+        "ready": false
+      },
+      {
+        "phase": "previous",
+        "generation": 4,
+        "pod": "70003eb6-e339-4a0a-abcf-5e43a5d0874c",
+        "ready": true
+      }
+    ],
+    "namespaceRemoved": true
+  }
+}

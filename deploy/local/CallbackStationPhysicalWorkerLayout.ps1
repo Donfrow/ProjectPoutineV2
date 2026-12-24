@@ -1,6 +1,7 @@
 . (Join-Path $PSScriptRoot 'CallbackStationPreBridgeWorkerLayout.ps1')
 . (Join-Path $PSScriptRoot 'CallbackStationCompletionWorkerLayout.ps1')
 . (Join-Path $PSScriptRoot 'CallbackStationMiddleWorkerLayout.ps1')
+. (Join-Path $PSScriptRoot 'CallbackStationNoAnswerWorkerLayout.ps1')
 
 function New-CallbackStationPhysicalWorkerTemplate {
     [CmdletBinding(DefaultParameterSetName='PreBridgeAndCompletion')]
@@ -16,7 +17,10 @@ function New-CallbackStationPhysicalWorkerTemplate {
         [Parameter(Mandatory,ParameterSetName='AllPhysicalWorkers')][string] $PickupSourceConfigMap,
         [Parameter(Mandatory,ParameterSetName='AllPhysicalWorkers')][string] $ConnectedSignerSecret,
         [Parameter(Mandatory,ParameterSetName='AllPhysicalWorkers')][string] $BridgeSpoolClaim,
-        [Parameter(Mandatory,ParameterSetName='AllPhysicalWorkers')][string] $ConnectedSpoolClaim
+        [Parameter(Mandatory,ParameterSetName='AllPhysicalWorkers')][string] $ConnectedSpoolClaim,
+        [Parameter(ParameterSetName='AllPhysicalWorkers')][string] $NoAnswerCandidateScope,
+        [Parameter(ParameterSetName='AllPhysicalWorkers')][string] $NoAnswerStationSpoolClaim,
+        [Parameter(ParameterSetName='AllPhysicalWorkers')][string] $NoAnswerRecipientSpoolClaim
     )
 
     $preBridge = New-CallbackStationPreBridgeWorkerTemplate -Template $Template -DeliveryCredentialScope $DeliveryCredentialScope `
@@ -29,6 +33,14 @@ function New-CallbackStationPhysicalWorkerTemplate {
             -PickupSourceConfigMap $PickupSourceConfigMap -ConnectedSignerSecret $ConnectedSignerSecret `
             -BridgeSpoolClaim $BridgeSpoolClaim -ConnectedSpoolClaim $ConnectedSpoolClaim
         Assert-CallbackStationPhysicalWorkerStorage $candidate.spec -IncludeMiddle
+        if ($NoAnswerCandidateScope -or $NoAnswerStationSpoolClaim -or $NoAnswerRecipientSpoolClaim) {
+            if (!$NoAnswerCandidateScope -or !$NoAnswerStationSpoolClaim -or !$NoAnswerRecipientSpoolClaim) {
+                throw 'A no-answer candidate requires its exact scope and both witness spool claims.'
+            }
+            $candidate = Add-CallbackStationNoAnswerWorkerLayout -Template $candidate -CandidateScope $NoAnswerCandidateScope `
+                -DeliveryCredentialScope $DeliveryCredentialScope -StationSpoolClaim $NoAnswerStationSpoolClaim `
+                -RecipientSpoolClaim $NoAnswerRecipientSpoolClaim
+        }
     }
     $candidate
 }
@@ -141,7 +153,7 @@ function Join-CallbackStationPhysicalWorkerOverlays($Baseline,$PreBridge,$Comple
     $candidate
 }
 
-function Assert-CallbackStationPhysicalWorkerStorage($Spec,[switch]$IncludeMiddle) {
+function Assert-CallbackStationPhysicalWorkerStorage($Spec,[switch]$IncludeMiddle,[switch]$IncludeNoAnswer) {
     $all = @($Spec.containers) + @($Spec.initContainers)
     $actorNames = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     $claimNames = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
@@ -184,6 +196,26 @@ function Assert-CallbackStationPhysicalWorkerStorage($Spec,[switch]$IncludeMiddl
             'middle-recipient-source-id'='/station-pickup-source-ids/recipient,private/source-id,1'
         }
         $publisherVolumes['station-completion-plan-publisher'] += @($middlePublication.Keys)
+    }
+    if ($IncludeNoAnswer) {
+        if (!$IncludeMiddle) { throw 'The no-answer worker requires the middle publisher.' }
+        $publisherVolumes['station-completion-plan-publisher'] += 'no-answer-admission-scope'
+        $allowed['no-answer-admission-scope'] = @{
+            'station-physical-admission'='/station-physical-admission/no-answer.json,input/no-answer.json,1'
+            'station-completion-plan-publisher'='/station-no-answer-admission-scope/input,input,0'
+            'station-no-answer-worker-init'='/setup/admission/scope,,0'
+        }
+        $consumed['no-answer-admission-scope'] = 0
+        foreach ($role in 'station','recipient','apply') {
+            $scopeName = "no-answer-$role-scope"
+            $publisherVolumes['station-completion-plan-publisher'] += $scopeName
+            $allowed[$scopeName] = @{
+                "station-no-answer-$role"='/station-no-answer-scope,,1'
+                'station-completion-plan-publisher'="/station-$scopeName/input,input,0"
+                'station-no-answer-worker-init'="/setup/$role/scope,,0"
+            }
+            $consumed[$scopeName] = 0
+        }
     }
     $privateInitializers = @{
         prebridge='station-prebridge-init';completion='station-completion-worker-init';middle='station-middle-worker-init'

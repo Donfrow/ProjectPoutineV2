@@ -564,7 +564,7 @@ test "$#" -eq 3
 exec "$1" "$3"
 '@
         $encoded = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes(($run -replace "`r",'')))
-        if ($Profile -and $Profile -cnotin @('ninth','twelfth','fourteenth','fifteenth','seventeenth','eighteenth')) { throw 'Unexpected exact claim recovery profile.' }
+        if ($Profile -and $Profile -cnotin @('ninth','twelfth','fourteenth','fifteenth','seventeenth','eighteenth','prepark07','parked08','eligible09')) { throw 'Unexpected exact claim recovery profile.' }
         $runner = "umask 077; printf %s $encoded | base64 -d >$scratch/launch; exec /bin/sh $scratch/launch $scratch/probe $Hash $Operation $Profile"
         if ($native) {
             return Invoke-ScopedKube exec $PodName -c $Actor '--' /bin/sh -ec $runner

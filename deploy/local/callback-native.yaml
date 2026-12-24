@@ -1,0 +1,27 @@
+# Private receiver only. Does not expose SIP, ESL or a public load balancer.
+apiVersion: v1
+kind: Service
+metadata:
+  name: callback-native
+  namespace: projectpoutine-v2
+  labels: {projectpoutine.version: v2}
+spec:
+  type: ClusterIP
+  selector: {app.kubernetes.io/name: voice-switch, projectpoutine.version: v2}
+  ports:
+    - {name: dispatch, port: 9443, targetPort: 9443, protocol: TCP}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: callback-native-private-ingress
+  namespace: projectpoutine-v2
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: voice-switch, projectpoutine.version: v2}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/name: callback-service, projectpoutine.version: v2}
+      ports: [{protocol: TCP, port: 9443}]

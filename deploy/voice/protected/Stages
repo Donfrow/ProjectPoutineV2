@@ -1,0 +1,21 @@
+FROM pinned AS digitdeps
+RUN set -eu; apt-get update; mkdir -p /deps/build/partial /deps/runtime/partial; \
+    apt-get -o Dir::Cache::archives=/deps/build install -y --download-only --no-install-recommends liblua5.3-dev libsndfile1-dev; \
+    apt-get -o Dir::Cache::archives=/deps/runtime install -y --download-only --no-install-recommends lua5.3 lua-socket lua-sec libsndfile1
+FROM builder AS digitbuild
+RUN --network=none --mount=type=bind,from=digitdeps,source=/deps/build,target=/deps,ro \
+    set -eu; dpkg -i /deps/*.deb; cd /build/freeswitch; \
+    printf '\nlanguages/mod_lua\nformats/mod_sndfile\n' >> modules.conf; \
+    ./config.status --recheck; ./config.status; make -C src/mod/languages/mod_lua -j4 install; make -C src/mod/formats/mod_sndfile -j4 install
+FROM candidate AS protectedcandidate
+USER 0
+RUN --network=none --mount=type=bind,from=digitdeps,source=/deps/runtime,target=/deps,ro \
+    --mount=type=bind,from=digitdeps,source=/deps/build,target=/builddeps,ro set -eu; dpkg -i /deps/*.deb /builddeps/liblua5.3-0_*.deb; dpkg-query -W lua5.3 lua-socket lua-sec libsndfile1
+COPY --from=digitbuild /opt/freeswitch/mod/mod_lua.so /opt/freeswitch/mod/mod_sndfile.so /opt/freeswitch/mod/
+COPY --from=protected --chmod=0555 collect.lua /opt/freeswitch/scripts/collect.lua
+USER 65532:65532
+RUN --network=none set -eu; lua5.3 -e 'require("ssl");require("socket");assert(loadfile("/opt/freeswitch/scripts/collect.lua"))'; \
+    for f in /opt/freeswitch/mod/mod_lua.so /opt/freeswitch/mod/mod_sndfile.so; do ldd "$f" > /tmp/deps; if grep 'not found' /tmp/deps; then exit 1; fi; done
+
+
+

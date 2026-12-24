@@ -40,7 +40,7 @@ func (s *Store) claimReceipt(ctx context.Context, tenant string) (*claim, error)
 		var work claim
 		err := tx.QueryRowContext(ctx, `WITH due AS (
 			SELECT r.id FROM v2_sms.receipts AS r JOIN v2_identity.tenants AS t ON t.id=r.tenant_id AND t.active
-			WHERE r.tenant_id=$1 AND r.kind='message' AND r.interaction_id IS NULL AND r.next_attempt_at <= clock_timestamp()
+			WHERE r.tenant_id=$1 AND r.kind='message' AND r.thread_root IS NULL AND r.interaction_id IS NULL AND r.next_attempt_at <= clock_timestamp()
 			ORDER BY r.accepted_at,r.id LIMIT 1
 		)
 		UPDATE v2_sms.receipts AS r SET dispatch_generation=r.dispatch_generation+1, attempts=LEAST(r.attempts+1,6),

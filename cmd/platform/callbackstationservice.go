@@ -39,6 +39,7 @@ type callbackStationService struct {
 	claimDB, evidenceDB *sql.DB
 	browserLink         *callbackBrowserLinkService
 	activation          *callbackStationActivation
+	platformPreflight   bool
 }
 
 type callbackStationServiceClaim struct {
@@ -257,6 +258,18 @@ func readCallbackStationServiceRequest(w http.ResponseWriter, r *http.Request, p
 }
 
 func readBoundedCallbackStationServiceRequest(w http.ResponseWriter, r *http.Request, path string, destination any, limit int64) []byte {
+	body := readCallbackStationServiceBody(w, r, path, limit)
+	if body == nil {
+		return nil
+	}
+	if !wirejson.Decode(body, destination) || !isCanonicalCallbackStationBody(body, destination) {
+		w.WriteHeader(http.StatusBadRequest)
+		return nil
+	}
+	return body
+}
+
+func readCallbackStationServiceBody(w http.ResponseWriter, r *http.Request, path string, limit int64) []byte {
 	if (r.Host != voicewire.ServerName && r.Host != voicewire.ServerName+":9443") || r.URL.EscapedPath() != path ||
 		r.URL.RawQuery != "" || r.URL.ForceQuery {
 		w.WriteHeader(http.StatusNotFound)
@@ -268,16 +281,16 @@ func readBoundedCallbackStationServiceRequest(w http.ResponseWriter, r *http.Req
 		return nil
 	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
-	if err != nil || !wirejson.Decode(body, destination) {
-		w.WriteHeader(http.StatusBadRequest)
-		return nil
-	}
-	canonical, err := json.Marshal(destination)
-	if err != nil || !bytes.Equal(body, canonical) {
+	if err != nil {
 		w.WriteHeader(http.StatusBadRequest)
 		return nil
 	}
 	return body
+}
+
+func isCanonicalCallbackStationBody(body []byte, destination any) bool {
+	canonical, err := json.Marshal(destination)
+	return err == nil && bytes.Equal(body, canonical)
 }
 
 func (service *callbackStationService) claim(w http.ResponseWriter, r *http.Request, fingerprint [32]byte) {

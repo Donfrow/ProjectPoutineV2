@@ -1,0 +1,38 @@
+{
+  "verified": "2026-12-23T17:11:22.384Z",
+  "installedAt": "2026-12-23T17:10:52.502Z",
+  "generation": 58,
+  "image": "docker.io/projectpoutine-v2/platform@sha256:7e20d2652520c498a9e2a3d81047b7bbdbd4bbb94803005ad4020cc0fc91923e",
+  "health": [
+    204,
+    204
+  ],
+  "readyPods": 15,
+  "containers": 57,
+  "voice": {
+    "healthy": true,
+    "enabled": false,
+    "mediaEnabled": false,
+    "observing": false,
+    "pending": 0,
+    "channels": 0
+  },
+  "providers": 0,
+  "inventory": {
+    "observed": "5738346d70692846d00749e68574a72052c1ab7cebb60ad36295421df2398974",
+    "historical": "0863c182d7d84fd6a2e9af0069f678bf2ac17ada119111cca4ba752b6c67435d"
+  },
+  "stationBase": "88a33e4baa2accb91074a3c7822b3106eca7f92f3207767800ebc65086dd1ce3",
+  "c1StationBase": "beb3868f792bfaf3e7843832e814ed07a073d5a66eeae58d0ecb51c7d2cfaf13",
+  "priorStationBase": "ff0618e3a7e446a55deee8dff8ff313f0e84ff00bfe2eb755e4a193bef83b6be",
+  "trust": true,
+  "journal": "f46da5500f7857a9a0fa9246f5dcd64ce647a117678233b706ba162b789c91f1",
+  "hashes": {
+    "FreeSwitchTopology.cjs": "dee328e8fd31984e52db621f866e3ac00378dc1b3304b5c129b5030121dc3bf9",
+    "Check-InstalledFeatures.cjs": "a3b36e366ac376bb510ae6e3e62d8e31dc2b0ab258120688d6879643cfc6da2b",
+    "Check-RecoveryHost.cjs": "6e419fa165e19fc3b0099ea5cc3210c04b1df6ae54feffab1e0b62d0d8507d2e",
+    "Check-StateRelease.cjs": "fbbd7f2830d0ed6c89c887d768424fac3f7f206a15c4f22575720553f87722a9"
+  },
+  "acceptedReceiptSHA256": "a55e3b80cc63a2997488e2d302731e3a05cc8860623f4b844afe1ba8c3da9e68",
+  "regressionTests": 9
+}

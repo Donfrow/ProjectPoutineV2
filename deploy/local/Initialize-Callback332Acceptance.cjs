@@ -1,7 +1,7 @@
 'use strict';
 
 const { spawn, spawnSync } = require('node:child_process');
-const { randomBytes } = require('node:crypto');
+const { randomBytes, randomUUID } = require('node:crypto');
 const { readFileSync } = require('node:fs');
 const { request } = require('node:https');
 const { resolve } = require('node:path');
@@ -31,10 +31,13 @@ function options(args) {
         secretLabels: { ...labels, 'projectpoutine.callback-replacement': replacementScope } };
     for (let index = 0; index < rest.length; index++) {
         if (rest[index] === '--preview' && !result.preview) result.preview = true;
+        else if (rest[index] === '--platform-canary' && !result.canary) result.canary = true;
         else if (rest[index] === '--expected-secret-uid' && !result.expectedUID && index + 1 < rest.length) {
             result.expectedUID = identifier(rest[++index], 'replacement credential Secret UID');
         } else throw new Error('Unexpected replacement acceptance option.');
     }
+    verify(!result.canary || (!result.preview && replacementScope === '333dec1601' &&
+        result.expectedUID === '51e3058c-3888-4267-8bf2-8f97a3913369'), 'Expected the commissioned 3.33 Platform canary scope.');
     return result;
 }
 
@@ -163,7 +166,7 @@ function openTunnel(service) {
 }
 
 function platform(port, hostname, host, ca) {
-    return (path, { value, token, cookie, status = 200 } = {}) => new Promise((resolveResponse, reject) => {
+    return (path, { value, token, cookie, status = 200, plainNotFound = false } = {}) => new Promise((resolveResponse, reject) => {
         const headers = { Host: host, Accept: 'application/json' };
         const payload = value === undefined ? undefined : JSON.stringify(value);
         if (token) headers.Authorization = `Bearer ${token}`;
@@ -188,6 +191,10 @@ function platform(port, hostname, host, ca) {
             incoming.on('end', () => {
                 if (incoming.statusCode !== status) {
                     reject(new Error(`${path} returned HTTP ${incoming.statusCode}, expected ${status}.`));
+                    return;
+                }
+                if (plainNotFound && status === 404 && response.trim() === '404 page not found') {
+                    resolveResponse({ body: null });
                     return;
                 }
                 try {
@@ -219,6 +226,17 @@ async function main() {
     const scope = options(process.argv.slice(2));
     verifyInstallation();
     const original = scope.replacementScope ? originalCredentialIdentity() : null;
+    if (scope.canary) {
+        const credentials = readCredentials(scope);
+        verifyReplacementCredentials(scope, credentials);
+        verify(credentials, 'The commissioned 3.33 canary identity is missing.');
+        const port = await openTunnel('platform-tenant');
+        const ca = readFileSync(resolve(installation, 'platform-ca.pem'));
+        await ordinaryCanary(platform(port, 'localhost', 'localhost:28443', ca), credentials);
+        verify(originalCredentialIdentity() === original, 'The previous enrollment identity changed.');
+        console.log('Signed-in routing completed one ordinary synthetic item. Call Later stayed disabled.');
+        return;
+    }
     if (scope.preview) {
         const existing = readCredentials(scope);
         verifyReplacementCredentials(scope, existing);
@@ -320,6 +338,43 @@ async function main() {
     console.log(JSON.stringify({ namespace, credentialSecret: scope.secretName, ...replacement, tenantSlug, tenantId, adminId: admin.userId,
         agentId, queueId, dispositionId, dispositionGroupId: group.id, workflowId, workflowRevision: published.active,
         workflowDigest: published.revision.digest }, null, 2));
+}
+
+async function ordinaryCanary(tenant, credentials) {
+    const tenantId = '4a2495a6-a6a1-4d3d-9015-582e245dfd47';
+    const queueId = '77b1273a-89be-4ecc-91a3-1bc90167a058';
+    const login = async role => {
+        const email = credentials[role + 'Email'];
+        const { body, cookie } = await tenant('/api/login', { value: {
+            tenant: credentials.tenantSlug, email, password: credentials[role + 'Password'],
+        } });
+        const session = cookie?.split(';')[0];
+        verify(session?.startsWith(`__Host-poutinev2=${tenantId}.`) && body.tenantId === tenantId && body.role === role &&
+            body.email === email, 'Unexpected signed-in canary scope.');
+        sessions.set(session, tenant);
+        return session;
+    };
+    await tenant('/healthz', { status: 204 });
+    const admin = await login('admin');
+    const agent = await login('agent');
+    await tenant('/api/admin', { cookie: agent, status: 403 });
+    await tenant('/api/agent/voice/callback/call-later', { cookie: agent, value: {}, status: 404, plainNotFound: true });
+    const action = async (name, value = {}) => (await tenant('/api/agent/' + name, { cookie: agent, value })).body;
+    verify(!(await action('next')).work, 'Expected an empty synthetic canary queue before intake.');
+    const { body: created } = await tenant('/api/admin/interactions', { cookie: admin, status: 201, value: {
+        queueId, subject: '3.33 dark Platform ordinary routing canary', externalId: 'callback333-dark-' + randomUUID(),
+    } });
+    const id = identifier(created.id, 'ordinary canary interaction');
+    const offer = (await action('next')).work;
+    verify(offer?.id === id && offer.state === 'offered' && !offer.callbackAttemptId, 'Normal Next did not select the exact ordinary intake.');
+    const active = (await action('accept', { id, revision: offer.revision })).work;
+    verify(active?.id === id && active.state === 'active', 'The original ordinary offer did not become active.');
+    const wrap = (await action('wrap', { id, revision: active.revision })).work;
+    verify(wrap?.id === id && wrap.state === 'wrap_up', 'The original ordinary interaction did not reach Wrap-up.');
+    await action('complete', { id, requestId: randomUUID(), dispositionId: 'callback332-complete', revision: wrap.revision });
+    verify(!(await action('next')).work, 'The ordinary completion did not release Agent capacity.');
+    await signOut(agent, tenant);
+    await signOut(admin, tenant);
 }
 
 async function signOut(cookie, tenant) {

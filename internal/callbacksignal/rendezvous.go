@@ -91,19 +91,28 @@ type clockSample struct {
 
 // Rendezvous is a single, volatile signaling slot. Copying it after creation is invalid.
 type Rendezvous struct {
-	operation sync.Mutex
-	mu        sync.Mutex
-	intent    Intent
-	adapter   Adapter
-	commit    Commit
-	authorize Authorize
-	now       func() clockSample
-	limit     time.Duration
-	timer     *time.Timer
-	phase     phase
-	offer     string
-	answer    string
-	lease     Lease
+	privateStation bool
+	operation      sync.Mutex
+	mu             sync.Mutex
+	intent         Intent
+	adapter        Adapter
+	commit         Commit
+	authorize      Authorize
+	now            func() clockSample
+	limit          time.Duration
+	timer          *time.Timer
+	phase          phase
+	offer          string
+	answer         string
+	lease          Lease
+}
+
+func NewPrivateStation(intent Intent, adapter Adapter, commit Commit, authorize Authorize) (*Rendezvous, error) {
+	r, err := New(intent, adapter, commit, authorize)
+	if err == nil {
+		r.privateStation = true
+	}
+	return r, err
 }
 
 func New(intent Intent, adapter Adapter, commit Commit, authorize Authorize) (*Rendezvous, error) {
@@ -236,7 +245,8 @@ func (r *Rendezvous) Take(ctx context.Context, intent Intent, adapter Adapter) (
 }
 
 func (r *Rendezvous) AcceptAnswer(ctx context.Context, intent Intent, adapter Adapter, lease Lease, sdp string) error {
-	if !r.matches(intent) || adapter != r.adapter || lease == (Lease{}) || !voicewire.BrowserSDP(sdp, true) {
+	if !r.matches(intent) || adapter != r.adapter || lease == (Lease{}) ||
+		(r.privateStation && !voicewire.PrivateBrowserAnswer(sdp)) || (!r.privateStation && !voicewire.BrowserSDP(sdp, true)) {
 		return ErrUnavailable
 	}
 	r.operation.Lock()

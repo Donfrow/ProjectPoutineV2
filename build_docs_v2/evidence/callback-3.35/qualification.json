@@ -1,0 +1,236 @@
+{
+  "milestone": "3.35",
+  "scope": "Cumulative synthetic local V2 qualification",
+  "dateUTC": "2026-12-22",
+  "proposal": "v1 iteration 1",
+  "score": 91,
+  "images": {
+    "callback-deferral": [
+      "docker.io/projectpoutine-v2/callback-deferral@sha256:0a10a829ca973df37782b8a7edd9afbde89a4df19ba28e065b4d400a5c3e99f4"
+    ],
+    "history-projector": [
+      "docker.io/projectpoutine-v2/events@sha256:bef5600aefb533f01c2c62be4debec1ba74cb2f9f700e6484bf0241a82b1cde2"
+    ],
+    "history-relay": [
+      "docker.io/projectpoutine-v2/events@sha256:bef5600aefb533f01c2c62be4debec1ba74cb2f9f700e6484bf0241a82b1cde2"
+    ],
+    "jetstream-0": [
+      "docker.io/library/nats@sha256:311da47e2f31c26e99c623cd78d486a1e8ab039c49b32652770bb91a4f70512e"
+    ],
+    "platform-system": [
+      "docker.io/projectpoutine-v2/platform@sha256:a0b585ce0a29c2879fd6737b83af960b3006f4a84b194b8c37e173b69a97aaad"
+    ],
+    "platform-tenant": [
+      "docker.io/projectpoutine-v2/platform@sha256:065038a4f1e5b959146ab32153c5221fdef2930ada66ddd2044e5cb42ff8144e"
+    ],
+    "postgres-0": [
+      "docker.io/library/postgres@sha256:cd0e9518bda5f2ea667ff84d22795d089720c883f288e215d97ce57437e8ef37"
+    ],
+    "redis-0": [
+      "docker.io/library/redis@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe"
+    ],
+    "station-enrollment-launcher-333dec1607": [
+      "docker.io/projectpoutine-v2/voice@sha256:fd40ef567b67f6318d989edc9e7eb9eae986cd55fea648b6ee552da2f3b7c6ec",
+      "docker.io/projectpoutine-v2/voice@sha256:eb991593f926b46f7ac9d18975d4c259587dc94ce4b392a7ab83720bfe2ee626"
+    ],
+    "station-enrollment-launcher-333dec1608": [
+      "docker.io/projectpoutine-v2/voice@sha256:fd40ef567b67f6318d989edc9e7eb9eae986cd55fea648b6ee552da2f3b7c6ec",
+      "docker.io/projectpoutine-v2/voice@sha256:eb991593f926b46f7ac9d18975d4c259587dc94ce4b392a7ab83720bfe2ee626"
+    ],
+    "station-enrollment-launcher-333dec1609": [
+      "docker.io/projectpoutine-v2/voice@sha256:fd40ef567b67f6318d989edc9e7eb9eae986cd55fea648b6ee552da2f3b7c6ec",
+      "docker.io/projectpoutine-v2/voice@sha256:eb991593f926b46f7ac9d18975d4c259587dc94ce4b392a7ab83720bfe2ee626"
+    ],
+    "station-enrollment-launcher-333dec1610": [
+      "docker.io/projectpoutine-v2/voice@sha256:fd40ef567b67f6318d989edc9e7eb9eae986cd55fea648b6ee552da2f3b7c6ec",
+      "docker.io/projectpoutine-v2/voice@sha256:eb991593f926b46f7ac9d18975d4c259587dc94ce4b392a7ab83720bfe2ee626"
+    ],
+    "station-enrollment-launcher-333dec1611": [
+      "docker.io/projectpoutine-v2/voice@sha256:fd40ef567b67f6318d989edc9e7eb9eae986cd55fea648b6ee552da2f3b7c6ec",
+      "docker.io/projectpoutine-v2/voice@sha256:eb991593f926b46f7ac9d18975d4c259587dc94ce4b392a7ab83720bfe2ee626"
+    ],
+    "voice-switch-66c8c596-458ww": [
+      "docker.io/projectpoutine-v2/voice@sha256:3c2bade5cdc7de446867d7822e0a9d36528fc284ad46045075acd25c96e73d74"
+    ],
+    "workflow": [
+      "docker.io/projectpoutine-v2/workflow@sha256:8c69bfc70a2bf84f3e751277a54fd383e799d84a529fecb17bbab3f0d0e382f1"
+    ]
+  },
+  "cleanup": {
+    "v1Stopped": 14,
+    "v1InventorySHA256": "76a78cdaade63674a30a7cd532f20c2371ac143ed0704e2d95d8ca4105451f02",
+    "protectedV2": {
+      "count": 1251,
+      "sha256": "127f09d32d3ed50252d7b15c5de4af445dd6645cad7ae9441ed719db49cffa65"
+    },
+    "readyPods": 15,
+    "database": {
+      "system": "7714077369538420775",
+      "activeBindings": 0,
+      "sessions": 0,
+      "due": 0,
+      "quarantine": 4,
+      "undelivered": 0,
+      "sealedActors": 10,
+      "sealedReceivers": 12
+    },
+    "voice": {
+      "healthy": true,
+      "pending": 0,
+      "observing": true,
+      "channels": 0
+    }
+  },
+  "fresh": {
+    "worker": {
+      "file": "335-worker.log",
+      "sha256": "a4f6b3fa74dd1b59cf445594130049aec41da9a7ca3a9d38866b256f6c5a6275",
+      "fixture": "sha256:516f5be4abe6c53b755e82c99411aa13f05877cd0af6f99b3868fe2572c17717",
+      "checks": [
+        "CALLBACK_DEFERRAL_SWEEP scanned=0 stored=0 replayed=0 skipped=0 failed=0 more=false scan_error=false",
+        "CALLBACK_DEFERRAL_SWEEP scanned=2 stored=1 replayed=0 skipped=0 failed=1 more=false scan_error=false",
+        "CALLBACK_DEFERRAL_SWEEP scanned=1 stored=0 replayed=0 skipped=1 failed=0 more=false scan_error=false",
+        "CALLBACK_DEFERRAL_REAL_READY 2330592e-9c71-4c7f-baeb-c2057638de6c",
+        "CALLBACK_DEFERRAL_REAL_BEFORE_DUE_VERIFIED 2330592e-9c71-4c7f-baeb-c2057638de6c",
+        "CALLBACK_DEFERRAL_REAL_DUE 2330592e-9c71-4c7f-baeb-c2057638de6c",
+        "CALLBACK_DEFERRAL_REAL_COMMITTED 2330592e-9c71-4c7f-baeb-c2057638de6c",
+        "CALLBACK_DEFERRAL_REAL_RESTART 2330592e-9c71-4c7f-baeb-c2057638de6c",
+        "CALLBACK_DEFERRAL_REAL_WORKER_VERIFIED 2330592e-9c71-4c7f-baeb-c2057638de6c",
+        "--- PASS: TestCallbackDeferralWorkerPostgresRedis (69.57s)",
+        "--- PASS: TestCallbackDeferralWorkerPostgresRedis/RetiredHead (2.35s)",
+        "--- PASS: TestCallbackDeferralWorkerPostgresRedis/EarlyCancellation (2.47s)",
+        "CALLBACK_DEFERRAL_REAL_WRAPPER_VERIFIED 2330592e-9c71-4c7f-baeb-c2057638de6c cd7c6f43d0c1127fae792ca7f6418198b9f48f958533fc0c885302eb393180a3",
+        "1251 protected V2 resource identities and the idle product voice baseline matched."
+      ]
+    },
+    "transfer": {
+      "file": "335-qa-aZLpmb/transfer.log",
+      "sha256": "429b80303bcf744d5a99c06807d1d98e9de9ca8128c847d9b7370999cdc8fd0a",
+      "checks": [
+        "3.35 installed sha256:3c2bade5cdc7de446867d7822e0a9d36528fc284ad46045075acd25c96e73d74 fixture sha256:3c2bade5cdc7de446867d7822e0a9d36528fc284ad46045075acd25c96e73d74 test 6c19f4174708e3382a3c6a5778e66c3bc60dc35fd669bf3e7979ebe56a1521e8",
+        "transfer_qualification_test.go:41: direct public-context SIP INVITE to 7005 rejected with matched 404",
+        "transfer_qualification_test.go:59: phase 1 matched 12 distinct PCMU packets in each direction",
+        "transfer_qualification_test.go:99: exact original caller PARK and old station BYE proved release with unread command reply, repark=8.54s from original park",
+        "transfer_qualification_test.go:118: phase 2 matched 12 distinct PCMU packets in each direction on original caller RTP socket",
+        "transfer_qualification_test.go:145: original caller SIP dialog and native 45s cutoff preserved, elapsed=44.78s, transfer writes=1",
+        "--- PASS: TestNativeColdTransferQualification (46.02s)",
+        "7003 media fixture SHA256 87929e00b44154bbedbaf6e383243fa21bc6216c9d37e505dfb9857b20d6859b",
+        "V2 loopback 7003 established.",
+        "V2 loopback 7003 received a matched 200 reply to the client BYE.",
+        "V2 loopback 7003 established.",
+        "V2 loopback 7003 received a matched switch BYE and sent its 200 response after 19.961s.",
+        "1251 protected V2 resource identities and the idle product voice baseline matched."
+      ]
+    },
+    "inbound": {
+      "file": "335-qa-aZLpmb/inbound.log",
+      "sha256": "6062d9a1f1f7411e791c704532f2d5ce33c7d8bdb98945ba6ec2a2ac8fbd2d66",
+      "checks": [
+        "V2 loopback SIP/PCMU echo passed: dialogs=2, frames=28/28.",
+        "V2 loopback 7002 received a matched 200 reply to the client BYE.",
+        "V2 loopback 7002 received a matched switch BYE and sent its 200 response after 19.141s.",
+        "Two actual 7002 calls recorded same-leg PARK and HANGUP exactly once, with no added journal fields.",
+        "1251 protected V2 resource identities and the idle product voice baseline matched."
+      ]
+    },
+    "voicemail": {
+      "file": "335-qa-aZLpmb/voicemail.log",
+      "sha256": "17b544e55f19c6870505f3bb00369e4102b4db71412f9afff7c3e6a433f352de",
+      "checks": [
+        "3.35 installed sha256:3c2bade5cdc7de446867d7822e0a9d36528fc284ad46045075acd25c96e73d74 fixture sha256:3c2bade5cdc7de446867d7822e0a9d36528fc284ad46045075acd25c96e73d74",
+        "Native test SHA256 6c19f4174708e3382a3c6a5778e66c3bc60dc35fd669bf3e7979ebe56a1521e8",
+        "voicemail_qualification_test.go:49: matched cue, native start/closed stop, one write and canonical caller-only 8 kHz mu-law: bytes=16960 early=false",
+        "voicemail_qualification_test.go:49: original caller park cutoff preserved at 19.02s",
+        "voicemail_qualification_test.go:49: matched cue, native start/closed stop, one write and canonical caller-only 8 kHz mu-law: bytes=9760 early=true",
+        "--- PASS: TestNativeVoicemailQualification (23.58s)",
+        "--- PASS: TestNativeVoicemailQualification/bounded_native_recording (19.03s)",
+        "--- PASS: TestNativeVoicemailQualification/early_caller_BYE (2.15s)",
+        "1251 protected V2 resource identities and the idle product voice baseline matched."
+      ]
+    },
+    "ivr": {
+      "file": "335-qa-aZLpmb/ivr.log",
+      "sha256": "c84be55ce62fb37b2b18691471fd5c8d60eb1e27bd75026498370561eb801508",
+      "checks": [
+        "3.35 installed sha256:3c2bade5cdc7de446867d7822e0a9d36528fc284ad46045075acd25c96e73d74 fixture sha256:3c2bade5cdc7de446867d7822e0a9d36528fc284ad46045075acd25c96e73d74",
+        "Native test SHA256 21ab095e94dc44cc665a0e25d10a5c4ae141d441e12a6466422f41f79336f774",
+        "--- PASS: TestNativeTimedIVRQualification (39.67s)",
+        "--- PASS: TestTimedIVRPlatformPostgres (40.44s)",
+        "Timed IVR candidate sha256:3c2bade5cdc7de446867d7822e0a9d36528fc284ad46045075acd25c96e73d74. Native fixture SHA-256 21ab095e94dc44cc665a0e25d10a5c4ae141d441e12a6466422f41f79336f774. Platform fixture SHA-256 c446fd701e4f96c3f9224c6dd9c1dc80113a40b55148928e2478963643164df8.",
+        "TIMED_IVR_QUALIFICATION_VERIFIED 58b60f6c-50af-4d93-992c-744f6788aa2b 2026-12-22T01:56:00Z",
+        "1251 protected V2 resource identities and the idle product voice baseline matched."
+      ]
+    },
+    "cancel": {
+      "file": "335-qa-aZLpmb/cancel.log",
+      "sha256": "eee626fe31b3ba16e71637ec41626b23c754d5019911f9ee580ea7b7f0310eed",
+      "checks": [
+        "3.35 installed sha256:3c2bade5cdc7de446867d7822e0a9d36528fc284ad46045075acd25c96e73d74 fixture sha256:eb046d8bc51f6ed854e5cfef867298699ca8093f8e2a5389d10480c0c91426e8",
+        "Platform SHA256 f561c49215e35549b87bb909428410a58052f1c5ed9800f07283951aa7bf1c68",
+        "Adapter SHA256 bbcb88cd78feb566fb6f626cf88ef4f42bddbdf7a11c726334f4c48d9466e21a",
+        "Recipient SHA256 5775a16361047fd6e545439b2f7a222d5b3756d0617c788c222b7c685b88a540",
+        "PASS signed-in 390px Chrome cancelled while ringing, replayed the original result, and received the original callback after returning to Available.",
+        "PASS two-session Chrome no-dispatch reservation privacy, keyboard cancellation, and capacity release.",
+        "1251 protected V2 resource identities and the idle product voice baseline matched."
+      ]
+    },
+    "loss": {
+      "file": "335-qa-aZLpmb/loss.log",
+      "sha256": "54b0104779a1a5a5540c7ffb65847995aa52a2177fd297d1fa8506beb846eadd",
+      "checks": [
+        "3.35 installed sha256:3c2bade5cdc7de446867d7822e0a9d36528fc284ad46045075acd25c96e73d74 fixture sha256:eb046d8bc51f6ed854e5cfef867298699ca8093f8e2a5389d10480c0c91426e8",
+        "Platform SHA256 f561c49215e35549b87bb909428410a58052f1c5ed9800f07283951aa7bf1c68",
+        "Adapter SHA256 bbcb88cd78feb566fb6f626cf88ef4f42bddbdf7a11c726334f4c48d9466e21a",
+        "Recipient SHA256 5775a16361047fd6e545439b2f7a222d5b3756d0617c788c222b7c685b88a540",
+        "PASS signed-in 390px Chrome cancelled while ringing and kept capacity held after loss of the Agent receipt.",
+        "PASS two-session Chrome no-dispatch reservation privacy, keyboard cancellation, and capacity release.",
+        "1251 protected V2 resource identities and the idle product voice baseline matched."
+      ]
+    },
+    "history": {
+      "file": "335-qa-oOrG8X/history.log",
+      "sha256": "7cc70e2ac954e1b94a89a12b2966e355011eb13579a948f9c40156a8e197e267",
+      "checks": [
+        "Installed 3.34 passed for both roles, four cohorts, completion window, foreign scope, revocation and expiry",
+        "ROLLBACK"
+      ]
+    }
+  },
+  "historical": {
+    "callback-335-chat-end-browser-regression.log": {
+      "sha256": "0073cb4aa1bfc65ba0f74196799c234688ae873a8330813e0dbfb8f41bddefea",
+      "checks": [
+        "Chrome stale-cookie conflict, bound End, read-only transcript and reload, scoped Agent disposition, and existing History passed.",
+        "Chat End API, exact replay, link restoration, old-message SQL guard, race, dispositions, Quality and projected reporting passed.",
+        "Chat End QA passed. Protected inventory matched. Synthetic tenants retained in chat-end-qa-2f873df846a2-a and chat-end-qa-2f873df846a2-b."
+      ]
+    },
+    "callback-335-sms-reply-browser-regression.log": {
+      "sha256": "67df4c56fc462a657c97f4b80777529423919e346f8bbed2aeff79b05b6ba968",
+      "checks": [
+        "Local reply opt-in, exact replay, signed STOP, role and assignment fences, mailbox effects, and tenant isolation passed.",
+        "Signed-in Chrome submitted a local-only reply and rendered the receipt and literal text at 390 CSS pixels."
+      ]
+    },
+    "callback-station-browser-joined.log": {
+      "sha256": "5723b4fb92da4e02d7679d1e6fa0e3f19522f9d66a36c7e392a45e2e36475eb9",
+      "checks": [
+        "FreeSWITCH 1.11.4, exact module lists, non-root UID, correct/bad ESL auth and IPv4 loopback sockets passed.",
+        "PASS signed-in 390px Chrome reserve, loopback ICE-TCP, native station Park, held cancellation and exact terminal replay.",
+        "Local FreeSWITCH readiness, runtime isolation and unchanged V1/dependencies passed."
+      ]
+    },
+    "callback-3.32/installed-acceptance.json": {
+      "sha256": "21dbc73803162872098c91900464a93eafc595b35651d33be66f74a99986cab8"
+    },
+    "callback-3.32/independent-completion.json": {
+      "sha256": "cd985da87f0f5eaeba7a2a236287dfef6dbb7539dc26c4639b2a2d9c2d6cfabc"
+    },
+    "callback-3.33/installed-customer-no-answer.json": {
+      "sha256": "29a1978990f1a020f7d6282c49c83eb03a53827b1bb34c1d0539053bc960aa31"
+    },
+    "callback-3.34/installed.json": {
+      "sha256": "bd8dd1432b8e6e4de86ccde94162c55c02226b898d35fe31c862bfd24ef2b92a"
+    }
+  }
+}

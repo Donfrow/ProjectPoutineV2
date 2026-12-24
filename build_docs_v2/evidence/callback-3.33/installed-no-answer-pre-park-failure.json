@@ -1,0 +1,27 @@
+{
+  "scope": "333dec1607",
+  "classification": "expired before station park",
+  "acceptedAsCustomerNoAnswer": false,
+  "interaction": "cadbfc4f-7dc3-4b0a-813f-4d591bd90d1d",
+  "attempt": "d2bdd32a-b3ea-4a27-bc3a-b824cab5c67b",
+  "source": "9c3804cb-5f76-4c2f-b904-9f36f995187d",
+  "originalEnqueuedAt": "2026-12-21T21:13:09.523504Z",
+  "readyAt": "2026-12-21T21:14:00.072918Z",
+  "claimAt": "2026-12-21T21:14:00.852068Z",
+  "stationTerminalLeg": "db271c0e-4283-400b-8023-8edf6914d598",
+  "stationTerminalUnixMicros": "1797887642749191",
+  "ownershipClosedAt": "2026-12-21T21:14:02.891859Z",
+  "recipientAdmitted": false,
+  "receipts": 0,
+  "customerCharges": 0,
+  "platformCharges": 0,
+  "recovery": {
+    "claimStop": "expired",
+    "revision": 4,
+    "originalRankPreserved": true,
+    "rolesSealed": 10,
+    "receiverLoginsSealed": 12,
+    "routeClosed": true,
+    "proof": "deploy/voice/callback332/recoverclaim/prepark07.sql"
+  }
+}

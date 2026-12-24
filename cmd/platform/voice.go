@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"projectpoutinev2/internal/identity"
+	"projectpoutinev2/internal/routing"
 	"projectpoutinev2/internal/voice"
 	"projectpoutinev2/internal/voicewire"
 	"projectpoutinev2/internal/wirejson"
@@ -85,31 +86,41 @@ func (app *application) voiceClientRoots(recipient *callbackRecipientActivation)
 		if err := addCallbackStationClientCA(roots, station.activation.clientCA, ca, dedicated); err != nil {
 			return nil, err
 		}
+		dedicated = append(dedicated, station.activation.clientCA)
+	}
+	if reports := app.callbackNoAnswerReceipts; reports != nil {
+		if err := addCallbackStationClientCA(roots, reports.clientCA, ca, dedicated); err != nil {
+			return nil, err
+		}
 	}
 	return roots, nil
 }
 
-func serveVoice(ctx context.Context, app *application) error {
+func serveVoice(ctx context.Context, app *application) (<-chan struct{}, error) {
 	roots, err := app.voiceClientRoots(app.callbackRecipientActivation)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	keypair, err := tls.LoadX509KeyPair(voiceTLSDirectory+"/tls.crt", voiceTLSDirectory+"/tls.key")
 	if err != nil {
-		return errors.New("voice receiver identity is unavailable")
+		return nil, errors.New("voice receiver identity is unavailable")
 	}
 	listener, err := net.Listen("tcp", ":9443")
 	if err != nil {
-		return errors.New("voice receiver could not bind")
+		return nil, errors.New("voice receiver could not bind")
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST "+voicewire.Path, voiceEventHandler(app.voice))
+	mux.HandleFunc("POST "+voicewire.MonitorPath, app.monitorIngress)
+	mux.HandleFunc("POST /internal/voice/v1/position", app.ivrPosition)
 	mux.HandleFunc("POST "+voicewire.ClaimPath, voiceClaimHandler(app.voice))
 	mux.HandleFunc("POST "+voicewire.EndClaimPath, voiceEndClaimHandler(app.voice))
 	mux.HandleFunc("POST "+voicewire.TransferClaimPath, transferClaimHandler(app.voice))
 	mux.HandleFunc("POST "+voicewire.HoldClaimPath, holdClaimHandler(app.voice))
+	app.recordingIngress(mux)
 	mux.HandleFunc("POST "+voicewire.WorkflowClaimPath, workflowEffectClaimHandler(app.voice))
 	mux.HandleFunc("POST "+voicewire.VoicemailUploadPath, voicemailUploadHandler(app.voice))
+	app.privateReturnRoutes(mux)
 	for _, path := range []string{voicewire.BrowserClaimPath, voicewire.BrowserResultPath, voicewire.BrowserLeasePath} {
 		mux.HandleFunc("POST "+path, app.browserSidecar(path))
 	}
@@ -128,18 +139,22 @@ func serveVoice(ctx context.Context, app *application) error {
 	}
 	go app.voice.Run(ctx)
 	go app.browser.sweep(ctx)
+	drained := make(chan struct{})
 	go func() {
+		defer close(drained)
 		<-ctx.Done()
 		shutdown, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 		defer cancel()
-		_ = server.Shutdown(shutdown)
+		if err := server.Shutdown(shutdown); err != nil {
+			_ = server.Close()
+		}
 	}()
 	go func() {
 		if err := server.ServeTLS(listener, "", ""); !errors.Is(err, http.ErrServerClosed) {
 			log.Fatal("voice receiver stopped")
 		}
 	}()
-	return nil
+	return drained, nil
 }
 
 func (app *application) privateVoiceHandler(mux http.Handler) http.Handler {
@@ -177,10 +192,22 @@ func (app *application) privateVoiceHandler(mux http.Handler) http.Handler {
 	if app.callbackPhysicalConnectedTransport != nil {
 		handler = app.callbackPhysicalConnectedTransport.privateHandler(handler)
 	}
+	if app.callbackNoAnswerReceipts != nil {
+		handler = app.callbackNoAnswerReceipts.privateHandler(handler)
+	}
 	return handler
 }
 
 func (app *application) verifyPrivateVoiceTLS(state tls.ConnectionState) error {
+	if reports := app.callbackNoAnswerReceipts; reports != nil {
+		lane, belongs := reports.clientLane(&state)
+		if belongs {
+			if lane >= 0 {
+				return nil
+			}
+			return errors.New("callback no-answer witness has the wrong trust root or purpose")
+		}
+	}
 	if belongs, err := app.verifyDedicatedCallbackStationClient(state); belongs {
 		return err
 	}
@@ -312,6 +339,22 @@ func voiceRoleHandler(next http.Handler) http.Handler {
 	})
 }
 
+func (app *application) ivrPosition(w http.ResponseWriter, r *http.Request) {
+	var leg routing.PositionLeg
+	if !voiceRequest(w, r, "/internal/voice/v1/position", &leg) {
+		return
+	}
+	result, err := app.router.IVRPosition(r.Context(), leg)
+	switch {
+	case errors.Is(err, routing.ErrNotFound):
+		w.WriteHeader(http.StatusNotFound)
+	case err != nil:
+		w.WriteHeader(http.StatusServiceUnavailable)
+	default:
+		write(w, http.StatusOK, result)
+	}
+}
+
 func voiceEventHandler(store *voice.Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var event voicewire.Event
@@ -404,6 +447,9 @@ func voiceRequest(w http.ResponseWriter, r *http.Request, path string, destinati
 		return false
 	}
 	limit := int64(2048)
+	if path == "/internal/voice/v1/recordings" {
+		limit = 1 << 20
+	}
 	if path == voicewire.BrowserResultPath || path == voicewire.BrowserRecoveryResultPath {
 		limit = 16 << 10
 	}
@@ -449,9 +495,10 @@ func (app *application) voiceEnd(w http.ResponseWriter, r *http.Request, session
 		return
 	}
 	var input struct {
-		ID        string `json:"id"`
-		Revision  int64  `json:"revision"`
-		RequestID string `json:"requestId"`
+		SurveyConsent bool   `json:"surveyConsent"`
+		ID            string `json:"id"`
+		Revision      int64  `json:"revision"`
+		RequestID     string `json:"requestId"`
 	}
 	if !decodeBounded(w, r, &input, 1024) {
 		return
@@ -460,7 +507,7 @@ func (app *application) voiceEnd(w http.ResponseWriter, r *http.Request, session
 		writeError(w, errInput)
 		return
 	}
-	if err := app.voice.End(r.Context(), session.TenantID, session.UserID, input.ID, input.Revision, input.RequestID); err != nil {
+	if err := app.voice.EndWithSurvey(r.Context(), session.TenantID, session.UserID, input.ID, input.Revision, input.RequestID, input.SurveyConsent); err != nil {
 		writeError(w, err)
 		return
 	}

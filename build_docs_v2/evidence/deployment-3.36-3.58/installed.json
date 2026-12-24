@@ -1,0 +1,138 @@
+{
+  "at": "2026-12-22T17:40:48.645Z",
+  "context": "k3d-projectpoutine-v2-dev",
+  "server": "https://127.0.0.1:26472",
+  "namespace": "projectpoutine-v2",
+  "deployments": {
+    "platform-system": {
+      "origin": "https://127.0.0.1:28444",
+      "explicitFeatureNames": [],
+      "images": [
+        "docker.io/projectpoutine-v2/platform@sha256:a0b585ce0a29c2879fd6737b83af960b3006f4a84b194b8c37e173b69a97aaad"
+      ],
+      "servingPod": "c9399d19-b646-47d3-86e2-44068b9b54c8",
+      "runningImages": [
+        "docker.io/projectpoutine-v2/platform@sha256:a0b585ce0a29c2879fd6737b83af960b3006f4a84b194b8c37e173b69a97aaad"
+      ],
+      "health": 204,
+      "anonymous": {
+        "GET /api/tenants": 401,
+        "POST /api/system/tenants/probe/lifecycle": 404
+      }
+    },
+    "platform-tenant": {
+      "origin": "https://localhost:28443",
+      "explicitFeatureNames": [],
+      "images": [
+        "docker.io/projectpoutine-v2/platform@sha256:065038a4f1e5b959146ab32153c5221fdef2930ada66ddd2044e5cb42ff8144e"
+      ],
+      "servingPod": "af97fcbf-3a80-49b2-86bd-1701ba0b429d",
+      "runningImages": [
+        "docker.io/projectpoutine-v2/platform@sha256:065038a4f1e5b959146ab32153c5221fdef2930ada66ddd2044e5cb42ff8144e"
+      ],
+      "health": 204,
+      "anonymous": {
+        "GET /api/session": 401,
+        "GET /api/admin": 401,
+        "GET /api/supervisor": 401,
+        "GET /api/agent": 401,
+        "GET /api/reporting": 401,
+        "GET /api/quality": 401,
+        "GET /api/admin/workflows/catalog": 401,
+        "GET /api/admin/sms/bindings": 401,
+        "GET /api/agent/email/probe": 404,
+        "GET /api/quality/voicemails": 401,
+        "GET /api/quality/scorecards": 401,
+        "GET /api/agent/voice/callback/reservation": 401,
+        "POST /api/agent/position": 404,
+        "POST /api/directory/rows": 404,
+        "POST /api/directory/contacts": 404,
+        "POST /api/agent/tools": 404,
+        "POST /api/admin/workflows/preview": 401,
+        "POST /api/reporting/exports": 404,
+        "POST /api/admin/workspaces/probe/remove": 404,
+        "POST /api/agent/email/probe/replies": 404
+      },
+      "jsSHA256": "da3e00866c5e00543d74dfd5274d96b636d00daada702c6b791396fdabdb83ef",
+      "markers": [
+        {
+          "milestone": "3.36",
+          "text": "callback_booking_previewed",
+          "present": false
+        },
+        {
+          "milestone": "3.37",
+          "text": "/api/agent/position",
+          "present": false
+        },
+        {
+          "milestone": "3.38",
+          "text": "callbackAlert",
+          "present": true
+        },
+        {
+          "milestone": "3.44",
+          "text": "form.elements.zone.value",
+          "present": false
+        },
+        {
+          "milestone": "3.45",
+          "text": "/api/agent/sms/",
+          "present": true
+        },
+        {
+          "milestone": "3.47",
+          "text": "/api/agent/email/",
+          "present": false
+        },
+        {
+          "milestone": "3.55",
+          "text": "/api/agent/tools",
+          "present": false
+        },
+        {
+          "milestone": "3.57",
+          "text": "Reminder shown.",
+          "present": false
+        }
+      ],
+      "noDirectMarker": [
+        "3.39",
+        "3.40",
+        "3.41",
+        "3.42",
+        "3.43",
+        "3.46",
+        "3.48",
+        "3.49",
+        "3.50",
+        "3.51",
+        "3.52",
+        "3.53",
+        "3.54",
+        "3.56",
+        "3.58"
+      ]
+    }
+  },
+  "catalogPresence": {
+    "v2_identity.position_online": false,
+    "v2_voice.position_due": false,
+    "v2_workflow.alert_rules": false,
+    "v2_voice.callback_requests.booked_for": false,
+    "v2_voice.callback_requests.booking_admitted_at": false,
+    "v2_sms.receipts.thread_root": false,
+    "v2_sms.conflicting_stops": false,
+    "v2_sms.reply_safety": true,
+    "v2_voice.voicemail_assets": true,
+    "v2_history.count_callback_lifecycle": true,
+    "v2_sms.bindings": true,
+    "v2_sms.receipts": true,
+    "v2_identity.lifecycle_deny": false,
+    "v2_identity.lifecycle_events": false,
+    "v2_identity.lifecycle_step": false,
+    "v2_directory.books": false,
+    "v2_directory.data_rows": false,
+    "v2_directory.contacts": false
+  }
+}

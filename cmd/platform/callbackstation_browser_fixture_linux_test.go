@@ -189,6 +189,12 @@ func runStationQABrowser(t *testing.T, app *application, owner *sql.DB, tenant, 
 	if state != want {
 		t.Fatalf("protected station browser fixture finished in state %q", state)
 	}
+	if os.Getenv("V2_CALLBACK_C9_HISTORY") == "1" {
+		if fixture.joined == nil || ringingReceipt || ringingCancel || nativeEnd || fixture.joined.recoverReceipts {
+			t.Fatal("C9 requires the isolated joined browser fixture")
+		}
+		verifyC9History(t, fixture, state)
+	}
 	if nativeEnd {
 		if err := fixture.verifyNativeEnd(ctx); err != nil {
 			t.Fatal(err)

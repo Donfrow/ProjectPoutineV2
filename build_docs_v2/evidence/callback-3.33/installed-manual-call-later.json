@@ -1,0 +1,33 @@
+{
+    "scope":  "333dec1603",
+    "interaction":  "a4a9bab4-0071-4132-b113-c525d1ddaa56",
+    "attempt":  "2b3e42eb-8e82-4197-9730-42eadc71c708",
+    "runtime":  "7950b76b-aef8-4841-a6e6-42348c914d6c",
+    "voicePod":  "580ed800-7cb9-4aae-a7f4-eff32ee66082",
+    "switchCore":  "ef442134-5c5c-4d12-b57e-9ea4a9fcd878",
+    "deferral":  {
+                     "requestId":  "789882d4-31f7-4f23-a67f-4e566fa19b92",
+                     "revision":  6,
+                     "dueAt":  "2026-12-17T03:42:13.229707Z",
+                     "replay":  "replayed"
+                 },
+    "resume":  {
+                   "revision":  7,
+                   "source":  "abbe8930-5c60-483b-9abc-43ecc065b7e6",
+                   "observedBeforeDue":  true,
+                   "resumedAt":  "2026-12-17T03:42:15.068047Z",
+                   "originalEnqueuedAt":  "2026-12-17T03:40:34.600326Z"
+               },
+    "terminalDigest":  "4942d1706b0d3feafddc9e6dbd1a596716555370e3dc0d4d7a10563330befed1",
+    "mediaPackets":  {
+                         "outbound":  46,
+                         "inbound":  38
+                     },
+    "cleanup":  {
+                    "featureDisabled":  true,
+                    "routeClosed":  true,
+                    "attemptRolesSealed":  7,
+                    "receiverRolesSealed":  12,
+                    "runtimeRetiredAt":  "2026-12-17T03:42:54.170365Z"
+                }
+}

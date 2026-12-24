@@ -1,0 +1,24 @@
+FreeSWITCH 1.11.4, exact module lists, non-root UID, correct/bad ESL auth and IPv4 loopback sockets passed.
+3.35 installed sha256:3c2bade5cdc7de446867d7822e0a9d36528fc284ad46045075acd25c96e73d74 fixture sha256:879d3dff640cdec00ed9527407aac9815f521b5e81586dcb6d17f9df515ad9d4
+Native test SHA256 de6433f1a43f5aefae1ec35501ad310c9f266fddb7544132fa55489bebad9f0f
+    paused_transfer_linux_test.go:49: CHANNEL_HOLD and exact station SIP re-INVITE/ACK confirmed, direction=recvonly
+    paused_transfer_linux_test.go:51: CHANNEL_UNHOLD and exact station SIP re-INVITE/ACK confirmed, direction=sendrecv
+    paused_transfer_linux_test.go:122: PAUSED_TRANSFER_VERIFIED
+--- PASS: TestNativePausedTransfer (6.61s)
+    native_review_linux_test.go:87: NATIVE_RECORDING_REVIEW_VERIFIED
+    secure_pause_pcmu_qualification_linux_test.go:159: SECURE_PAUSE_PCMU_VERIFIED 825 69b9eadd4e00d2d442c90794650a80e26702e6845710bd1717298a2133d2a65e b903ca2457154fa8e869cb1b6638587a339491fdf627a6c370cccaaf097e6494 2040 2040
+--- PASS: TestNativeSecurePausePCMUQualification (4.76s)
+    voicemail_return_qualification_linux_test.go:119: recipient unique INVITE transactions=1 retransmissions=0
+    voicemail_return_qualification_linux_test.go:119: recipient unique INVITE transactions=1 retransmissions=0
+    voicemail_return_qualification_linux_test.go:172: recipient unique INVITE transactions=1 retransmissions=0
+    voicemail_return_qualification_linux_test.go:209: recipient unique INVITE transactions=1 retransmissions=0
+    voicemail_return_qualification_linux_test.go:34: VOICEMAIL_RETURN_RECIPIENT_FIRST_VERIFIED
+--- PASS: TestNativeVoicemailReturnQualification (15.08s)
+    --- PASS: TestNativeVoicemailReturnQualification/no-answer (2.45s)
+    --- PASS: TestNativeVoicemailReturnQualification/late-answer (3.00s)
+    --- PASS: TestNativeVoicemailReturnQualification/station-timeout (6.42s)
+    --- PASS: TestNativeVoicemailReturnQualification/answered (3.22s)
+PASS
+Disposable native secure-pause pod, configuration and deny-all policy removed by UID.
+1251 protected V2 resource identities and the idle product voice baseline matched.
+Local FreeSWITCH readiness, runtime isolation and unchanged V1/dependencies passed.

@@ -61,6 +61,7 @@ const LiveSamples WaitBasis = "live"
 type WaitEstimate struct {
 	Available            bool
 	Seconds              int64
+	Micros               int64 // Ceiling for threshold comparisons, independent of display rounding.
 	AverageHandleSeconds int64
 	Samples              int
 	RetainedSamples      int
@@ -92,7 +93,7 @@ func estimateWait(snapshot Snapshot, task *Task, eligible map[string]struct{}, p
 	case retained >= 10:
 		confidence = Medium
 	}
-	var seconds int64
+	var seconds, micros int64
 	if remaining := int64(position) - free; remaining > 0 {
 		// AHT × (m − 0.5) / S, preserving the exact trimmed mean as a
 		// rational number until the final whole-second rounding.
@@ -102,8 +103,9 @@ func estimateWait(snapshot Snapshot, task *Task, eligible map[string]struct{}, p
 			return WaitEstimate{Reason: InvalidWaitEvidence}
 		}
 		seconds = roundHalfUp(sum*factor, scale*serving)
+		micros = 1 + (sum*factor-1)/(2*int64(retained)*serving)
 	}
-	return WaitEstimate{Available: true, Seconds: seconds, AverageHandleSeconds: average, Samples: count,
+	return WaitEstimate{Available: true, Seconds: seconds, Micros: micros, AverageHandleSeconds: average, Samples: count,
 		RetainedSamples: retained, Confidence: confidence, Basis: LiveSamples}
 }
 

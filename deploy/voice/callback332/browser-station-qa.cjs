@@ -396,14 +396,14 @@ async function browser(pin, tenant, mode, options = {}) {
         window.fetch = async (input, init) => {
           const address = new URL(typeof input === "string" ? input : input.url, location.href);
           if (${mode === "installed-physical"} && address.origin === location.origin && init?.method === "POST" &&
-              ["/api/agent/next", "/api/agent/complete", ${JSON.stringify(physicalEnd)}].includes(address.pathname) &&
+              ["/api/agent/next", "/api/agent/complete", "/api/agent/voice/callback/call-later", ${JSON.stringify(physicalEnd)}].includes(address.pathname) &&
               typeof init.body === "string") {
             const actions = stats.actions ??= [];
             const record = { path: address.pathname, payload: JSON.parse(init.body) };
             actions.push(record);
             if (actions.length > 20) actions.shift();
             const response = await nativeFetch(input, init);
-            void response.clone().json().then(body => {
+            const recordResponse = response.clone().json().then(body => {
               record.code = response.status;
               record.outcome = body?.callbackCompletion?.outcome ?? body?.outcome;
               record.revision = body?.callbackCompletion?.revision ?? body?.revision;
@@ -411,7 +411,17 @@ async function browser(pin, tenant, mode, options = {}) {
               record.work = body?.work ? { id: body.work.id, state: body.work.state, channel: body.work.channel } : null;
               record.callbackReserved = body?.callbackReserved === true;
               record.callbackOffered = !!body?.callbackOffer;
+              if (address.pathname === "/api/agent/voice/callback/call-later") {
+                record.interactionId = body?.interactionId;
+                record.deferredAt = body?.deferredAt;
+                record.dueAt = body?.dueAt;
+              }
             }, () => { record.code = response.status; });
+            if (address.pathname === "/api/agent/voice/callback/call-later" && stats.dropCallLaterReply === true) {
+              stats.dropCallLaterReply = false;
+              await recordResponse;
+              if (response.ok && record.outcome === "stored") throw new TypeError("QA discarded the committed Call Later acknowledgment");
+            }
             return response;
           }
           if (${physicalCompleteMode(mode)} && address.origin === location.origin && address.pathname === "/api/agent/complete" &&

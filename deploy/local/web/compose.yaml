@@ -1,0 +1,30 @@
+name: ppv2-web
+services:
+  gateway:
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 128
+    mem_limit: 384m
+    pull_policy: never
+    image: ppv2-admin-gateway:local
+    container_name: ppv2-admin-gateway
+    environment:
+      BRIDGE_HOST: ${BRIDGE_HOST:?}
+    networks:
+      cluster:
+        ipv4_address: ${WEB_IP:?}
+    ports:
+      - "127.0.0.1:${WEB_PREFIX:-28}443:28443"
+      - "127.0.0.1:${WEB_PREFIX:-28}444:28444"
+      - "127.0.0.1:${WEB_PREFIX:-28}445:18445"
+      - "127.0.0.1:${WEB_PREFIX:-28}446:28446"
+    volumes:
+      - ../../../bin/projectpoutine-v2/platform-ca.pem:/runtime/platform-ca.pem:ro
+      - ../../../bin/projectpoutine-v2/portal/tls.crt:/runtime/portal/tls.crt:ro
+      - ../../../bin/projectpoutine-v2/portal/tls.key:/runtime/portal/tls.key:ro
+networks:
+  cluster:
+    external: true
+    name: k3d-projectpoutine-v2-dev

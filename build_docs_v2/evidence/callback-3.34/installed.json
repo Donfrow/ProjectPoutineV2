@@ -1,0 +1,57 @@
+{
+  "milestone": "3.34",
+  "environment": "k3d-projectpoutine-v2-dev / projectpoutine-v2",
+  "dateUTC": "2026-12-22",
+  "proposal": "Installed rollout v1, iteration 1",
+  "score": 90,
+  "databaseBackupSHA256": "cf9cd018e501f858f224c2cfc49d46622420c1a87bf0c7e84f4b949f3ea6e3bb",
+  "history": {
+    "image": "docker.io/projectpoutine-v2/events@sha256:bef5600aefb533f01c2c62be4debec1ba74cb2f9f700e6484bf0241a82b1cde2",
+    "projectorPodUID": "52de17f0-693d-4c53-9d9b-ce53085cac9e",
+    "relayPodUID": "26187b03-091b-4867-b2b3-e3e9ec9a9cfc",
+    "pendingBefore": 16,
+    "callbacksInBacklog": 14,
+    "matchedUniqueIDsDigestsAndStreamSequences": 16,
+    "pendingAfter": 0,
+    "quarantineBefore": 4,
+    "quarantineAfter": 4
+  },
+  "tenant": {
+    "image": "docker.io/projectpoutine-v2/platform@sha256:065038a4f1e5b959146ab32153c5221fdef2930ada66ddd2044e5cb42ff8144e",
+    "podUID": "8bce6851-082f-4fa8-8703-de73fa8f5930",
+    "firstCandidateRolledBackAfterOneRestart": true,
+    "finalRestarts": 0,
+    "reader": "v2_callback_lifecycle_reader"
+  },
+  "installedSQL": {
+    "roles": ["reporting","supervisor"],
+    "cohorts": ["completed","manual","platform_fault","no_answer"],
+    "checksPassed": ["scope","expiry","revocation","completion after earlier pickup","reader privileges"]
+  },
+  "installedChrome": {
+    "widthCSSPixels": 390,
+    "roles": ["reporting","supervisor"],
+    "interaction": "8ac4d576-63b8-421d-8e58-64f0e66bbfa4",
+    "utcDay": "2026-12-14",
+    "verifiedPickups": 1,
+    "verifiedCompletions": 1,
+    "distinctSources": 1,
+    "foreignQueueHTTP": 404,
+    "revokedSupervisorHTTP": 404,
+    "sameSessionFiguresCleared": true
+  },
+  "postDeploymentClone": {
+    "nonce": "ba5bcdd6-f664-428f-a868-0e7ed70f8fd8",
+    "checksPassed": ["duplicate projection","missing media","missing terminal","missing wrap","512 and 513 candidates","two attempts one source","current deferred","delayed response"]
+  },
+  "cleanup": {
+    "temporaryUsers": 0,
+    "liveSessions": 0,
+    "enabledVoiceBindings": 0,
+    "switchChannels": 0,
+    "deferralsDueOrScheduled": 0,
+    "testForwardClosed": true,
+    "v1ContainersStopped": 14,
+    "unrelatedDockerChange": "FastLaneFamily container ID changed during the run. No rollout commands targeted it."
+  }
+}

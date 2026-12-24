@@ -66,7 +66,12 @@ func runCallbackLifecycleChrome(t *testing.T, ctx context.Context, config *pgx.C
 	f := &callbackLifecycleChrome{app: app, tenant: tenant, reporterID: reporter.ID, supervisorID: supervisor.ID,
 		original: original, originalName: originalName, empty: empty, nonce: stationServiceFixtureUUID(t), base: app.routes(),
 		phase: "initial", release: make(chan struct{}), finished: make(chan error, 1)}
-	listener, err := net.Listen("tcp4", "127.0.0.1:29343")
+	address := "127.0.0.1:29343"
+	if app.callbackLifecycleLocal {
+		// The disposable container publishes only to host loopback.
+		address = "0.0.0.0:29343"
+	}
+	listener, err := net.Listen("tcp4", address)
 	if err != nil {
 		t.Fatal("listen on fixed disposable callback lifecycle HTTPS:", err)
 	}
@@ -217,6 +222,12 @@ func (f *callbackLifecycleChrome) ServeHTTP(w http.ResponseWriter, r *http.Reque
 
 func (f *callbackLifecycleChrome) matchesCount(reply *httptest.ResponseRecorder, name string, waiting int64) bool {
 	var counts callbackLifecycleCounts
+	if f.app.callbackLifecycleLocal {
+		return reply.Code == http.StatusOK && wirejson.Decode(reply.Body.Bytes(), &counts) && counts.Queue.Name == name &&
+			counts.Current.Waiting == 0 && counts.Current.Deferred == 0 && counts.Window.Deferred == 0 && counts.Window.Resumed == 0 &&
+			counts.Window.VerifiedPickups == waiting && counts.Window.VerifiedCompletions == waiting &&
+			counts.Window.DistinctSources != nil && *counts.Window.DistinctSources == waiting
+	}
 	return reply.Code == http.StatusOK && wirejson.Decode(reply.Body.Bytes(), &counts) && counts.Queue.Name == name &&
 		counts.Current.Waiting == waiting && counts.Current.Deferred == 0 && counts.Window.Deferred == 0 && counts.Window.Resumed == 0 &&
 		counts.Window.VerifiedPickups == 0 && counts.Window.VerifiedCompletions == 0

@@ -1,5 +1,11 @@
 [CmdletBinding()]
-param()
+param(
+    [switch]$EnableConnectors,
+    [switch]$DisableConnectors,
+    [string[]]$ImapsIP = @(),
+    [string[]]$SmtpsIP = @(),
+    [switch]$EnableTenantInbound
+)
 
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
@@ -17,6 +23,10 @@ $namespace = 'projectpoutine-v2'
 $repository = 'docker.io/projectpoutine-v2/platform'
 $buildId = [Guid]::NewGuid().ToString('N')
 $remoteArchive = "/tmp/platform-$buildId.tar"
+if (($EnableConnectors -and $DisableConnectors) -or
+    (!$EnableConnectors -and ($ImapsIP.Count -or $SmtpsIP.Count))) {
+    throw 'Choose a single connector mode. Mail pins require -EnableConnectors.'
+}
 
 function Invoke-Docker {
     & $docker --context desktop-linux @args
@@ -219,6 +229,14 @@ ALTER ROLE v2_ops_supervisor PASSWORD 'OPS_SUPERVISOR_PASSWORD';
 ALTER ROLE v2_ops_reporting PASSWORD 'OPS_REPORTING_PASSWORD';
 ALTER ROLE v2_quality PASSWORD 'QUALITY_PASSWORD';
 ALTER ROLE v2_sms PASSWORD 'SMS_PASSWORD';
+-- The base schema would replace the extended interaction and reservation checks.
+DO $guard$
+BEGIN
+    IF to_regclass('v2_voice.callback_local_deferral_due') IS NOT NULL THEN
+        RAISE EXCEPTION 'Installed 3.33 deferral catalog requires a separately qualified upgrade';
+    END IF;
+END;
+$guard$;
 GRANT CREATE ON DATABASE poutine_v2 TO v2_schema_owner;
 GRANT CONNECT ON DATABASE poutine_v2 TO v2_operator, v2_identity, v2_routing, v2_workflow, v2_chat,
     v2_ops_scope, v2_ops_supervisor, v2_ops_reporting, v2_quality, v2_sms;
@@ -235,6 +253,10 @@ SET LOCAL ROLE v2_schema_owner;
         Replace('QUALITY_PASSWORD', (Get-DatabasePassword $quality 'dsn' 'v2_quality')).
         Replace('SMS_PASSWORD', (Get-DatabasePassword $sms 'dsn' 'v2_sms'))
     $identity = Get-Content -LiteralPath (Join-Path $root 'internal/identity/schema.sql') -Encoding utf8 -Raw
+    $identity += "`n" + (Get-Content -LiteralPath (Join-Path $root 'internal/identity/system_accounts.sql') -Encoding utf8 -Raw)
+    foreach ($consoleSchema in 'console','consoletenants','consoletelecom','consoleswitch') {
+        $identity += "`n" + (Get-Content -LiteralPath (Join-Path $root "internal/identity/$consoleSchema.sql") -Encoding utf8 -Raw)
+    }
     $routing = Get-Content -LiteralPath (Join-Path $root 'internal/routing/schema.sql') -Encoding utf8 -Raw
     $authorship = Get-Content -LiteralPath (Join-Path $root 'internal/workflowauthor/schema.sql') -Encoding utf8 -Raw
     $digital = Get-Content -LiteralPath (Join-Path $root 'internal/chat/schema.sql') -Encoding utf8 -Raw
@@ -243,7 +265,8 @@ SET LOCAL ROLE v2_schema_owner;
     $qualityMigration = Get-Content -LiteralPath (Join-Path $root 'internal/quality/schema.sql') -Encoding utf8 -Raw
     $smsMigration = Get-Content -LiteralPath (Join-Path $root 'internal/sms/schema.sql') -Encoding utf8 -Raw
     $voiceMigration = Get-Content -LiteralPath (Join-Path $root 'internal/voice/schema.sql') -Encoding utf8 -Raw
-    "$roleSetup`n$identity`n$routing`n$authorship`n$digital`n$operations`n$reporting`n$qualityMigration`n$smsMigration`n$voiceMigration`nCOMMIT;" | & $kubectl --kubeconfig $kubeconfig --context $context -n $namespace `
+    $positionMigration = Get-Content -LiteralPath (Join-Path $root 'internal/voice/callback_position.sql') -Encoding utf8 -Raw
+    "$roleSetup`n$identity`n$routing`n$authorship`n$digital`n$operations`n$reporting`n$qualityMigration`n$smsMigration`n$voiceMigration`n$positionMigration`nCOMMIT;" | & $kubectl --kubeconfig $kubeconfig --context $context -n $namespace `
         exec -i postgres-0 -- psql -Xq -U v2_bootstrap -d poutine_v2 -v ON_ERROR_STOP=1
     if ($LASTEXITCODE -ne 0) { throw 'V2 database role setup or migration failed.' }
 }
@@ -418,13 +441,18 @@ if (!$node.State.Running -or $node.Config.Labels.'projectpoutine.version' -ne 'v
 }
 foreach ($resource in @('deployment/platform-system', 'deployment/platform-tenant', 'service/platform-system',
     'service/platform-tenant', 'service/voice-ingress', 'networkpolicy/platform-private',
-    'networkpolicy/platform-postgres', 'networkpolicy/voice-ingress')) {
+    'networkpolicy/platform-postgres', 'networkpolicy/voice-ingress',
+    'networkpolicy/platform-connectors-mail', 'pvc/platform-connectors-state')) {
     $existing = Invoke-Kube -n $namespace get $resource --ignore-not-found -o json
     if ($existing -and ($existing | ConvertFrom-Json).metadata.labels.'projectpoutine.version' -ne 'v2') {
         throw "The existing $resource is not labeled as V2."
     }
 }
 
+$baseCompatible = Invoke-Kube -n $namespace exec postgres-0 -- psql -XqAtw -U v2_bootstrap -d poutine_v2 -v ON_ERROR_STOP=1 -c "SELECT to_regclass('v2_voice.callback_local_deferral_due') IS NULL"
+if ($baseCompatible -ne 't') {
+    throw 'This base installer cannot replace an upgraded deferral catalog. Use a separately qualified upgrade.'
+}
 $before = Get-OtherDockerMetadata
 $stagingName = "_platform-build-$buildId"
 $resolvedRuntime = (Resolve-Path -LiteralPath $runtime).Path
@@ -476,6 +504,22 @@ ENTRYPOINT ["/platform"]
     }
 
     $template = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'platform.yaml') -Encoding utf8 -Raw
+    if ($EnableConnectors -or $DisableConnectors) {
+        $mailFlags = @('--disable')
+        if ($EnableConnectors) {
+            Invoke-Kube -n $namespace get secret platform-connectors -o name | Out-Null
+            $mailFlags = @('--enable')
+            foreach ($ip in $ImapsIP) { $mailFlags += @('--imaps', $ip) }
+            foreach ($ip in $SmtpsIP) { $mailFlags += @('--smtps', $ip) }
+        }
+        $template = (& node (Join-Path $PSScriptRoot 'StandaloneConnectors.cjs') @mailFlags) -join "`n"
+        if ($LASTEXITCODE -ne 0) { throw 'Connector manifest generation failed.' }
+    } else {
+        $mode = Invoke-Kube -n $namespace get deployment platform-tenant --ignore-not-found -o 'jsonpath={.spec.template.spec.containers[*].env[*].name}'
+        if ($mode -match 'V2_CONNECTOR_CONFIG') {
+            throw 'Existing connectors require explicit -EnableConnectors with the mail pins or -DisableConnectors.'
+        }
+    }
     $placeholder = 'projectpoutine-v2/platform:resolve-local-digest'
     if ([regex]::Matches($template, [regex]::Escape($placeholder)).Count -ne 2 -or
         [regex]::Matches($template, 'resolve-local-ca').Count -ne 2) {
@@ -483,6 +527,17 @@ ENTRYPOINT ["/platform"]
     }
     & (Join-Path $PSScriptRoot 'Start-Matcher.ps1')
     Initialize-Database
+    if ($EnableTenantInbound) {
+        # Opt in only on a platform built with admission support. The normal
+        # base installer compatibility checks also apply to this mode.
+        & (Join-Path $PSScriptRoot 'Initialize-TenantAdmin.ps1')
+        Get-Content -LiteralPath (Join-Path $PSScriptRoot 'tenant-inbound.sql') -Encoding utf8 -Raw |
+            & $kubectl --kubeconfig $kubeconfig --context $context -n $namespace exec -i postgres-0 -- psql -Xq -U v2_bootstrap -d poutine_v2 -v ON_ERROR_STOP=1
+        if ($LASTEXITCODE) { throw 'Could not install tenant inbound admission.' }
+        $marker = "projectpoutine.voice-ivr: 'v1'"
+        if ([regex]::Matches($template,[regex]::Escape($marker)).Count -ne 1) { throw 'Missing unique tenant IVR capability marker.' }
+        $template = $template.Replace($marker, "$marker, projectpoutine.tenant-inbound: 'v1'")
+    }
     $tlsGeneration = Initialize-Tls -Directory $privateDirectory
     $voiceTlsGeneration = Initialize-VoiceTls -Directory $privateDirectory
     $template.Replace($placeholder, $image).Replace('resolve-local-ca', $tlsGeneration).Replace('resolve-voice-ca', $voiceTlsGeneration) |

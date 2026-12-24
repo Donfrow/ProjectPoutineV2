@@ -484,7 +484,20 @@ func (dialog *Dialog) remoteByeReply(raw []byte) ([]byte, string) {
 }
 
 func (dialog *Dialog) AwaitRemoteBye(ctx context.Context) error {
-	deadline := until(ctx, 48*time.Second)
+	return dialog.awaitRemoteBye(ctx, until(ctx, 48*time.Second))
+}
+
+// AwaitPrivateConnectedBye is restricted to a protected, established dialog.
+// The caller cancels the context on loss of the continuing media lease.
+func (dialog *Dialog) AwaitPrivateConnectedBye(ctx context.Context) error {
+	deadline, ok := ctx.Deadline()
+	if !ok || dialog.protected == nil || dialog.finished || len(dialog.ack) == 0 || deadline.After(time.Now().Add(15*time.Minute+30*time.Second)) {
+		return errors.New("protected connected SIP authority unavailable")
+	}
+	return dialog.awaitRemoteBye(ctx, deadline)
+}
+
+func (dialog *Dialog) awaitRemoteBye(ctx context.Context, deadline time.Time) error {
 	if err := dialog.conn.SetWriteDeadline(deadline); err != nil {
 		return err
 	}

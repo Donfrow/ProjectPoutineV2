@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"time"
+	_ "time/tzdata"
 
 	"projectpoutinev2/internal/routing"
 	"projectpoutinev2/internal/voicewire"
@@ -18,11 +19,14 @@ func routePublishedVoice(ctx context.Context, tx *sql.Tx, b binding, call string
 	var snapshot []byte
 	var digest, status string
 	var effectsEnabled, voicemailEnabled, callbackEnabled bool
-	err := tx.QueryRowContext(ctx, `SELECT p.snapshot,p.digest,coalesce(r.status,''),p.effects_enabled,p.voicemail_enabled,p.callback_enabled
+	var customerZone, businessZone string
+	var now time.Time
+	err := tx.QueryRowContext(ctx, `SELECT p.snapshot,p.digest,coalesce(r.status,''),p.effects_enabled,p.voicemail_enabled,p.callback_enabled,
+		coalesce(p.booking_customer_zone,''),p.booking_business_zone,clock_timestamp()
 		FROM v2_voice.workflow_bindings p
 		LEFT JOIN v2_voice.workflow_runs r ON r.tenant_id=p.tenant_id AND r.binding=p.binding AND r.call_id=$3
 		WHERE p.tenant_id=$1 AND p.binding=$2 AND p.queue_id=$4`, b.tenant, b.id, call, b.queue).
-		Scan(&snapshot, &digest, &status, &effectsEnabled, &voicemailEnabled, &callbackEnabled)
+		Scan(&snapshot, &digest, &status, &effectsEnabled, &voicemailEnabled, &callbackEnabled, &customerZone, &businessZone, &now)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -60,13 +64,28 @@ func routePublishedVoice(ctx context.Context, tx *sql.Tx, b binding, call string
 				return true, err
 			}
 		}
+		evaluate := workflow.Preview
 		if len(validate(graph)) != 0 {
-			return true, saveWorkflowRun(ctx, tx, b, call, status, trace)
+			if !callbackEnabled || !effectsEnabled || len(workflow.ValidateBookedVoiceGraph(graph)) != 0 {
+				return true, saveWorkflowRun(ctx, tx, b, call, status, trace)
+			}
+			// An unknown configured customer zone must never fall back to business time.
+			zone := businessZone
+			if customerZone != "" {
+				zone = customerZone
+			}
+			var loc *time.Location
+			if zone != "" && zone != "Local" {
+				loc, _ = time.LoadLocation(zone)
+			}
+			evaluate = func(ctx context.Context, input workflow.PreviewInput) workflow.PreviewResult {
+				return workflow.PlanBookedVoice(ctx, input, workflow.CallbackBookingPreviewPolicy{Now: now, BusinessZone: loc})
+			}
 		}
 		at := deadline.Add(-voicewire.ParkLimit).UTC()
 		preview := workflow.PreviewInput{Graph: graph, ExpectedDigest: digest,
 			VoiceReceivedAt: &at, VoiceEffects: effectsEnabled, VoiceOutcomes: outcomes}
-		result := workflow.Preview(ctx, preview)
+		result := evaluate(ctx, preview)
 		if result.Status == workflow.CallbackPlanned {
 			if !callbackEnabled || proof == nil || result.CallbackQueueID != b.queue {
 				return true, saveWorkflowRun(ctx, tx, b, call, status, result.Trace)
@@ -79,7 +98,7 @@ func routePublishedVoice(ctx context.Context, tx *sql.Tx, b binding, call string
 				return true, saveWorkflowRun(ctx, tx, b, call, "callback_queued", result.Trace)
 			}
 			preview.CallbackFailed = true
-			result = workflow.Preview(ctx, preview)
+			result = evaluate(ctx, preview)
 		}
 		if result.Trace != nil {
 			trace = result.Trace

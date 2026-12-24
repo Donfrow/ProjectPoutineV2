@@ -146,6 +146,17 @@ ALTER TABLE v2_voice.media_attempts ADD COLUMN IF NOT EXISTS end_request_id uuid
 ALTER TABLE v2_voice.media_attempts ADD COLUMN IF NOT EXISTS end_requested_at timestamptz;
 ALTER TABLE v2_voice.media_attempts ADD COLUMN IF NOT EXISTS end_source_revision bigint;
 ALTER TABLE v2_voice.media_attempts ADD COLUMN IF NOT EXISTS end_dispatched_at timestamptz;
+-- BEGIN resolution survey v1
+ALTER TABLE v2_voice.bindings ADD COLUMN IF NOT EXISTS survey_reviewer uuid;
+ALTER TABLE v2_voice.media_attempts ADD COLUMN IF NOT EXISTS survey_consent boolean NOT NULL DEFAULT false;
+ALTER TABLE v2_voice.media_attempts ADD COLUMN IF NOT EXISTS survey_version smallint CHECK (survey_version IS NULL OR (survey_version=1 AND survey_consent AND end_dispatched_at IS NOT NULL));
+ALTER TABLE v2_voice.media_attempts ADD COLUMN IF NOT EXISTS survey_result text CHECK (survey_result IS NULL OR (survey_version IS NOT NULL AND survey_result IN ('1','2','timeout','abandoned','failed')));
+ALTER TABLE v2_voice.media_attempts ADD COLUMN IF NOT EXISTS survey_finished_at timestamptz;
+ALTER TABLE v2_voice.media_attempts ADD COLUMN IF NOT EXISTS survey_reviewed_by uuid;
+ALTER TABLE v2_voice.media_attempts ADD COLUMN IF NOT EXISTS survey_reviewed_at timestamptz;
+CREATE INDEX IF NOT EXISTS survey_pending_expiry ON v2_voice.media_attempts (tenant_id,binding,end_dispatched_at) WHERE survey_version=1 AND survey_result IS NULL;
+CREATE INDEX IF NOT EXISTS survey_results_by_queue ON v2_voice.media_attempts (tenant_id,binding,survey_finished_at DESC) WHERE survey_result IS NOT NULL;
+-- END resolution survey v1
 ALTER TABLE v2_voice.media_attempts DROP CONSTRAINT IF EXISTS end_intent_fields;
 ALTER TABLE v2_voice.media_attempts ADD CONSTRAINT end_intent_fields CHECK (
     (end_request_id IS NULL AND end_requested_at IS NULL AND end_source_revision IS NULL AND end_dispatched_at IS NULL)
@@ -251,6 +262,9 @@ CREATE TABLE IF NOT EXISTS v2_voice.workflow_bindings (
 ALTER TABLE v2_voice.workflow_bindings ADD COLUMN IF NOT EXISTS effects_enabled boolean NOT NULL DEFAULT false;
 ALTER TABLE v2_voice.workflow_bindings ADD COLUMN IF NOT EXISTS voicemail_enabled boolean NOT NULL DEFAULT false;
 ALTER TABLE v2_voice.workflow_bindings ADD COLUMN IF NOT EXISTS callback_enabled boolean NOT NULL DEFAULT false;
+-- Fixed local fixture identity. Zone settings belong to the operator, never to workflow text.
+ALTER TABLE v2_voice.workflow_bindings ADD COLUMN IF NOT EXISTS booking_business_zone text NOT NULL DEFAULT 'UTC';
+ALTER TABLE v2_voice.workflow_bindings ADD COLUMN IF NOT EXISTS booking_customer_zone text;
 ALTER TABLE v2_voice.workflow_bindings DROP CONSTRAINT IF EXISTS workflow_callback_binding;
 ALTER TABLE v2_voice.workflow_bindings ADD CONSTRAINT workflow_callback_binding
     CHECK (NOT callback_enabled OR (effects_enabled AND NOT voicemail_enabled));
@@ -357,6 +371,34 @@ CREATE TABLE IF NOT EXISTS v2_voice.callback_requests (
 );
 ALTER TABLE v2_voice.callback_requests ADD COLUMN IF NOT EXISTS inbound_ended_at timestamptz
     CONSTRAINT callback_inbound_terminal_time CHECK (inbound_ended_at>=confirmed_at);
+ALTER TABLE v2_voice.callback_requests ADD COLUMN IF NOT EXISTS booked_for timestamptz;
+ALTER TABLE v2_voice.callback_requests ADD COLUMN IF NOT EXISTS booking_admitted_at timestamptz;
+ALTER TABLE v2_voice.callback_requests ADD COLUMN IF NOT EXISTS booking_cancelled_at timestamptz;
+ALTER TABLE v2_voice.callback_requests DROP CONSTRAINT IF EXISTS booking_receipt;
+ALTER TABLE v2_voice.callback_requests ADD CONSTRAINT booking_receipt CHECK (
+    (booked_for IS NULL OR (isfinite(booked_for) AND booked_for>=confirmed_at))
+    AND (booking_admitted_at IS NULL OR (booked_for IS NOT NULL AND inbound_ended_at IS NOT NULL
+        AND booking_admitted_at>=booked_for AND booking_cancelled_at IS NULL))
+    AND (booking_cancelled_at IS NULL OR (booked_for IS NOT NULL AND booking_cancelled_at<booked_for)));
+CREATE INDEX IF NOT EXISTS callback_bookings_due ON v2_voice.callback_requests(tenant_id,booked_for,id)
+    WHERE booked_for IS NOT NULL AND booking_admitted_at IS NULL AND booking_cancelled_at IS NULL;
+CREATE OR REPLACE FUNCTION v2_voice.guard_booking_receipt() RETURNS trigger LANGUAGE plpgsql
+SET search_path=pg_catalog AS $$
+BEGIN
+    IF TG_OP='INSERT' THEN
+        IF NEW.booking_admitted_at IS NOT NULL OR NEW.booking_cancelled_at IS NOT NULL THEN
+            RAISE EXCEPTION 'booking must start pending';
+        END IF;
+    ELSIF OLD.booking_admitted_at IS NOT NULL OR OLD.booking_cancelled_at IS NOT NULL
+        OR NEW.booked_for IS DISTINCT FROM OLD.booked_for
+        OR NEW.booking_admitted_at > clock_timestamp() OR NEW.booking_cancelled_at > clock_timestamp() THEN
+        RAISE EXCEPTION 'booking receipt conflict';
+    END IF;
+    RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS guard_booking_receipt ON v2_voice.callback_requests;
+CREATE TRIGGER guard_booking_receipt BEFORE INSERT OR UPDATE OF booked_for,booking_admitted_at,booking_cancelled_at
+    ON v2_voice.callback_requests FOR EACH ROW EXECUTE FUNCTION v2_voice.guard_booking_receipt();
 ALTER TABLE v2_voice.callback_requests ENABLE ROW LEVEL SECURITY;
 ALTER TABLE v2_voice.callback_requests FORCE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS tenant_scope ON v2_voice.callback_requests;
@@ -366,6 +408,7 @@ CREATE POLICY tenant_scope ON v2_voice.callback_requests TO v2_routing
 REVOKE ALL ON v2_voice.callback_requests FROM PUBLIC;
 GRANT SELECT, INSERT ON v2_voice.callback_requests TO v2_routing;
 GRANT UPDATE (release_claimed_at,variables_saved,inbound_ended_at) ON v2_voice.callback_requests TO v2_routing;
+GRANT UPDATE (booking_admitted_at,booking_cancelled_at) ON v2_voice.callback_requests TO v2_routing;
 
 CREATE TABLE IF NOT EXISTS v2_voice.callback_reservations (
     tenant_id uuid NOT NULL,
@@ -903,3 +946,66 @@ GRANT EXECUTE ON FUNCTION v2_voice.guard_enqueue() TO v2_routing;
 DROP TRIGGER IF EXISTS guard_voice_enqueue ON v2_routing.interactions;
 CREATE TRIGGER guard_voice_enqueue BEFORE INSERT OR UPDATE OF external_id, queue_id, voice_deadline
     ON v2_routing.interactions FOR EACH ROW EXECUTE FUNCTION v2_voice.guard_enqueue();
+
+-- Connected-call media. One grant per original queue, one segment per attempt.
+ALTER TABLE v2_voice.media_attempts ADD COLUMN IF NOT EXISTS recording_consent_at timestamptz;
+ALTER TABLE v2_voice.media_attempts ADD COLUMN IF NOT EXISTS recording_interaction uuid;
+ALTER TABLE v2_voice.media_attempts ADD COLUMN IF NOT EXISTS recording_queue uuid;
+ALTER TABLE v2_voice.media_attempts ADD COLUMN IF NOT EXISTS recording_rev bigint NOT NULL DEFAULT 0;
+ALTER TABLE v2_voice.media_attempts ADD COLUMN IF NOT EXISTS recording_mode text CHECK (recording_mode IN ('recording','paused','revoked'));
+ALTER TABLE v2_voice.media_attempts ADD COLUMN IF NOT EXISTS recording_state text CHECK (recording_state IN ('recording','paused','failed','final'));
+ALTER TABLE v2_voice.media_attempts ADD COLUMN IF NOT EXISTS recording_sealed bytea;
+ALTER TABLE v2_voice.media_attempts ADD COLUMN IF NOT EXISTS recording_digest bytea;
+CREATE TABLE IF NOT EXISTS v2_voice.recording_grants(
+ tenant_id uuid NOT NULL,reviewer_id uuid NOT NULL,queue_id uuid NOT NULL,
+ PRIMARY KEY (tenant_id,reviewer_id,queue_id),
+ FOREIGN KEY (tenant_id,reviewer_id) REFERENCES v2_identity.users(tenant_id,id),
+ FOREIGN KEY (tenant_id,queue_id) REFERENCES v2_routing.queues(tenant_id,id)
+);
+CREATE TABLE IF NOT EXISTS v2_voice.recording_log(
+ tenant_id uuid NOT NULL,actor_id uuid NOT NULL,subject_id uuid NOT NULL,
+ event text NOT NULL,at timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+DO $recording$
+DECLARE t text;
+BEGIN
+ FOREACH t IN ARRAY ARRAY['recording_grants','recording_log'] LOOP
+ EXECUTE format('ALTER TABLE v2_voice.%I ENABLE ROW LEVEL SECURITY',t);
+ EXECUTE format('ALTER TABLE v2_voice.%I FORCE ROW LEVEL SECURITY',t);
+ EXECUTE format('DROP POLICY IF EXISTS tenant_scope ON v2_voice.%I',t);
+ EXECUTE format('CREATE POLICY tenant_scope ON v2_voice.%I TO v2_routing USING (tenant_id=nullif(current_setting(''app.current_tenant'',true),'''')::uuid) WITH CHECK (tenant_id=nullif(current_setting(''app.current_tenant'',true),'''')::uuid)',t);
+ END LOOP;
+END
+$recording$;
+GRANT SELECT,INSERT,DELETE ON v2_voice.recording_grants TO v2_routing;
+GRANT SELECT,INSERT ON v2_voice.recording_log TO v2_routing;
+
+-- One local synthetic recipient per finalized archive. A lost permit is
+-- permanently fenced, including after observation and process replacement.
+CREATE TABLE IF NOT EXISTS v2_voice.voicemail_returns (
+ tenant_id uuid NOT NULL,
+ asset uuid NOT NULL,
+ binding uuid NOT NULL,
+ observation uuid NOT NULL,
+ attempt uuid NOT NULL DEFAULT gen_random_uuid() UNIQUE,
+ recipient_leg uuid NOT NULL DEFAULT gen_random_uuid() UNIQUE,
+ agent uuid NOT NULL,
+ revision bigint NOT NULL,
+ fingerprint bytea NOT NULL CHECK (octet_length(fingerprint)=32),
+ station_digest text NOT NULL CHECK (station_digest ~ '^[a-f0-9]{64}$'),
+ station uuid UNIQUE,
+ state text NOT NULL CHECK (state IN ('requested','dialing','waiting','joining','connected','no_answer','unknown','drained')),
+ requested_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+ deadline timestamptz NOT NULL DEFAULT clock_timestamp()+interval '5 seconds',
+ PRIMARY KEY (tenant_id,asset),
+ UNIQUE(tenant_id,binding,station_digest),
+ FOREIGN KEY (tenant_id,asset) REFERENCES v2_voice.voicemail_assets(tenant_id,id),
+ FOREIGN KEY (tenant_id,binding,observation) REFERENCES v2_voice.observations(tenant_id,binding,id)
+);
+ALTER TABLE v2_voice.voicemail_returns ENABLE ROW LEVEL SECURITY;
+ALTER TABLE v2_voice.voicemail_returns FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS tenant_scope ON v2_voice.voicemail_returns;
+CREATE POLICY tenant_scope ON v2_voice.voicemail_returns TO v2_routing
+ USING (tenant_id=nullif(current_setting('app.current_tenant',true),'')::uuid)
+ WITH CHECK (tenant_id=nullif(current_setting('app.current_tenant',true),'')::uuid);
+GRANT SELECT, INSERT, UPDATE(state,station,deadline) ON v2_voice.voicemail_returns TO v2_routing;

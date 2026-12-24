@@ -1,0 +1,89 @@
+{
+  "milestones": [
+    "3.36",
+    "3.37",
+    "3.38"
+  ],
+  "scope": "Local synthetic qualification only, disposable PostgreSQL and mocked browser fixtures",
+  "proposal": {
+    "version": 1,
+    "iteration": 1,
+    "score": 85,
+    "security": 22,
+    "scale": 16,
+    "architecture": 21,
+    "ux": 13,
+    "functionality": 13
+  },
+  "qa": {
+    "logSHA256": "012dcd433f9e9511d9f840b82662a0950190315e483d9004b3d2586865bf1133",
+    "binaries": {
+      "internal/routing": "cb3a4a2d48b532656ff7947bd80a6b873ee3343969c61782c65b8a1d10bcfa0e",
+      "internal/voice": "fe607766cdcf52837b6e1bf9da5bc486879224b13da4b042547d460094b2f73b",
+      "cmd/platform": "ab5a995decfaf9197a8048221fe52287baddd8089b2bf8233035394e9b9153ea",
+      "cmd/callbackalerts": "6e53a31b9bf852c6f21335d4e150d045870dcc22efb3f8a8cd92dbcfd9ed65d7"
+    },
+    "image": "postgres@sha256:f1c3376c26f2609ab9f29f71f824103fe2fcd8ee0346485cb6122a4f93df6f94",
+    "schemaSHA256": "b2e1aea37a0cb387d1464b0a4b78cc21068f61c695a82b415a22ba4c6f09614f",
+    "removedContainer": "e40f632dc181b936725d49de8e75fcacb71228c4cbbc4442fd593cac181c8848",
+    "passes": [
+      "TestCallbackNextAlertsPostgres",
+      "TestCallbackNextBookingsPostgres",
+      "TestCallbackNextBookingsPostgres/cancel",
+      "TestCallbackNextBookingsPostgres/missing_terminal",
+      "TestCallbackNextBookingsPostgres/disabled",
+      "TestCallbackNextBookingsPostgres/concurrent_recovery",
+      "TestCallbackNextBookingsPostgres/due_on_Next",
+      "TestCallbackOffersPostgres",
+      "TestCallbackOffersPostgres/postgres",
+      "TestCallbackOffersPostgres/postgres/default_disabled",
+      "TestCallbackOffersPostgres/postgres/missing_inbound_proof",
+      "TestCallbackOffersPostgres/postgres/wrong_terminal_lineage",
+      "TestCallbackOffersPostgres/postgres/pruned_inbound",
+      "TestCallbackOffersPostgres/postgres/callback_ranks_first",
+      "TestCallbackOffersPostgres/postgres/ordinary_ranks_first",
+      "TestCallbackOffersPostgres/postgres/expiry",
+      "TestCallbackOffersPostgres/postgres/binding_withdrawal",
+      "TestCallbackOffersPostgres/postgres/membership_withdrawal",
+      "TestCallbackOffersPostgres/candidate",
+      "TestCallbackOffersPostgres/candidate/default_disabled",
+      "TestCallbackOffersPostgres/candidate/missing_inbound_proof",
+      "TestCallbackOffersPostgres/candidate/wrong_terminal_lineage",
+      "TestCallbackOffersPostgres/candidate/pruned_inbound",
+      "TestCallbackOffersPostgres/candidate/callback_ranks_first",
+      "TestCallbackOffersPostgres/candidate/ordinary_ranks_first",
+      "TestCallbackOffersPostgres/candidate/expiry",
+      "TestCallbackOffersPostgres/candidate/binding_withdrawal",
+      "TestCallbackOffersPostgres/candidate/membership_withdrawal",
+      "TestCallbackNextPositionPostgres",
+      "TestCallbackNextBookingVoicePostgres",
+      "TestCallbackNextBookingVoicePostgres/booked",
+      "TestCallbackNextBookingVoicePostgres/past_booking",
+      "TestCallbackNextBookingVoicePostgres/confirmed",
+      "TestCallbackNextBookingAdminHTTP",
+      "TestCallbackNextBookingAdminHTTP/digital_alert_publication",
+      "TestCallbackNextPositionHTTP",
+      "TestCallbackNextAlertCLI"
+    ],
+    "skips": 0,
+    "failures": 0,
+    "observations": [
+      "callback_alert_integration_test.go:138: raising an unfired threshold from 3 to 4 did not alert at position 4",
+      "callback_alert_integration_test.go:217: killed worker after mark, expired lease and observed no replay",
+      "callback_alert_integration_test.go:252: only manual resume opened another episode, independent wait delta survived denied secure write"
+    ],
+    "otherPassed": [
+      "go test -count=1 ./cmd/... ./internal/... ./deploy/...",
+      "go vet ./cmd/... ./internal/... ./deploy/...",
+      "Test-CallbackAdminChrome.cjs (390px)",
+      "Test-PositionChrome.cjs (390px)"
+    ]
+  },
+  "installedInventorySHA256": "554e18bbeab02b8e6d5d8aecae6d93bc101c1815ffc4f2a38ada9c5bffdf23eb",
+  "excluded": [
+    "Installed schema upgrade and workload deployment",
+    "Hosted capacity",
+    "Provider delivery and IVR speech",
+    "Exactly-once execution after a committed alert mark"
+  ]
+}

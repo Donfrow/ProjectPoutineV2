@@ -52,7 +52,15 @@ func (app *application) configureCallbackPhysicalOwner(ctx context.Context) erro
 	return nil
 }
 
+func (app *application) privateCallbackFor(tenant string) bool {
+	link := app.callbackBrowserLink
+	return link != nil && link.privateClaim != ([32]byte{}) && tenant != "" && link.tenant == tenant
+}
+
 func (app *application) callbackPhysicalCompletionAvailable(tenant string) bool {
+	if link := app.callbackBrowserLink; link != nil && link.privateClaim != ([32]byte{}) && !app.privateCallbackFor(tenant) {
+		return false
+	}
 	return !app.system && app.callbackPhysicalCompletionEnabled && app.routingDB != nil &&
 		(app.callbackPhysicalOwner == nil || app.callbackPhysicalOwner.tenant == tenant)
 }

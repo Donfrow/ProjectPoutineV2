@@ -19,6 +19,7 @@ const noContent = 204
 const setupLeasePeriod = 500 * time.Millisecond
 
 type browserPeer struct {
+	private   bool
 	pc        *webrtc.PeerConnection
 	sender    *webrtc.RTPSender
 	output    chan rtp.Packet
@@ -74,7 +75,7 @@ func (peer *browserPeer) close() {
 }
 
 func (peer *browserPeer) ready() bool {
-	return verifiedTCPPair(peer.pc, peer.sender)
+	return pairReason(peer.pc, peer.sender, peer.private) == "verified"
 }
 
 func serveAttempt(ctx context.Context, api *webrtc.API, ingress *ingressClient, binding string, offer voicewire.BrowserOffer) {
@@ -148,6 +149,10 @@ func serveAttempt(ctx context.Context, api *webrtc.API, ingress *ingressClient, 
 }
 
 func negotiate(ctx context.Context, pc *webrtc.PeerConnection, offer string) string {
+	return negotiateStation(ctx, pc, offer, false)
+}
+
+func negotiateStation(ctx context.Context, pc *webrtc.PeerConnection, offer string, private bool) string {
 	if err := pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeOffer, SDP: offer}); err != nil {
 		log.Print("browser_media reason=pion_offer_rejected")
 		return ""
@@ -167,7 +172,7 @@ func negotiate(ctx context.Context, pc *webrtc.PeerConnection, offer string) str
 		log.Print("browser_media reason=offer_deadline")
 		return ""
 	}
-	result := passiveAnswer(pc.LocalDescription().SDP)
+	result := stationAnswer(pc.LocalDescription().SDP, private)
 	if result == "" {
 		log.Print("browser_media reason=answer_shape_rejected")
 	}
@@ -175,6 +180,10 @@ func negotiate(ctx context.Context, pc *webrtc.PeerConnection, offer string) str
 }
 
 func passiveAnswer(sdp string) string {
+	return stationAnswer(sdp, false)
+}
+
+func stationAnswer(sdp string, private bool) string {
 	kept := make([]string, 0, 64)
 	for _, line := range strings.Split(sdp, "\r\n") {
 		if strings.HasPrefix(line, "a=candidate:") {
@@ -191,7 +200,7 @@ func passiveAnswer(sdp string) string {
 		kept = append(kept, line)
 	}
 	result := strings.Join(kept, "\r\n")
-	if !voicewire.BrowserSDP(result, true) {
+	if (private && !voicewire.PrivateBrowserAnswer(result)) || (!private && !voicewire.BrowserSDP(result, true)) {
 		return ""
 	}
 	return result
@@ -244,6 +253,14 @@ func verifiedTCPPair(pc *webrtc.PeerConnection, sender *webrtc.RTPSender) bool {
 }
 
 func tcpPairReason(pc *webrtc.PeerConnection, sender *webrtc.RTPSender) string {
+	return pairReason(pc, sender, false)
+}
+
+func pairReason(pc *webrtc.PeerConnection, sender *webrtc.RTPSender, private bool) string {
+	port := uint16(mediaPort)
+	if private {
+		port = voicewire.PrivateBrowserPort
+	}
 	if state := pc.ConnectionState(); state != webrtc.PeerConnectionStateConnected {
 		return state.String()
 	}
@@ -255,7 +272,7 @@ func tcpPairReason(pc *webrtc.PeerConnection, sender *webrtc.RTPSender) string {
 		return "selected_pair_unavailable"
 	}
 	if pair.Local.Protocol != webrtc.ICEProtocolTCP || pair.Local.Typ != webrtc.ICECandidateTypeHost ||
-		pair.Local.Address != "127.0.0.1" || pair.Local.Port != mediaPort || pair.Local.TCPType != "passive" {
+		pair.Local.Address != "127.0.0.1" || pair.Local.Port != port || pair.Local.TCPType != "passive" {
 		return "local_pair_unexpected"
 	}
 	if pair.Remote.Protocol != webrtc.ICEProtocolTCP || !net.ParseIP(pair.Remote.Address).IsLoopback() {

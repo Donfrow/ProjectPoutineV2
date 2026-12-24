@@ -31,6 +31,21 @@ type Store struct {
 
 func New(db *sql.DB) *Store { return &Store{db: db} }
 
+// ActiveTenant checks an operator-provisioned background binding without
+// granting the connector a user session or listing other tenants.
+func (s *Store) ActiveTenant(ctx context.Context, tenant string) bool {
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return false
+	}
+	defer tx.Rollback()
+	if setTenant(ctx, tx, tenant) != nil {
+		return false
+	}
+	var active bool
+	return tx.QueryRowContext(ctx, "SELECT active FROM v2_identity.tenants WHERE id=$1", tenant).Scan(&active) == nil && active
+}
+
 type Tenant struct {
 	ID   string `json:"id"`
 	Slug string `json:"slug"`
@@ -105,6 +120,12 @@ func setTenant(ctx context.Context, tx *sql.Tx, tenant string) error {
 }
 
 func (s *Store) CreateTenant(ctx context.Context, input TenantInput, key []byte) (Tenant, error) {
+	return s.CreateTenantWithAudit(ctx, input, key, nil)
+}
+
+// CreateTenantWithAudit runs the operator's audit insert in the same transaction
+// as the initial tenant and account. Idempotent retries do not add another entry.
+func (s *Store) CreateTenantWithAudit(ctx context.Context, input TenantInput, key []byte, audit func(*sql.Tx, Tenant) error) (Tenant, error) {
 	input.Slug = Normalize(input.Slug)
 	input.Name = strings.TrimSpace(input.Name)
 	account := AccountInput{Email: input.Email, DisplayName: input.DisplayName, Password: input.Password}
@@ -153,6 +174,11 @@ func (s *Store) CreateTenant(ctx context.Context, input TenantInput, key []byte)
 		VALUES ($1,$2,$3,'admin',$4,$5)`, t.ID, input.Email, input.DisplayName, salt, hash)
 	if err != nil {
 		return Tenant{}, err
+	}
+	if audit != nil {
+		if err := audit(tx, t); err != nil {
+			return Tenant{}, err
+		}
 	}
 	return t, tx.Commit()
 }
@@ -316,8 +342,22 @@ func (s *Store) Login(ctx context.Context, slug, email, password string) (Sessio
 	}
 	token := session.TenantID + "." + base64.RawURLEncoding.EncodeToString(secret)
 	tokenHash := sha256.Sum256([]byte(token))
+	// A lifecycle change may have committed during password verification.
+	// Share the Router's tenant fence only for the final issuance.
+	if _, err = tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtextextended(($1::uuid)::text,963634))", session.TenantID); err != nil {
+		return Session{}, "", err
+	}
+	var current bool
+	if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM v2_identity.tenants t JOIN v2_identity.users u ON u.tenant_id=t.id
+	 WHERE t.id=$1 AND t.active AND u.id=$2 AND u.active AND u.role=$3 AND u.password_hash=$4)`, session.TenantID, session.UserID, session.Role, expected).Scan(&current); err != nil {
+		return Session{}, "", err
+	}
+	if !current {
+		return Session{}, "", ErrLogin
+	}
 	// Clear expired sessions from this tenant in the same scoped transaction.
-	if _, err := tx.ExecContext(ctx, `DELETE FROM v2_identity.sessions WHERE tenant_id=$1 AND expires_at<=clock_timestamp()`, session.TenantID); err != nil {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM v2_identity.sessions WHERE tenant_id=$1 AND token_hash IN
+		(SELECT token_hash FROM v2_identity.sessions WHERE tenant_id=$1 AND expires_at<=clock_timestamp() ORDER BY expires_at,token_hash LIMIT 100)`, session.TenantID); err != nil {
 		return Session{}, "", err
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO v2_identity.sessions (tenant_id,token_hash,user_id,expires_at)

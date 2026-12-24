@@ -1,9 +1,42 @@
 # ProjectPoutine — Build Specification (for building the system from scratch)
 
+**FreeSWITCH is the native voice infrastructure for ProjectPoutine V2.** Verify the running switch, its station topology and each feature separately. A stale pod identity or missing station launcher calls for requalification. Local voice tests use FreeSWITCH without an external carrier. [FreeSWITCH qualification and station recovery](../deploy/local/FreeSwitch.md).
+
 **Audience:** an AI (or a team) that will build this platform from nothing. **Read `AI_BUILD_GUIDE.md`
 first** (operating rules, glossary, which sections to load at each stage, default decisions), then
 `SYSTEM_OVERVIEW.md` (what the system is and why it is shaped this way). **This** document says what must be
 true of a correct build, in what order to build it, and which mistakes to avoid.
+
+## Production implementation standard
+
+**Build every feature and infrastructure change for production from the first implementation.** This applies to all V2 work, including local Docker deployments, upgrades, repairs, automation and recovery. Keep the implementation when moving to a hosted site. Earlier references to pilots, previews and synthetic trials describe the evidence available at the time. They do not set the standard for new work.
+
+1. **Use one product implementation.** Run the same service entry points, APIs, authorization rules, migrations, queues and failure handling locally and in production. Promote the same versioned images through environments. Keep hostnames, certificates, credentials, providers, replica counts and resource sizes in deployment configuration. Document any difference that changes behavior or limits what a local test proves.
+2. **Make installation repeatable.** Check in deployment definitions, migrations, configuration validation and upgrade and recovery procedures. A replacement container must recover from durable state without a developer manually rebuilding the service, reseeding business data or running a test script. Use supported administrative workflows for provisioning and revocation.
+3. **Operate the service continuously.** Supervise recurring workers, persist pending work and protect against duplicate effects after restart. Provide health checks, actionable diagnostics, access controls and a way to drain or recover safely. Rotate credentials without losing business state. Keep tenant data and permissions isolated.
+4. **Keep test substitutes at the boundary.** Disposable databases, synthetic tenants and simulated providers are appropriate for isolated tests. Exercise the shipped code through its normal interfaces. Do not build a second delivery path, hard-code a test destination, or depend on one-use credentials or manual database edits for routine operation. When an external dependency is missing, keep that integration safely disabled and record the remaining work.
+5. **Prove the installed outcome.** Verify the normal user or operator workflow, repeat it with new work, replace the relevant process or container, then verify recovery and continued operation. For operations with external effects, also test interrupted acknowledgments and reconciliation. Record evidence separately for implementation, installation, local operation and live production verification. A successful simulation, dry run or inactive installation alone cannot close an operational feature.
+
+## Milestone completion criteria
+
+**A milestone is complete only when it delivers meaningful, independently usable functionality and all four delivery steps have passed.** Identify who can use the capability, what they can accomplish through a supported entry point, and how to verify the outcome without waiting for a later milestone.
+
+1. **Implementation** delivers the working capability and its required dependencies.
+2. **Automated testing** passes for the intended workflow, relevant failure cases and regressions.
+3. **Deployment** installs the tested version in the intended target environment. Record the environment and deployed version.
+4. **Post-deployment verification** exercises the capability through its supported entry point in that environment and confirms the expected outcome. Service health alone cannot establish functionality.
+
+Link evidence for each step in the implementation plan and handoff. If any step is missing, blocked or unsuccessful, keep the milestone open and state what remains. Count each independently usable capability once. Supporting tasks, tests, documentation, deployment steps and acceptance checks belong to that capability and earn no separate milestone credit.
+
+## Local workbench contract
+
+**December 22, 2026 · Local acceptance for 3.36–3.58.** The new synthetic workbench runs release 9e629fc90481 on desktop-linux. The serving Kubernetes tenant and 3.124 lab are unchanged. [Workbench commands and limits](../deploy/local/Workbench.md) · [Release and independent QA](evidence/closure-3.36-3.58/qualification.json).
+
+Keep synthetic role selection inside the offline operator installation. Recheck current identity, queue membership and grants on scoped reads. Reject stale revisions and preserve completed effects across tenant replacement. Use synthetic IDs only. The workbench covers scheduling and position reads without dialing, synthetic evidence and review, messaging fixtures and Agent actions. Keep native acceptance separate.
+
+## Local synthetic connector contract
+
+The [3.124 operator interface](../deploy/local/ConnectorLab.md) supports signed synthetic intake, task handling and receipt-based email reconciliation across tenant process replacement. The connectorlab build confines its control routes and assigned-agent reply lookup to the isolated service. The ordinary Platform build excludes them.
 
 **This document set is self-contained.** The specification and its appendices define the rebuild requirements. The overview explains scope and AUDIT_REPORT.md records source evidence. Resolve any conflict in the normative requirements before implementation. Apply the tighter authorization or durability rule while that conflict is open. Where a
 detail is not specified (exact wire formats, table schemas, UI layouts), **you design it** to satisfy the stated
@@ -20,6 +53,8 @@ requirements, record the choice in a decision log (see the guide), and keep it c
 - **Exact detail is yours to design.** This document does not give every REST route, event payload or table
   schema. Define them as you build, following the conventions here (tenant-scoped subjects, lowerCamelCase
   JSON, immutable ids, and so on), and keep a single contract catalogue so services agree.
+
+  The [local recovery operator contract](../deploy/local/Vault.md#operator-contract) defines the 3.94–3.123 offline package entry points, prerequisites, checkpoint selection and failure handling. It adds no serving API or provider binding.
 - **Starting defaults** quoted below (timeouts, retention, TTLs, limits) are sensible starting values, not
   contractual numbers; make each one configurable.
 - **Appendices.** The complete catalogues (permissions, settings, limits, workflow steps, expression language, system variables, events, jobs, pages, widgets) and the complete rules for the larger capabilities are in Appendices A–I (§24). An appendix requirement is as binding as one in this file; load the appendix sections for the stage you are building (guide §4).
@@ -54,6 +89,10 @@ requirements, record the choice in a decision log (see the guide), and keep it c
 ---
 
 ## 1. Product scope and delivery tiers
+
+**Standalone implementation responsibility applies to every tier.** The team delivering a feature owns the software, workers, configuration, deployment, diagnostics and recovery needed to run it. Supply installation and verification for required dependencies, including third-party software. Operators supply host resources, site-specific values and optional external accounts or credentials. The product supplies the integration. Follow the [infrastructure requirements](INFRASTRUCTURE_REQUIREMENTS.md) and record any missing implementation as open engineering work.
+
+The [standalone recovery command](../deploy/local/StateBackup.md) shares a Linux directory lock with the tenant Platform. It operates offline on a private connector and Agent tools volume, reads the key through standard input and publishes only to fresh destinations. The operator supplies the checkpoint matching SQL and configuration. Starting workers requires separate access and effect reconciliation.
 
 A multi-tenant CCaaS: customers contact a tenant on a channel; the platform normalizes the contact into a
 **Task**, optionally runs a tenant-authored **workflow** on it, and **routes** it to an **agent**; people

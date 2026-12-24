@@ -4,6 +4,9 @@ param(
     [switch] $Media,
     [switch] $Observe,
     [switch] $Admission,
+    [switch] $Callback335Baseline,
+    [switch] $CurrentFreeSwitchQualification,
+    [switch] $SurveyPromptQualification,
     [switch] $TransferQualification,
     [switch] $HoldQualification,
     [switch] $VoicemailQualification,
@@ -13,6 +16,7 @@ param(
     [switch] $CallbackCurrentCatalog,
     [switch] $CallbackCompositionCandidate,
     [switch] $CallbackCompositionInstalled,
+    [guid] $CompositionPostgresPodUID,
     [ValidatePattern('\A(?-i:(?:332dec13ae|332dec13bf|332dec13c0|332dec13d1|332dec13e2|332dec13f3|332dec13f4|332dec13f5|332dec13f6|332dec13f7|332dec13f8|332dec13f9|332dec13fa|332dec13fb|332dec13fc|332dec13fd|332dec13fe|332dec13ff))\z')][string] $CompositionReplacementScope,
     [ValidatePattern('\A(?-i:(?!00000000-0000-0000-0000-000000000000\z)[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\z')][string] $CompositionVoicePodUID,
     [ValidatePattern('\A(?-i:[a-f0-9]{10})\z')][string] $CompositionDeliveryScope,
@@ -106,6 +110,15 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+if ($CurrentFreeSwitchQualification) {
+    $allowed = 'ExpectedDigest','SecurePauseQualification','CurrentFreeSwitchQualification','QualificationImageDigest','SurveyPromptQualification'
+    if (!$SecurePauseQualification -or @($PSBoundParameters.Keys | Where-Object { $_ -notin $allowed }).Count -or
+        $ExpectedDigest -cne 'sha256:3c2bade5cdc7de446867d7822e0a9d36528fc284ad46045075acd25c96e73d74' -or
+        $QualificationImageDigest -cne 'sha256:879d3dff640cdec00ed9527407aac9815f521b5e81586dcb6d17f9df515ad9d4') {
+        throw 'Current FreeSWITCH qualification accepts only Secure Pause with the commissioned switch and disposable image.'
+    }
+}
+if ($SurveyPromptQualification -and !$CurrentFreeSwitchQualification) { throw 'Survey testing requires the isolated pinned FreeSWITCH qualification.' }
 $qualificationModes = @($TransferQualification,$HoldQualification,$VoicemailQualification,$TimedIVRQualification,$SecurePauseQualification,$CallbackQualification) | Where-Object { $_ }
 if (@($qualificationModes).Count -gt 1 -or ($qualificationModes -and $RestartVoice)) {
     throw 'Select one disposable qualification and run it separately from a live voice restart.'
@@ -172,6 +185,11 @@ if ($CallbackCompositionCandidate -and (
 }
 $compositionSelectors = @('CompositionReplacementScope','CompositionVoicePodUID','CompositionDeliveryScope','CompositionBinding')
 $compositionSelection = @($PSBoundParameters.Keys | Where-Object { $_ -in $compositionSelectors })
+$replacementPostgresPinned = $PSBoundParameters.ContainsKey('CompositionPostgresPodUID')
+if ($replacementPostgresPinned -and (!$CallbackCompositionInstalled -or $compositionSelection.Count -ne 4 -or
+    $CompositionPostgresPodUID -eq [Guid]::Empty)) {
+    throw 'A replacement PostgreSQL pod pin requires the exact installed composition scope.'
+}
 $installedCompositionDigest = 'sha256:ac21172f6d7681c26734f5d51ac511f62dbc7e4abf8a716cd5425a2e07622481'
 $diagnosticComposition = $null
 if ($CompositionReplacementScope -cin @('332dec13e2','332dec13f3','332dec13f4','332dec13f5','332dec13f6','332dec13f7','332dec13f8','332dec13f9','332dec13fa','332dec13fb','332dec13fc','332dec13fd','332dec13fe','332dec13ff')) {
@@ -221,11 +239,21 @@ if ($CallbackCompositionInstalled -and (
     $QualificationImageDigest -cne $ExpectedDigest -or
     @($PSBoundParameters.Keys | Where-Object {
         $_ -notin (@('CallbackQualification','CallbackCompositionInstalled','ExpectedDigest','QualificationImageDigest',
-            'ProtectedStationSipConfigScope','ProtectedStationSipNative') + $compositionSelectors)
+            'ProtectedStationSipConfigScope','ProtectedStationSipNative','CompositionPostgresPodUID') + $compositionSelectors)
     }).Count)) {
     throw 'Installed composition qualification requires the exact rolled-out and fixture digest with the ordinary disposable callback fixture.'
 }
-$protectedStationStandby = $CallbackCurrentCatalog -or $CallbackCompositionCandidate -or $CallbackCompositionInstalled
+$protectedStationStandby = $CallbackCurrentCatalog -or $CallbackCompositionCandidate -or $CallbackCompositionInstalled -or $Callback335Baseline -or $CurrentFreeSwitchQualification
+if ($CurrentFreeSwitchQualification) {
+    . (Join-Path $PSScriptRoot '../local/CallbackStationProtectedSipConfig.ps1')
+}
+if ($Callback335Baseline) {
+    if ($RestartVoice -or $Admission -or $CallbackCurrentCatalog -or $CallbackCompositionCandidate -or $CallbackCompositionInstalled -or
+        $ExpectedDigest -cne 'sha256:3c2bade5cdc7de446867d7822e0a9d36528fc284ad46045075acd25c96e73d74') {
+        throw '3.35 requires the sealed 3.33 pod and excludes replacement and composition.'
+    }
+    . (Join-Path $PSScriptRoot '../local/CallbackStationProtectedSipConfig.ps1')
+}
 if ($CallbackCompositionInstalled) { . (Join-Path $PSScriptRoot '../local/CallbackStationPhysicalWorkerLayout.ps1') }
 if ($ProtectedStationSipConfigScope) { . (Join-Path $PSScriptRoot '../local/CallbackStationProtectedSipConfig.ps1') }
 if ($ProtectedStationSipNative) {
@@ -655,6 +683,9 @@ function Get-VoicePod {
     $pod = $pods[0]
     $expectedNames = 'voice-switch|voice-observer|voice-browser'
     if ($protectedStationStandby) { $expectedNames += '|station-relay|station-witness|station-browser-adapter' }
+    if ($Callback335Baseline -or $CurrentFreeSwitchQualification) {
+        $expectedNames += '|station-prebridge-plan-publisher|station-recipient-control|station-terminal-writer|station-terminal-inspect|station-terminal-proof|station-physical-transfer|station-physical-admission|station-recipient-broker|station-recipient-reader|station-park-proof-reporter|station-physical-end|station-physical-terminal-pair|station-physical-wrap|station-physical-pickup-project|station-completion-plan-publisher|station-physical-bridge|station-physical-pickup-native|station-physical-connected|station-no-answer-station|station-no-answer-recipient|station-no-answer-apply'
+    }
     if ($pod.metadata.labels.'projectpoutine.version' -cne 'v2' -or
         (!$CallbackCompositionInstalled -and ($pod.spec.containers.name -join '|') -cne $expectedNames) -or
         $pod.metadata.annotations.'projectpoutine.browser-media' -cne 'v1' -or
@@ -665,7 +696,26 @@ function Get-VoicePod {
     $owner = Invoke-Kube -n $namespace get replicaset $pod.metadata.ownerReferences[0].name -o json | ConvertFrom-Json
     if ($owner.metadata.uid -cne $pod.metadata.ownerReferences[0].uid -or
         $owner.metadata.ownerReferences[0].uid -cne $deployment.metadata.uid) { throw 'Voice pod is not owned by the verified V2 deployment.' }
-    if ($CallbackCompositionInstalled) {
+    if ($CurrentFreeSwitchQualification) {
+        if ($pod.metadata.uid -cne '06cbc713-03ac-4388-9f79-44ecc0579977' -or
+            $deployment.metadata.uid -cne '4a0a8333-d8c8-4ca5-8475-36fb6679e559' -or
+            $owner.metadata.uid -cne 'a6b5f748-ed2a-4a46-aac3-5753d6f6a79a' -or
+            $pod.spec.nodeName -cne "$context-server-0" -or $pod.spec.hostIPC -or $pod.spec.ephemeralContainers -or
+            $pod.metadata.annotations.'projectpoutine.station-physical-rollout' -cne '03fdf6a911' -or
+            $pod.status.containerStatuses.Count -ne 27 -or $pod.status.initContainerStatuses.Count -ne 6 -or
+            @($pod.status.initContainerStatuses | Where-Object { $_.state.terminated.exitCode -ne 0 -or $_.restartCount -or $_.imageID -cne "docker.io/projectpoutine-v2/voice@$ExpectedDigest" }).Count -or
+            @($pod.status.containerStatuses | Where-Object { !$_.ready -or $_.restartCount -or $_.imageID -cne "docker.io/projectpoutine-v2/voice@$ExpectedDigest" }).Count) {
+            throw 'The December 22 FreeSWITCH deployment, replica, pod or process baseline changed.'
+        }
+    } elseif ($Callback335Baseline) {
+        # Pin the immutable, already qualified pod instead of admitting arbitrary sidecar layouts.
+        if ($pod.metadata.uid -cne 'e0f96610-d2d2-4e3c-8af4-46d9464d4368' -or
+            $deployment.metadata.uid -cne '4a0a8333-d8c8-4ca5-8475-36fb6679e559' -or
+            $pod.spec.ephemeralContainers -or $pod.status.containerStatuses.Count -ne 27 -or
+            @($pod.status.containerStatuses | Where-Object { !$_.ready -or $_.restartCount -or $_.imageID -cne "docker.io/projectpoutine-v2/voice@$ExpectedDigest" }).Count) {
+            throw 'Installed 3.35 voice baseline changed.'
+        }
+    } elseif ($CallbackCompositionInstalled) {
         Assert-InstalledPhysicalComposition $deployment $pod
     } elseif ($protectedStationStandby) {
         if ($deployment.metadata.uid -cne '4a0a8333-d8c8-4ca5-8475-36fb6679e559' -or
@@ -853,6 +903,16 @@ function Test-NativeVoiceQualification($Voice, [switch] $Hold, [switch] $Voicema
     $testTags = @()
     $testPackage = './cmd/voicewatch'
     if ($TimedIVR) { $testTags = @('-tags=timedivrqa') }
+    if ($SecurePause) {
+        $testName = 'TestNativeSecurePausePCMUQualification'
+        $testFilter = '^(TestNativeSecurePausePCMUQualification|TestNativeVoicemailReturnQualification|TestNativePausedTransfer)$'
+        if ($CurrentFreeSwitchQualification) { $testFilter = $testFilter.Replace('PausedTransfer)', 'PausedTransfer|TestNativeSurveyQualification|TestNativeSupervisorQualification)') }
+        $testTags = @('-tags=securepauseqa')
+        if ($SurveyPromptQualification) {
+            $testTags = @('-tags=securepauseqa,timedivrqa')
+            $testFilter = $testFilter.Replace('SupervisorQualification)', 'SupervisorQualification|TestResolutionSurveySIP|TestServingRecordingControls|TestNativeServingReturn)')
+        }
+    }
     if ($CallbackStation) {
         $testFilter = '^(TestNativeCallbackStationQualification|TestNativeCallbackStationClientQualification)$'
         $testTags = @('-tags=callbackstationqa')
@@ -1024,7 +1084,8 @@ function Test-NativeVoiceQualification($Voice, [switch] $Hold, [switch] $Voicema
                 [void] $park.ParentNode.InsertBefore($terminators,$park)
             }
         }
-    } else {
+    }
+    if ($SecurePause -or !($Hold -or $Voicemail -or $Callback -or $TimedIVR)) {
     $callerPark = $dialplan.SelectSingleNode('context[@name="voice-switch"]/extension[@name="voice-switch-admission"]/condition/action[@application="park"]')
     if (!$callerPark) { throw 'Could not locate the existing V2 caller park.' }
     # FreeSWITCH decrements the caller-local budget first and requires a positive remainder.
@@ -1049,6 +1110,14 @@ function Test-NativeVoiceQualification($Voice, [switch] $Hold, [switch] $Voicema
 </context>
 '@
     if (!$dialplan.SelectSingleNode('context[@name="voice-transfer"]')) { [void] $dialplan.AppendChild($privatePark) }
+    if ($SurveyPromptQualification) {
+        $candidate = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'voice.yaml')
+        $fragment = [regex]::Match($candidate,'(?s)<context name="poutine-survey">.*?</context>').Value
+        if (!$fragment -or !$fragment.Contains('/opt/freeswitch/resolved.PCMU')) { throw 'Survey context or prompt missing.' }
+        $survey = $xml.CreateDocumentFragment()
+        $survey.InnerXml = $fragment.Replace('/opt/freeswitch/resolved.PCMU','/voice-config/resolved.PCMU')
+        [void] $dialplan.AppendChild($survey)
+    }
     }
     $startup = @'
 set -eu
@@ -1226,6 +1295,7 @@ exec /opt/freeswitch/bin/freeswitch -nf -nc -nonat -nonatmap \
         Replace('__NO_ANSWER_CLASSIFICATION__',$(if ($CallbackNoAnswerClassification -or $CallbackStationBrowserRingingApply) { '1' } else { '0' })).
         Replace('__NO_ANSWER_CONSUME__',$(if ($CallbackNoAnswerConsume -or $CallbackStationBrowserRingingApply) { '1' } else { '0' })).
         Replace('__RINGING_CANCEL__',$(if ($CallbackStationBrowserRingingCancel) { '1' } else { '0' }))
+    if ($CurrentFreeSwitchQualification) { $startup = $startup.Replace([string][char]13,'') }
     $image = ($Voice.spec.containers | Where-Object name -CEQ 'voice-switch').image
     if ($image -cnotmatch '^(docker\.io/)?projectpoutine-v2/voice@sha256:[0-9a-f]{64}$' -or
         !$image.EndsWith("@$ExpectedDigest")) { throw 'Expected the verified V2 voice image by digest.' }
@@ -1242,10 +1312,13 @@ exec /opt/freeswitch/bin/freeswitch -nf -nc -nonat -nonatmap \
         apiVersion='v1'; kind='ConfigMap'; metadata=$meta; immutable=$true
         data=@{'freeswitch.xml'=$(if ($ProtectedStationSipNative) { $config.data.'freeswitch.xml' } else { $xml.OuterXml })}
     }
+    if ($SurveyPromptQualification) {
+        $map.binaryData = @{'resolved.PCMU'=[Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $PSScriptRoot 'resolved.PCMU')))}
+    }
     $pod = @{
         apiVersion='v1'; kind='Pod'; metadata=$meta
         spec=@{
-            restartPolicy='Never'; activeDeadlineSeconds=$(if ($CallbackPlatformRetry -and !$CallbackPlatformRetryHTTP) { 345 } elseif ($CallbackManualDeferral -or $CallbackLifecycleChrome) { 240 } elseif ($Callback) { 135 } else { 110 }); automountServiceAccountToken=$false; enableServiceLinks=$false
+            restartPolicy='Never'; activeDeadlineSeconds=$(if ($CurrentFreeSwitchQualification) { 190 } elseif ($CallbackPlatformRetry -and !$CallbackPlatformRetryHTTP) { 345 } elseif ($CallbackManualDeferral -or $CallbackLifecycleChrome) { 240 } elseif ($Callback) { 135 } else { 110 }); automountServiceAccountToken=$false; enableServiceLinks=$false
             securityContext=@{runAsNonRoot=$true; runAsUser=65532; runAsGroup=65532; fsGroup=65532; seccompProfile=@{type='RuntimeDefault'}}
             containers=@(@{
                 name='voice-switch'; image=$image; imagePullPolicy='Never'; command=@('/bin/sh','-ec'); args=@($startup)
@@ -1263,7 +1336,7 @@ exec /opt/freeswitch/bin/freeswitch -nf -nc -nonat -nonatmap \
         GOMODCACHE=(Join-Path $runtime 'go-module-cache'); GOTOOLCHAIN='local'; GOPROXY='off'; GOSUMDB='off'
         GOENV='off'; GOWORK='off'; GOFLAGS=''; GOTELEMETRY='off'
     }
-    if ($Voicemail) {
+    if ($Voicemail -or $SurveyPromptQualification) {
         $pod.spec.volumes += @{name='capture';emptyDir=@{medium='Memory';sizeLimit='2Mi'}}
         $pod.spec.containers[0].volumeMounts += @{name='capture';mountPath='/voice-capture'}
     }
@@ -1307,6 +1380,18 @@ exec /opt/freeswitch/bin/freeswitch -nf -nc -nonat -nonatmap \
                 Write-Output "Callback candidate $fixtureDigest. Fixture binary SHA-256 $sha. All three local source archives match the repository lock."
             }
         }
+        if ($Callback335Baseline -and $TransferQualification) {
+            & go.exe build -trimpath -o "$binary-media" ./deploy/voice/mediaqa
+            if ($LASTEXITCODE) { throw 'Could not build the disposable inbound fixture.' }
+            $mediaSHA = (Get-FileHash -LiteralPath "$binary-media").Hash.ToLowerInvariant()
+        }
+        if ($CurrentFreeSwitchQualification) {
+            Write-Output "FreeSWITCH $($Voice.metadata.uid) installed $ExpectedDigest fixture $fixtureDigest native test SHA256 $sha"
+        }
+        if ($Callback335Baseline) {
+            Write-Output "3.35 installed $ExpectedDigest fixture $fixtureDigest"
+            if (!$CallbackStationBrowser) { Write-Output "Native test SHA256 $sha" }
+        }
         if ($CallbackStationRecipientProvenance) {
             & go.exe build -trimpath -o $recipientProvenanceBinary ./cmd/voicewatch
             if ($LASTEXITCODE) { throw 'Could not build the untagged recipient admission roles.' }
@@ -1329,6 +1414,7 @@ exec /opt/freeswitch/bin/freeswitch -nf -nc -nonat -nonatmap \
         Invoke-Kube -n $namespace wait "--for=condition=Ready" "pod/$name" --timeout=45s
         $current = Invoke-Kube -n $namespace get "pod/$name" -o json | ConvertFrom-Json
         $expectedVolumes = if ($TimedIVR) { 7 } elseif ($stationBrowserNative) { 13 } elseif ($stationExecutorNative) { 12 } elseif ($stationPairDelivery) { 9 } elseif ($CallbackStationRelayNativeMode -or $CallbackStationTimerObserver) { 4 } elseif ($CallbackStationBrowserRingingReceipt) { 8 } elseif ($CallbackStationBrowser) { 6 } elseif ($Voicemail) { 3 } else { 2 }
+        if ($SurveyPromptQualification) { $expectedVolumes += 1 }
         if ($CallbackStationParkCheckpoint) { $expectedVolumes += 2 }
         if ($CallbackStationRecipientProof) { $expectedVolumes += 5 }
         if ($CallbackStationPhysicalCustody) { $expectedVolumes += 5 }
@@ -1350,7 +1436,7 @@ exec /opt/freeswitch/bin/freeswitch -nf -nc -nonat -nonatmap \
             $current.spec.volumes.Count -ne $expectedVolumes -or $current.spec.automountServiceAccountToken -ne $false) {
             throw 'Disposable switch scope or image changed before the test.'
         }
-        if ($Callback -or $TimedIVR) { Assert-CallbackNetwork $current $name }
+        if ($Callback -or $TimedIVR -or $SecurePause) { Assert-CallbackNetwork $current $name }
         if ($ProtectedStationSipNative) {
             $hash = Get-CallbackStationProtectedSipSHA256 $config.data.'freeswitch.xml'
             if ((Invoke-PodScript $name (Get-CallbackStationProtectedSipNativeProbe -SHA256 $hash)) -cne 'protected-station-sip-ready') {
@@ -1414,6 +1500,10 @@ if [ __STATION__ = 1 ]; then
 fi
 test "$(sha256sum /voice-runtime/transfer-qa | cut -d ' ' -f 1)" = "__SHA__"
 chmod 700 /voice-runtime/transfer-qa
+if [ '__MODE__' = SECURE_PAUSE ]; then
+  mkdir -m 700 /voice-runtime/secure-pause-capture
+  chmod g-s /voice-runtime/secure-pause-capture
+fi
 TMPDIR=/voice-runtime V2_VOICE___MODE___QA=1 V2_VOICE_CALLBACK_GUARD_QA=__GUARD__ V2_VOICE_CALLBACK_BRIDGE_QA=__BRIDGE__ V2_VOICE_CALLBACK_PEER_BYE_QA=__PEER_BYE__ V2_VOICE_CALLBACK_RECIPIENT_REVOKE_QA=__RECIPIENT_REVOKE__ V2_VOICE_CALLBACK_STATION_QA=__STATION__ V2_VOICE_CALLBACK_STATION_RECIPIENT_QA=__STATION_RECIPIENT__ V2_VOICE_CALLBACK_STATION_BRIDGE_QA=__STATION_BRIDGE__ V2_VOICE_CALLBACK_STATION_NATIVE_END_QA=__STATION_END__ V2_VOICE_CALLBACK_STATION_NO_ANSWER_QA=__STATION_NO_ANSWER__ \
   V2_VOICE_CALLBACK_STATION_TIMER_PROVENANCE_QA=__STATION_TIMER_PROVENANCE__ V2_VOICE_CALLBACK_STATION_TIMER_WITNESS_QA=__STATION_TIMER_WITNESS__ \
   V2_VOICE_CALLBACK_STATION_RINGING_CANCEL_QA=__STATION_RINGING_CANCEL__ \
@@ -1431,7 +1521,7 @@ done
 echo 'Disposable FreeSWITCH did not drain its channels.' >&2
 exit 1
 '@
-        $testTimeout = if ($Callback) { 80 } else { 60 }
+        $testTimeout = if ($SurveyPromptQualification) { 155 } elseif ($CurrentFreeSwitchQualification) { 125 } elseif ($Callback) { 80 } else { 60 }
         $requestTimeout = $testTimeout + 5
         $guardFlag = if ($CallbackNativeGuard -or $CallbackStationRecipient) { '1' } else { '0' }
         $bridgeFlag = if ($CallbackNativeBridge) { '1' } else { '0' }
@@ -1443,7 +1533,7 @@ exit 1
         $stationRingingCancelFlag = if ($CallbackStationRingingCancel) { '1' } else { '0' }
         $stationNoAnswerFlag = if ($CallbackStationNoAnswer) { '1' } else { '0' }
         $encoded = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($probe.Replace('__SHA__',$sha).
-            Replace('__MODE__',$mode.ToUpperInvariant()).Replace('__TEST_RE__',$testFilter).
+            Replace('__MODE__',$mode.ToUpperInvariant().Replace('-','_')).Replace('__TEST_RE__',$testFilter).
             Replace('__TIMEOUT__',"$testTimeout").Replace('__GUARD__',$guardFlag).
             Replace('__BRIDGE__',$bridgeFlag).Replace('__PEER_BYE__',$peerByeFlag).Replace('__RECIPIENT_REVOKE__',$recipientRevokeFlag).
             Replace('__STATION__',$stationFlag).Replace('__STATION_RECIPIENT__',$stationRecipientFlag).
@@ -1461,6 +1551,16 @@ exit 1
         $status = $LASTEXITCODE
         $probeOutput
         if ($status -ne 0 -or !($probeOutput -match "--- PASS: $testName") -or
+            ($CurrentFreeSwitchQualification -and !($probeOutput -match 'NATIVE_SUPERVISOR_VERIFIED')) -or
+            ($CurrentFreeSwitchQualification -and !($probeOutput -match 'NATIVE_SURVEY_VERIFIED')) -or
+            ($SurveyPromptQualification -and !($probeOutput -match 'RESOLUTION_SURVEY_SIP_VERIFIED')) -or
+            ($SurveyPromptQualification -and !($probeOutput -match 'NATIVE_MONITOR_WORKER_VERIFIED')) -or
+            ($SurveyPromptQualification -and !($probeOutput -match '^--- PASS: TestServingRecordingControls ')) -or
+            ($SurveyPromptQualification -and !($probeOutput -match '^--- PASS: TestNativeServingReturn ')) -or
+            ($SecurePause -and !($probeOutput -match 'PAUSED_TRANSFER_VERIFIED')) -or
+            ($SecurePause -and !($probeOutput -match 'NATIVE_RECORDING_REVIEW_VERIFIED')) -or
+            ($SecurePause -and !($probeOutput -match 'SECURE_PAUSE_PCMU_VERIFIED ')) -or
+            ($SecurePause -and !($probeOutput -match 'VOICEMAIL_RETURN_RECIPIENT_FIRST_VERIFIED')) -or
             ($CallbackStationBridge -and !($probeOutput -match '^--- PASS: TestCallbackReceiptSpool\s')) -or
             ($CallbackStationNativeEnd -and !($probeOutput -match '^--- PASS: TestNativeCallbackStationEndQualification\s')) -or
             ($CallbackStationRingingCancel -and !($probeOutput -match '^--- PASS: TestNativeCallbackStationRingingCancelQualification\s')) -or
@@ -1479,6 +1579,25 @@ exit 1
         if ($CallbackStationRecipientProvenance) {
             Confirm-RecipientAdmissionProvenance $name $recipientProvenanceRun $CallbackStationRecipientProvenance
         }
+        if ($Callback335Baseline -and $TransferQualification) {
+            # Keep 7003 away from the installed observer's retained ingress configuration.
+            Invoke-Kube -n $namespace cp "$binaryRelative-media" "${name}:/voice-runtime/mediaqa" -c voice-switch
+            Write-Output "7003 media fixture SHA256 $mediaSHA"
+            Invoke-PodScript $name (@'
+cd /voice-runtime
+echo '__SHA__  mediaqa' | sha256sum -c - || { echo voice-qa-media-digest; exit 1; }
+chmod 0700 mediaqa
+for mode in admission-client-bye admission-switch-bye; do
+  timeout 34 ./mediaqa "$mode" </dev/null || { echo "voice-qa-$mode"; exit 1; }
+  for attempt in 1 2 3 4 5; do
+    channels=$(/opt/freeswitch/bin/fs_cli -n -x 'show channels count' voice-switch </dev/null | awk '$2 == "total." {print $1}')
+    if [ "$channels" = 0 ]; then break; fi
+    sleep 1
+  done
+  test "$channels" = 0 || { echo voice-qa-media-drain; exit 1; }
+done
+'@).Replace('__SHA__',$mediaSHA)
+        }
     } finally {
         try {
             if ($recipientProvenanceRun) { Stop-RecipientAdmissionProvenance $recipientProvenanceRun.Actors }
@@ -1494,6 +1613,7 @@ exit 1
             }
         } finally {
             if (Test-Path -LiteralPath $binary) { Remove-Item -LiteralPath $binary }
+            if ($mediaSHA -and (Test-Path -LiteralPath "$binary-media")) { Remove-Item -LiteralPath "$binary-media" }
             if ($CallbackStationRecipientProvenance -and (Test-Path -LiteralPath $recipientProvenanceBinary -PathType Leaf)) {
                 Remove-Item -LiteralPath $recipientProvenanceBinary
             }
@@ -1626,7 +1746,25 @@ function Assert-CallbackProductIdle($Voice) {
     $route = Invoke-Kube -n $namespace get configmap/voice-route-config --ignore-not-found -o json
     $arguments = @('-n',$namespace,'exec',$Voice.metadata.name,'-c','voice-observer','--','/opt/freeswitch/bin/voicewatch','delivery-status')
     $status = Invoke-Kube @arguments | ConvertFrom-Json
-    if ($protectedStationStandby) {
+    if ($Callback335Baseline -or $CurrentFreeSwitchQualification) {
+        # The observer retains its boot configuration after SQL admission is disabled.
+        $sql = @'
+SELECT (SELECT system_identifier::text FROM pg_control_system())='7714077369538420775'
+ AND NOT EXISTS (SELECT FROM v2_voice.bindings WHERE enabled)
+ AND NOT EXISTS (SELECT FROM v2_identity.sessions WHERE expires_at>now())
+ AND NOT EXISTS (SELECT FROM v2_voice.callback_local_deferral_due)
+ AND NOT EXISTS (SELECT FROM v2_voice.callback_enrollment_qa_authority WHERE enabled)
+ AND NOT EXISTS (SELECT FROM v2_voice.callback_local_station_native_arms WHERE witness_report_until>clock_timestamp())
+'@
+        $unexpectedObserver = if ($CurrentFreeSwitchQualification) {
+            $status.enabled -ne $false -or $status.mediaEnabled -ne $false -or $status.observing -ne $false
+        } else { !$status.observing }
+        if (!$route -or ($route | ConvertFrom-Json).data.generation -or $unexpectedObserver -or $status.pending -ne 0 -or
+            @((Get-ObserverSnapshot $Voice).observations | Where-Object state -CEQ 'open').Count -or
+            (Invoke-Kube -n $namespace exec postgres-0 '--' psql -XqAtw -v ON_ERROR_STOP=1 -U v2_bootstrap -d poutine_v2 -c $sql) -cne 't') {
+            throw 'FreeSWITCH qualification requires drained V2 with all bindings disabled.'
+        }
+    } elseif ($protectedStationStandby) {
         $installedRoute = $route | ConvertFrom-Json
         $binding = if ($CompositionReplacementScope) { $CompositionBinding } else { '1a53a236-fce9-4d4c-a41f-c4651cf9450d' }
         if ($installedRoute.metadata.labels.'projectpoutine.version' -cne 'v2' -or
@@ -1639,8 +1777,13 @@ function Assert-CallbackProductIdle($Voice) {
         if (@($journal.observations | Where-Object state -CEQ 'open').Count) {
             throw 'The installed Voice observer still has an open native call.'
         }
-        $identity = Invoke-Kube -n $namespace get pod postgres-0 -o 'jsonpath={.metadata.uid}'
-        if ($identity -cne 'e2a52b82-dee8-4499-8cd1-2c998b459b7d') { throw 'Expected the pins for the local Voice database.' }
+        $postgres = Invoke-Kube -n $namespace get pod postgres-0 -o json | ConvertFrom-Json
+        $expectedPostgresUID = if ($replacementPostgresPinned) { $CompositionPostgresPodUID.ToString() } else { 'e2a52b82-dee8-4499-8cd1-2c998b459b7d' }
+        if ($postgres.metadata.uid -cne $expectedPostgresUID -or $postgres.metadata.deletionTimestamp -or
+            @($postgres.status.containerStatuses).Count -ne 1 -or !$postgres.status.containerStatuses[0].ready -or
+            $postgres.status.containerStatuses[0].imageID -cne 'docker.io/library/postgres@sha256:cd0e9518bda5f2ea667ff84d22795d089720c883f288e215d97ce57437e8ef37') {
+            throw 'Expected the pins for the local Voice database.'
+        }
         $bindingClause = "(tenant_id,queue_id,generation)=('f5bbc6f9-e004-477e-8953-0788632f00cc','8583d7d5-420e-4197-bc1e-b9dedc099f26','$binding')"
         if ($CompositionReplacementScope) {
             $replacement = Read-InstalledCompositionReplacement
@@ -1708,6 +1851,7 @@ function Get-VoiceConfiguration {
 }
 
 function Get-ExactProtectedStationSipConfig {
+    if ($Callback335Baseline -or $CurrentFreeSwitchQualification) { $ProtectedStationSipConfigScope = '03fdf6a911' }
     $stock = Invoke-Kube -n $namespace get configmap voice-switch -o json | ConvertFrom-Json
     $plan = New-CallbackStationProtectedSipConfigMap -Baseline $stock -Scope $ProtectedStationSipConfigScope
     $candidate = Invoke-Kube -n $namespace get configmap $plan.Manifest.metadata.name -o json | ConvertFrom-Json
@@ -2205,12 +2349,12 @@ if ($RestartVoice -and (!$Observe -or !$ExpectedOriginalPodUID -or $ExpectedOrig
 Assert-NoService $voice
 $voiceConfig = @(Get-VoiceConfiguration) -join '|'
 $voiceClaim = Get-VoiceClaim
-$protectedVoice = if ($CallbackQualification -or $TimedIVRQualification -or $SecurePauseQualification) { @(Get-CallbackProtectedInventory) -join "`n" }
+$protectedVoice = if ($Callback335Baseline -or $CallbackQualification -or $TimedIVRQualification -or $SecurePauseQualification) { @(Get-CallbackProtectedInventory) -join "`n" }
 $voiceRestartBegan = $false
 try {
-    if ($CallbackQualification -or $TimedIVRQualification -or $SecurePauseQualification) { Assert-CallbackProductIdle $voice }
+    if ($Callback335Baseline -or $CallbackQualification -or $TimedIVRQualification -or $SecurePauseQualification) { Assert-CallbackProductIdle $voice }
     Test-FreeSwitchRuntime $voice
-    if ($ProtectedStationSipConfigScope) { Test-InstalledProtectedStationSipConfig $voice }
+    if ($Callback335Baseline -or $CurrentFreeSwitchQualification -or $ProtectedStationSipConfigScope) { Test-InstalledProtectedStationSipConfig $voice }
     Test-ObserverRuntime $voice
     Test-BrowserRuntime $voice
     if (!$CallbackQualification -and !$TimedIVRQualification -and !$SecurePauseQualification) { Test-Canary $voice }
@@ -2246,7 +2390,7 @@ try {
     if ($baselineChanges.Count) {
         throw "Unexpected baseline change during voice QA ($($baselineChanges -join ', '))."
     }
-    if ($CallbackQualification -or $TimedIVRQualification -or $SecurePauseQualification) {
+    if ($Callback335Baseline -or $CallbackQualification -or $TimedIVRQualification -or $SecurePauseQualification) {
         Assert-CallbackProductIdle $after
         $protected = @(Get-CallbackProtectedInventory)
         if (($protected -join "`n") -cne $protectedVoice) { throw 'Protected V2 identities changed or disposable voice resources remain.' }

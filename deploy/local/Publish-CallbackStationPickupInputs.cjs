@@ -349,8 +349,12 @@ async function preparePickupPublisher(input) {
             pins.metadata?.labels?.['projectpoutine.callback-tenant'] === input.target.scope.tenant)) &&
         pins.data?.['client-leaf.sha256'] === input.target.scope.launcherLeaf);
     const scope = preparePickupContext({ ...input, endpoint: `${service.spec.clusterIP}:9443`, serverPin: pins.data['server-leaf.sha256'] });
-    const warmMedia = ['332dec13fc', '332dec13fd', '332dec13fe', '332dec13ff'].includes(replacement);
-    const warmTenant = (diagnosticImages.sixteenthReplacement === '332dec13fc' && scope.plan.tenant === diagnosticImages.sixteenthTenant) ||
+    const manual = [diagnosticImages.manual333, diagnosticImages.manual333Retry, diagnosticImages.manual333Next]
+        .find(profile => profile.scope === replacement);
+    const warmMedia = Boolean(manual) || ['332dec13fc', '332dec13fd', '332dec13fe', '332dec13ff'].includes(replacement);
+    const warmTenant = (manual && scope.plan.tenant === manual.tenant && scope.plan.queue === manual.queue &&
+        scope.plan.binding === manual.binding) ||
+        (diagnosticImages.sixteenthReplacement === '332dec13fc' && scope.plan.tenant === diagnosticImages.sixteenthTenant) ||
         (diagnosticImages.seventeenthReplacement === '332dec13fd' && scope.plan.tenant === diagnosticImages.seventeenthTenant) ||
         (diagnosticImages.eighteenthReplacement === '332dec13fe' && scope.plan.tenant === diagnosticImages.eighteenthTenant) ||
         (diagnosticImages.nineteenthReplacement === '332dec13ff' && scope.plan.tenant === diagnosticImages.nineteenthTenant);

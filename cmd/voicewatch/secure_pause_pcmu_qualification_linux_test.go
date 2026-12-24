@@ -3,16 +3,18 @@
 package main
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"math"
 	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -78,6 +80,7 @@ func TestNativeSecurePausePCMUQualification(t *testing.T) {
 	if eslCommand(recording, reader, "event json RECORD_START RECORD_STOP\n\n") != nil {
 		t.Fatal("subscribe independent native recording witness")
 	}
+	qaWait(t, ctx, 1200*time.Millisecond)
 	var phase atomic.Uint32
 	caller := openSecurePauseLeg(t, ctx, localsip.Admission, "", securePauseA, &phase)
 	a := qaTransferEvent(t, ctx, native, "original caller Park", func(event qaNativeTransferEvent) bool {
@@ -116,7 +119,7 @@ func TestNativeSecurePausePCMUQualification(t *testing.T) {
 		t.Fatal("native recorder did not prove an ordered continuous start/stop window")
 	}
 	securePauseControl(t, ctx, password, a.leg, "unmask", path, false)
-	if err := recording.SetReadDeadline(time.Now().Add(100*time.Millisecond)); err != nil {
+	if err := recording.SetReadDeadline(time.Now().Add(100 * time.Millisecond)); err != nil {
 		t.Fatal("bound duplicate native recording event check")
 	}
 	if _, err := readESLFrame(reader); !errors.Is(err, os.ErrDeadlineExceeded) {
@@ -152,6 +155,7 @@ func TestNativeSecurePausePCMUQualification(t *testing.T) {
 	if root.Remove(inName) != nil || root.Remove(outName) != nil || root.Remove(block) != nil {
 		t.Fatal("secure pause did not discard private fixture media")
 	}
+	qualifyNativeReview(t, a.leg, b.leg, b.at, startEvent.at, stopEvent.at, input, output)
 	t.Logf("SECURE_PAUSE_PCMU_VERIFIED %d %x %x %d %d", maskMin.Milliseconds(), sha256.Sum256(input), sha256.Sum256(output),
 		len(input)*1000/securePauseRate, len(output)*1000/securePauseRate)
 }
@@ -179,11 +183,132 @@ type securePauseNativeFact struct {
 	at       time.Time
 }
 
-func securePauseRecorderFact(t *testing.T, conn net.Conn, reader interface{ Read([]byte) (int, error) }, kind string,
+func securePauseRecorderFact(t *testing.T, conn net.Conn, reader *bufio.Reader, kind string,
 	caller qaNativeTransferEvent, path string) securePauseNativeFact {
 	t.Helper()
 	if err := conn.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
 		t.Fatal("bound the exact native record event witness")
 	}
 	return readSecurePauseRecorderFact(t, reader, kind, caller, path)
+}
+
+func readSecurePauseRecorderFact(t *testing.T, r *bufio.Reader, kind string, a qaNativeTransferEvent, path string) securePauseNativeFact {
+	frame, err := readESLFrame(r)
+	var f map[string]json.RawMessage
+	if err != nil || frame.contentType != "text/event-json" || json.Unmarshal(frame.body, &f) != nil {
+		t.Fatal("missing recorder event")
+	}
+	field := func(k string) string {
+		var v string
+		json.Unmarshal(f[k], &v)
+		decoded, _ := url.PathUnescape(v)
+		return decoded
+	}
+	seq, e := strconv.ParseUint(field("Event-Sequence"), 10, 64)
+	at, e2 := strconv.ParseInt(field("Event-Date-Timestamp"), 10, 64)
+	if field("Event-Name") != kind || field("Core-UUID") != a.core || field("Unique-ID") != a.leg || field("Record-File-Path") != path || e != nil || e2 != nil || seq == 0 || at <= 0 {
+		t.Fatalf("incorrect %s identity, path match=%t", kind, field("Record-File-Path") == path)
+	}
+	return securePauseNativeFact{seq, time.UnixMicro(at)}
+}
+func securePauseCreate(t *testing.T, r *os.Root, name string) os.FileInfo {
+	f, e := r.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if e != nil {
+		t.Fatal(e)
+	}
+	s, e := f.Stat()
+	if f.Close() != nil || e != nil {
+		t.Fatal("capture stat")
+	}
+	return s
+}
+func securePauseRead(t *testing.T, r *os.Root, name string, orig os.FileInfo) []byte {
+	f, e := r.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer f.Close()
+	s, e := f.Stat()
+	if e != nil || !os.SameFile(orig, s) || s.Mode() != 0600 || s.Sys().(*syscall.Stat_t).Nlink != 1 || s.Size() > 80000 {
+		t.Fatal("private inode mismatch")
+	}
+	data, e := io.ReadAll(io.LimitReader(f, 80001))
+	if e != nil || int64(len(data)) != s.Size() {
+		t.Fatal("unstable capture")
+	}
+	return data
+}
+func pauseTone(spec securePauseSpectrum) []byte {
+	data := make([]byte, 160)
+	for i := range data {
+		v := 0.0
+		for _, hz := range spec {
+			v += 5000 * math.Sin(2*math.Pi*hz*float64(i)/8000)
+		}
+		n := int(math.Abs(v)) + 132
+		exp := 0
+		for n >= 256<<exp {
+			exp++
+		}
+		data[i] = ^byte(exp<<4 | (n>>(exp+3))&15)
+		if v < 0 {
+			data[i] &= 127
+		}
+	}
+	return data
+}
+func openSecurePauseLeg(t *testing.T, ctx context.Context, target localsip.Target, code string, tones [3]securePauseSpectrum, phase *atomic.Uint32) *qaTransferLeg {
+	return qaOpenMediaLeg(t, ctx, target, code, 0, func(l *qaTransferLeg, c context.Context) {
+		payloads := [3][]byte{pauseTone(tones[0]), pauseTone(tones[1]), pauseTone(tones[2])}
+		p := make([]byte, 172)
+		p[0] = 128
+		rand.Read(p[2:12])
+		tick := time.NewTicker(time.Millisecond * 20)
+		defer tick.Stop()
+		for {
+			select {
+			case <-c.Done():
+				return
+			case <-tick.C:
+				binary.BigEndian.PutUint16(p[2:], binary.BigEndian.Uint16(p[2:])+1)
+				binary.BigEndian.PutUint32(p[4:], binary.BigEndian.Uint32(p[4:])+160)
+				copy(p[12:], payloads[phase.Load()])
+				if _, e := l.rtp.WriteToUDP(p, l.peer); e != nil {
+					return
+				}
+			}
+		}
+	})
+}
+func securePauseLive(t *testing.T, a, b *qaTransferLeg, phase int) {
+	for i, l := range []*qaTransferLeg{a, b} {
+		want := pauseTone([]securePauseSpectrum{securePauseB[phase], securePauseA[phase]}[i])
+		l.rtp.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
+		var p [2048]byte
+		for hits := 0; hits < 3; {
+			n, addr, e := l.rtp.ReadFromUDP(p[:])
+			if e != nil {
+				t.Fatalf("missing live PCMU phase %d direction %d", phase, i)
+			}
+			if addr.String() == l.peer.String() && n == 172 && bytes.Equal(p[12:n], want) {
+				hits++
+			}
+		}
+	}
+}
+func verifySecurePauseCapture(t *testing.T, data []byte, s [3]securePauseSpectrum, start, mask, resume, stop securePauseControlTimes) {
+	duration := time.Duration(len(data)) * time.Second / 8000
+	if math.Abs((duration-stop.started.Sub(start.acknowledged)).Seconds()) > .15 || bytes.Contains(data, pauseTone(s[1])[:40]) {
+		t.Fatalf("timeline or protected signal failure %v", duration)
+	}
+	lo := int(mask.acknowledged.Sub(start.started).Seconds()*8000) + 960
+	hi := int(resume.started.Sub(start.acknowledged).Seconds()*8000) - 960
+	if hi <= lo+3200 || hi >= len(data) || bytes.Count(data[:lo], pauseTone(s[0])) < 15 || bytes.Count(data[hi:], pauseTone(s[2])) < 10 {
+		t.Fatal("missing unmasked media")
+	}
+	for _, v := range data[lo:hi] {
+		if v != 255 && v != 127 {
+			t.Fatalf("non-silent masked PCMU %x", v)
+		}
+	}
 }

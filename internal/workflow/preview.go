@@ -102,16 +102,18 @@ func Digest(graph Graph) (string, error) {
 }
 
 func Preview(ctx context.Context, input PreviewInput) PreviewResult {
-	return preview(ctx, input, nil)
+	return preview(ctx, input, nil, false)
 }
 
-func preview(ctx context.Context, input PreviewInput, booking *CallbackBookingPreviewPolicy) PreviewResult {
+func preview(ctx context.Context, input PreviewInput, booking *CallbackBookingPreviewPolicy, liveBooking bool) PreviewResult {
 	if ctx.Err() != nil {
 		return PreviewResult{Status: "canceled"}
 	}
 	graph := input.Graph
 	validate := Validate
-	if booking != nil {
+	if liveBooking {
+		validate = ValidateBookedVoiceGraph
+	} else if booking != nil {
 		validate = func(graph Graph) []Issue { return validateExecutionGraph(graph, true, true) }
 	} else if input.VoiceEffects {
 		validate = ValidateVoiceGraph
@@ -197,6 +199,12 @@ func preview(ctx context.Context, input PreviewInput, booking *CallbackBookingPr
 						visit.Exit = "confirmed"
 						result.Trace = append(result.Trace, visit)
 						result.CallbackBookedFor = &when
+						if liveBooking {
+							result.CallbackQueueID = config.QueueID
+							result.CallbackMenuNodeID, _ = callbackConfirmation(graph.Nodes, node.ID)
+							result.CallbackVariables = snapshotCallbackVariables(variables, input.VoiceSecureVariables)
+							return finish(CallbackPlanned)
+						}
 						return finish(CallbackBookingPreviewed)
 					}
 				}

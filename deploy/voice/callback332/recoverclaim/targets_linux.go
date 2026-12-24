@@ -3,6 +3,7 @@ package main
 import "fmt"
 
 type recoveryTarget struct {
+	sealedPrePark            bool
 	pins                     map[string]string
 	planIssued, planDeadline string
 	relaySize                int

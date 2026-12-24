@@ -1,0 +1,186 @@
+"use strict";
+
+async function renderTenants(root, ui, selectedID) {
+  const endpoint = "/api/console/tenants";
+  const editable = ui.can("tenants");
+  let data = await ui.api(endpoint);
+  const make = (tag, text, css) => {
+    const el = document.createElement(tag);
+    if (text !== undefined) el.textContent = text;
+    if (css) el.className = css;
+    return el;
+  };
+  const button = (text, fn, primary = false) => {
+    const el = make("button", text, primary ? "" : "secondary");
+    el.type = "button";
+    el.addEventListener("click", () => ui.run(fn));
+    return el;
+  };
+  const hint = text => make("p", text, "hint");
+  const status = t => t.archived ? "Archived" : t.active ? "Active" : "Suspended";
+  const portal = (t, role = "") => {
+    const url = new URL("https://" + t.slug + "." + (role || "portal") + ".localhost:28445/");
+    const a = make("a", role ? role[0].toUpperCase() + role.slice(1) : "Open portal");
+    a.href = url.href;
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+    return a;
+  };
+  const filter = make("input");
+  filter.type = "search";
+  filter.placeholder = "Search by name or login slug";
+  filter.setAttribute("aria-label", "Search tenants");
+  const state = make("select");
+  state.setAttribute("aria-label", "Tenant status");
+  for (const value of ["All statuses", "Active", "Suspended", "Archived"]) state.add(new Option(value, value));
+
+  function directory() {
+    const panel = make("div", undefined, "panel stack");
+    const heading = make("div", undefined, "page-heading");
+    heading.append(make("h2", "Tenant directory"));
+    const actions = make("div", undefined, "actions");
+    actions.append(button("Refresh", async () => { data = await ui.api(endpoint); directory(); }));
+    if (editable) actions.append(button("Create tenant", () => ui.createTenant(), true));
+    heading.append(actions);
+    const filters = make("div", undefined, "columns");
+    filters.append(filter, state);
+    const wrap = make("div", undefined, "table-wrap");
+    wrap.tabIndex = 0;
+    const table = make("table");
+    const row = table.createTHead().insertRow();
+    for (const title of ["Tenant", "Login slug", "Status", "Workspace"]) row.append(make("th", title));
+    const body = table.createTBody();
+    const count = hint("");
+    count.setAttribute("aria-live", "polite");
+    function update() {
+      body.replaceChildren();
+      const query = filter.value.trim().toLowerCase();
+      for (const t of data.tenants) {
+        if (state.selectedIndex > 0 && status(t) !== state.value) continue;
+        if (!(t.name + " " + t.slug).toLowerCase().includes(query)) continue;
+        const r = body.insertRow();
+        r.insertCell().append(button(t.name, () => detail(t)));
+        r.insertCell().textContent = t.slug;
+        r.insertCell().textContent = status(t);
+        r.insertCell().append(t.active ? portal(t) : "Unavailable");
+      }
+      count.textContent = body.rows.length + " of " + data.tenants.length + " tenants";
+    }
+    filter.oninput = state.onchange = update;
+    update();
+    wrap.append(table);
+    panel.append(heading, filters, count, wrap);
+    root.replaceChildren(panel);
+  }
+
+  function detail(t) {
+    ui.pin(t);
+    const enabled = editable && !t.archived;
+    const container = make("div", undefined, "stack");
+    const top = make("div", undefined, "actions");
+    top.append(button("All tenants", directory));
+    if (t.active) {
+      top.append(portal(t));
+      for (const role of ["admin", "agent", "supervisor", "reporting", "quality"]) top.append(portal(t, role));
+    }
+    if (!t.archived) top.append(button("Telephony", () => ui.open("telephony", t.id)));
+    const form = make("form", undefined, "panel form-stack");
+    const title = make("h2", t.name);
+    title.tabIndex = -1;
+    const label = make("label", "Tenant name");
+    const name = make("input");
+    name.value = t.name;
+    name.required = true;
+    name.maxLength = 120;
+    name.disabled = !enabled;
+    label.append(name);
+    form.append(title, hint(status(t) + " · Login slug " + t.slug + " · Settings revision " + t.revision), label,
+      make("h3", "Features and channels"),
+      hint("Voice and SMS control configuration changes in this console. Telephony and messaging limits apply when adding records. Other settings are saved for tenant services and are not enforced yet."));
+    function checkbox(text, checked) {
+      const item = make("label", undefined, "queue-option");
+      const input = make("input");
+      input.type = "checkbox";
+      input.checked = checked;
+      input.disabled = !enabled;
+      item.append(input, text);
+      form.append(item);
+      return input;
+    }
+    const quality = checkbox("Quality Management", t.quality !== false);
+    const channels = data.channels.map(channel => [channel, checkbox(channel, t.quality === null || t.channels.includes(channel))]);
+    form.append(make("h3", "Tenant limits"), hint("Leave a field blank to use its catalogue default."));
+    const limits = [];
+    let previous, group;
+    for (const entry of data.catalogue) {
+      if (entry.area !== previous) {
+        previous = entry.area;
+        const section = make("details");
+        group = make("div", undefined, "columns");
+        section.append(make("summary", entry.area), group);
+        form.append(section);
+      }
+      const item = make("label", entry.label + " (" + entry.unit + ")");
+      const input = make("input");
+      input.type = "number";
+      input.min = entry.min;
+      input.max = entry.max;
+      input.step = 1;
+      input.disabled = !enabled;
+      input.value = t.limits[entry.key] ?? "";
+      input.placeholder = "Default " + entry.default;
+      input.oninvalid = () => { input.closest("details").open = true; };
+      item.append(input, make("span", entry.min + " to " + entry.max, "hint"));
+      group.append(item);
+      limits.push([entry.key, input]);
+    }
+
+    async function change(payload) {
+      const result = await ui.api(endpoint + "/" + t.id, {
+        ...payload, revision: t.revision, lifecycle: t.lifecycle,
+      });
+      data = await ui.api(endpoint);
+      const fresh = data.tenants.find(item => item.id === t.id);
+      if (fresh) detail(fresh);
+      else directory();
+      ui.notice(payload.action === "purge_sessions" ? "Signed out " + result.removed + " sessions." : "Tenant updated.");
+    }
+    form.onsubmit = event => {
+      event.preventDefault();
+      if (!enabled) return;
+      ui.run(async () => {
+        const value = name.value.trim();
+        if (!value || new TextEncoder().encode(value).length > 120) throw new Error("Enter a tenant name of 1 to 120 bytes.");
+        await change({
+          action: "save", name: value, quality: quality.checked,
+          channels: channels.filter(([, input]) => input.checked).map(([channel]) => channel),
+          limits: Object.fromEntries(limits.filter(([, input]) => input.value !== "").map(([key, input]) => [key, input.valueAsNumber])),
+        });
+      });
+    };
+    if (enabled) form.append(make("button", "Save changes"));
+    container.append(top, form);
+    if (editable && data.lifecycleEnabled) {
+      const lifecycle = make("section", undefined, "panel stack");
+      lifecycle.append(make("h3", "Tenant status"), hint(t.archived
+        ? "Restoring keeps this tenant suspended until you reactivate it."
+        : t.active ? "Finish all active work before suspending access."
+        : "Clear all sessions before reactivating. Each cleanup signs out up to 100 sessions. Archiving keeps all tenant data and reserves the login slug."));
+      const actions = make("div", undefined, "actions");
+      const choices = t.archived ? [["restore", "Restore"]] : t.active ? [["suspend", "Suspend"]] :
+        [["purge_sessions", "Clear sessions"], ["reactivate", "Reactivate"], ["archive", "Archive"]];
+      for (const [action, text] of choices) {
+        actions.append(button(text, async () => {
+          if (window.confirm(text + " for " + t.name + " (" + t.slug + ")? Unsaved changes will be discarded.")) await change({action});
+        }));
+      }
+      lifecycle.append(actions);
+      container.append(lifecycle);
+    }
+    root.replaceChildren(container);
+    title.focus();
+  }
+  const selected = data.tenants.find(t => t.id === selectedID);
+  if (selected) detail(selected);
+  else directory();
+}

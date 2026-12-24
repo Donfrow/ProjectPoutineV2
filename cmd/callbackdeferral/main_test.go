@@ -21,7 +21,7 @@ func TestWorkerConfigsRequireIndependentScratchLogins(t *testing.T) {
 	passwordB := strings.Repeat("21", 32)
 	scan := uri(scanRole, passwordA, "127.0.0.1:5439", database, "sslmode=disable")
 	resume := uri(resumeRole, passwordB, "127.0.0.1:5439", database, "sslmode=disable")
-	if a, b, err := workerConfigs(scan, resume); err != nil || a.User != scanRole || b.User != resumeRole || a.Database != database {
+	if a, b, err := workerConfigs(scan, resume, false); err != nil || a.User != scanRole || b.User != resumeRole || a.Database != database {
 		t.Fatal("exact separate disposable logins rejected")
 	}
 	for _, badResume := range []string{
@@ -33,8 +33,37 @@ func TestWorkerConfigsRequireIndependentScratchLogins(t *testing.T) {
 		uri(resumeRole, passwordB, "localhost:5439", database, "sslmode=disable"),
 		uri(resumeRole, passwordB, "127.0.0.1:5439", database, "sslmode=disable&options=-crole%3Dother"),
 	} {
-		if _, _, err := workerConfigs(scan, badResume); !errors.Is(err, errWorkerConfig) {
+		if _, _, err := workerConfigs(scan, badResume, false); !errors.Is(err, errWorkerConfig) {
 			t.Fatal("unsafe disposable database input accepted")
+		}
+	}
+}
+
+func TestInstalledWorkerConfigsRejectScratchAndUnexpectedEndpoint(t *testing.T) {
+	makeURI := func(role, password, endpoint, database string) string {
+		return fmt.Sprintf("postgres://%s:%s@%s/%s?sslmode=disable", role, password, endpoint, database)
+	}
+	primary := strings.Repeat("12", 32)
+	secondary := strings.Repeat("21", 32)
+	host := installedHost + ":5432"
+	scan := makeURI(installedScanRole, primary, host, installedDatabase)
+	resume := makeURI(installedResumeRole, secondary, host, installedDatabase)
+	if _, _, err := workerConfigs(scan, resume, true); err != nil {
+		t.Fatal("exact installed credential pair rejected")
+	}
+	if _, _, err := workerConfigs(scan, resume, false); !errors.Is(err, errWorkerConfig) {
+		t.Fatal("scratch mode accepted installed inputs")
+	}
+	for _, input := range []string{
+		makeURI(installedResumeRole, primary, host, installedDatabase),
+		makeURI(resumeRole, secondary, host, installedDatabase),
+		makeURI(installedResumeRole, secondary, "127.0.0.1:5439", "ppv2_offer_qa_callback"),
+		makeURI(installedResumeRole, secondary, "postgres:5432", installedDatabase),
+		makeURI(installedResumeRole, secondary, host, "ppv2_offer_qa_callback"),
+		resume + "&options=-crole%3Dother",
+	} {
+		if _, _, err := workerConfigs(scan, input, true); !errors.Is(err, errWorkerConfig) {
+			t.Fatal("installed mode accepted an unexpected credential")
 		}
 	}
 }

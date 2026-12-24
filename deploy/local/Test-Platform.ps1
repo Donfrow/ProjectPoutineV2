@@ -2,6 +2,9 @@
 param([switch] $Browser)
 
 $ErrorActionPreference = 'Stop'
+if ($Browser -and (!$env:V2_TEST_SYSTEM_USERNAME -or !$env:V2_TEST_SYSTEM_PASSWORD)) {
+    throw 'Set V2_TEST_SYSTEM_USERNAME and V2_TEST_SYSTEM_PASSWORD for a System Admin test account with a non-temporary password.'
+}
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $runtime = Join-Path $root 'bin/projectpoutine-v2'
 $kubeconfig = Join-Path $runtime 'kubeconfig.yaml'
@@ -33,7 +36,26 @@ function Get-PrivateDeployment([string] $Name) {
     return $deployment
 }
 
+function Test-AdminGateway {
+    $name = 'ppv2-admin-gateway'
+    if (!(Get-Command docker -ErrorAction SilentlyContinue)) { return $false }
+    $installed = docker --context desktop-linux ps -a --filter "name=^/$name$" --format '{{.Names}}'
+    if ($LASTEXITCODE -ne 0) { throw 'Could not check the Docker admin gateway.' }
+    if ($installed -ne $name) { return $false }
+    $ports = docker --context desktop-linux container inspect $name --format '{{json .NetworkSettings.Ports}}' | ConvertFrom-Json
+    if ($LASTEXITCODE -ne 0 -or !$ports) { throw 'The installed admin gateway is unavailable.' }
+    foreach ($port in @(28443,28444)) {
+        $bindings = $ports."$port/tcp"
+        if (!$bindings -or $bindings.Count -ne 1 -or $bindings[0].HostIp -ne '127.0.0.1' -or $bindings[0].HostPort -ne "$port") {
+            throw "Expected the Docker admin gateway to publish 127.0.0.1:$port."
+        }
+    }
+    return $true
+}
+
 function Start-Tunnel([string] $Name, [int] $Port) {
+    # The installed gateway follows the Service through pod replacement.
+    if ($useGateway) { return }
     $arguments = @('--kubeconfig', ('"{0}"' -f $kubeconfig), '--context', $context, '-n', $namespace,
         'port-forward', '--address', '127.0.0.1', "service/$Name", "${Port}:8443")
     $process = Start-Process -FilePath $kubectl -ArgumentList $arguments -WindowStyle Hidden -PassThru
@@ -47,7 +69,7 @@ function Stop-Tunnel($Process) {
 
 function Wait-Health([string] $Base, $Process) {
     for ($i = 0; $i -lt 30; $i++) {
-        if ($Process.HasExited) { throw 'A private platform port-forward exited before becoming healthy.' }
+        if ($Process -and $Process.HasExited) { throw 'A private platform port-forward exited before becoming healthy.' }
         $health = Invoke-Platform -Path /healthz -Base $Base -PermitTransportError
         if ($health.Status -in @(200,204)) { return }
         Start-Sleep -Milliseconds 300
@@ -226,7 +248,6 @@ function Test-PlatformBrowser($Admin, [string] $AgentEmail, [string] $AgentPassw
         tenantUrl = $tenantBase; systemUrl = $operatorBase; tenant = $Admin.Slug
         adminEmail = $Admin.Email; adminPassword = $Admin.Password
         agentEmail = $AgentEmail; agentPassword = $AgentPassword
-        token = (Get-Content -LiteralPath $authorization -Encoding ASCII -Raw).Trim().Substring(22)
     } | ConvertTo-Json -Compress | Set-Content -LiteralPath $inputFile -Encoding ASCII
     $driver = @'
 const {spawn} = require('node:child_process')
@@ -248,6 +269,10 @@ async function waitFor(check, failure) {
 
 async function run() {
     const config = JSON.parse(await readFile(process.argv[2], 'utf8'))
+    const username = process.env.V2_TEST_SYSTEM_USERNAME
+    const password = process.env.V2_TEST_SYSTEM_PASSWORD
+    delete process.env.V2_TEST_SYSTEM_USERNAME
+    delete process.env.V2_TEST_SYSTEM_PASSWORD
     const pins = await Promise.all(config.certificates.map(async path => {
         const cert = new X509Certificate(await readFile(path))
         return createHash('sha256').update(cert.publicKey.export({format: 'der', type: 'spki'})).digest('base64')
@@ -301,6 +326,7 @@ async function run() {
         )
         const submit = async (formID, fields) => {
             await visible(formID)
+            await waitFor(() => evaluate(formID==='operator-login' ? '!document.querySelector("main[aria-busy=true]")' : '!busy'), 'Workspace session check did not complete.')
             await evaluate('(() => { const form = document.getElementById(' + JSON.stringify(formID) + ');' +
                 'for (const [name, value] of Object.entries(' + JSON.stringify(fields) + ')) form.elements[name].value = value;' +
                 'form.requestSubmit(); })()')
@@ -327,9 +353,48 @@ async function run() {
         await click('signout')
         await visible('tenant-login')
         await call('Page.navigate', {url: config.systemUrl})
-        await submit('operator-login', {token: config.token})
+        await submit('operator-login', {username, password})
         await visible('system')
-        await waitFor(() => evaluate('document.getElementById("tenant-rows").innerText.includes(' + JSON.stringify(config.tenant) + ')'), 'System tenant directory did not load.')
+        await visible('tenant-rows')
+        const section = async key => {
+            await evaluate('document.querySelector("[data-section=' + key + ']").click()')
+            await waitFor(() => evaluate('!document.querySelector("main[aria-busy=true]")'), 'Console busy')
+            if (await evaluate('!!document.querySelector("#notice[data-error=true]:not([hidden])")')) throw new Error('Console error on '+key)
+            if (!await reflows()) throw new Error('Console overflow on '+key)
+        }
+        await section('tenants')
+        await waitFor(() => evaluate('document.querySelector("#workspace table").innerText.includes(' + JSON.stringify(config.tenant) + ')'), 'System tenant directory did not load.')
+        await section('telephony')
+        await evaluate('document.getElementById("choose-tenant").click()')
+        await waitFor(() => evaluate('document.getElementById("tenant-picker").open'), 'Missing tenant picker')
+        await evaluate(`(() => {
+            const choice = Array.from(document.querySelectorAll("#picker-list button span")).find(x=>x.textContent===${JSON.stringify(config.tenant)});
+            if (!choice) throw Error("Missing QA tenant");
+            choice.parentElement.click();
+        })()`)
+        await waitFor(() => evaluate('!document.querySelector("main[aria-busy=true]")'), 'Tenant unavailable')
+        await section('did')
+        if (await evaluate('!!document.querySelector("#workspace [name=extension]") || !document.querySelector("#workspace [name=trunk]")')) throw Error("DID ownership error")
+        await section('plan')
+        await waitFor(() => evaluate('!!document.querySelector(".dial-presets")'), 'Dial editor missing')
+        for (const [choice,count] of [["0",3],["1",1],["2",1],["3",1],["4",21],["area",6]]) {
+            await evaluate(`(() => {
+                const box=document.querySelector(".dial-presets");
+                const preset=box.querySelector("select");
+                document.querySelector("textarea[name=patterns]").value="";
+                preset.value=${JSON.stringify(choice)};
+                preset.dispatchEvent(new Event("change"));
+                box.querySelector("input").value="416, 905";
+                box.querySelector("button").click();
+            })()`)
+            await waitFor(() => evaluate('!document.querySelector("main[aria-busy=true]") && !!document.querySelector(".dial-preview:not([hidden])")'), 'NANP preview unavailable')
+            const lines=await evaluate('document.querySelector(".dial-preview").textContent')
+            if(lines.split("\n").length!==count || !lines.includes("[2-9]") || !await reflows()) throw Error("NANP preview mismatch "+choice)
+        }
+        console.log('Six NANP draft previews passed.')
+        for (const key of ['domain','provider','trunk','extension','callerid','messaging','smsprovider','smsnumber','calls','events','failures','audit','system-users']) await section(key)
+        if (!await evaluate('["username","firstName","lastName","email"].every(key=>!!document.getElementById("system-create-user")?.elements[key])')) throw Error("Missing admin profile fields")
+        await section("password")
         if (!await reflows()) throw new Error('System Admin horizontally overflows at 390 CSS pixels.')
         await click('signout')
         await visible('operator-login')
@@ -460,9 +525,14 @@ if ((Invoke-Kube config current-context) -ne $context -or
 }
 Get-PrivateDeployment platform-system | Out-Null
 Get-PrivateDeployment platform-tenant | Out-Null
-foreach ($port in @(28443,28444)) {
-    $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, $port)
-    try { $listener.Start() } catch { throw "QA loopback port $port is in use." } finally { $listener.Stop() }
+$useGateway = Test-AdminGateway
+if ($useGateway) {
+    Write-Output 'Testing through the installed Docker admin gateway.'
+} else {
+    foreach ($port in @(28443,28444)) {
+        $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, $port)
+        try { $listener.Start() } catch { throw "QA loopback port $port is in use." } finally { $listener.Stop() }
+    }
 }
 $foundationBefore = Get-FoundationEvidence
 New-Item -ItemType Directory -Path $scratch | Out-Null

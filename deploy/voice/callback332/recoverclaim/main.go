@@ -25,6 +25,28 @@ func main() {
 	var err error
 	target := seventhTarget
 	args := os.Args[1:]
+	if len(args) == 2 && args[1] == "eligible09" {
+		target, args = eligible09, args[:1]
+	}
+	if len(args) == 2 && args[1] == "parked08" {
+		target, args = parked08, args[:1]
+	}
+	if len(args) == 2 && args[1] == "prepark07" {
+		target, args = prePark07, args[:1]
+	}
+	if len(args) == 1 && (args[0] == "native-no-answer-06" || args[0] == "native-no-answer-06-check" ||
+		args[0] == "native-no-answer-07" || args[0] == "native-no-answer-07-check" ||
+		args[0] == "native-no-answer-08" || args[0] == "native-no-answer-08-check" ||
+		args[0] == "native-no-answer-09" || args[0] == "native-no-answer-09-check" ||
+		args[0] == "native-no-answer-10" || args[0] == "native-no-answer-10-check" ||
+		args[0] == "native-no-answer-11" || args[0] == "native-no-answer-11-check") {
+		trial := strings.TrimSuffix(strings.TrimPrefix(args[0], "native-no-answer-"), "-check")
+		if err := retireNoAnswer(ctx, os.Stdin, os.Stdout, trial, strings.HasSuffix(args[0], "-check")); err != nil {
+			fmt.Fprintln(os.Stderr, "Exact native retirement did not verify.")
+			os.Exit(1)
+		}
+		return
+	}
 	if len(args) == 2 && args[1] == "ninth" {
 		target, args = ninthTarget, args[:1]
 	}
@@ -76,6 +98,10 @@ func privateFile(dir, name string, mode uint32, size int) ([]byte, error) {
 }
 
 func privateFileWithDirectoryMode(dir, name string, dirMode, mode uint32, size int) ([]byte, error) {
+	return privateFileBounded(dir, name, dirMode, mode, size, size)
+}
+
+func privateFileBounded(dir, name string, dirMode, mode uint32, minSize, maxSize int) ([]byte, error) {
 	fd, err := unix.Open(dir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return nil, err
@@ -92,11 +118,11 @@ func privateFileWithDirectoryMode(dir, name string, dirMode, mode uint32, size i
 	f := os.NewFile(uintptr(file), "protected Station input")
 	defer f.Close()
 	if unix.Fstat(file, &stat) != nil || stat.Uid != 65532 || stat.Gid != 65532 || stat.Nlink != 1 ||
-		stat.Mode != unix.S_IFREG|mode || stat.Size != int64(size) {
+		stat.Mode != unix.S_IFREG|mode || stat.Size < int64(minSize) || stat.Size > int64(maxSize) {
 		return nil, errors.New("invalid exact native file")
 	}
-	body, err := io.ReadAll(io.LimitReader(f, int64(size)+1))
-	if err != nil || len(body) != size {
+	body, err := io.ReadAll(io.LimitReader(f, int64(maxSize)+1))
+	if err != nil || int64(len(body)) != stat.Size {
 		return nil, errors.New("invalid exact native input size")
 	}
 	return body, nil
@@ -136,6 +162,10 @@ func retireNative(ctx context.Context, target recoveryTarget, checkOnly bool) er
 	}
 	defer clear(password)
 	if checkOnly && target.terminalLeg != "" {
+		if target.pins["attempt"] == parked08.pins["attempt"] || target.pins["attempt"] == eligible09.pins["attempt"] {
+			return stationrelay.CheckExpiredPreparedCustodyTerminal(ctx, scope, string(password), target.terminalLeg,
+				target.pins["recipient"], time.UnixMicro(target.terminalMicro).UTC())
+		}
 		if target.preparedCustody {
 			return stationrelay.CheckExpiredPreparedCustodyTerminal(ctx, scope, string(password), target.terminalLeg,
 				target.recipientLeg, time.UnixMicro(target.terminalMicro).UTC())
@@ -166,6 +196,10 @@ func retireNative(ctx context.Context, target recoveryTarget, checkOnly bool) er
 		return errors.New("invalid private Station key")
 	}
 	if target.terminalLeg != "" {
+		if target.pins["attempt"] == parked08.pins["attempt"] || target.pins["attempt"] == eligible09.pins["attempt"] {
+			return stationrelay.RetireExpiredPreparedCustodyTerminal(ctx, scope, string(password), key, target.terminalLeg,
+				target.pins["recipient"], time.UnixMicro(target.terminalMicro).UTC())
+		}
 		if target.preparedCustody {
 			return stationrelay.RetireExpiredPreparedCustodyTerminal(ctx, scope, string(password), key, target.terminalLeg,
 				target.recipientLeg, time.UnixMicro(target.terminalMicro).UTC())

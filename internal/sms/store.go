@@ -6,7 +6,9 @@ import (
 	"database/sql"
 	"errors"
 	"regexp"
+	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -48,10 +50,18 @@ type Receipt struct {
 }
 
 type Evidence struct {
-	Sender   string  `json:"sender"`
-	Text     string  `json:"text"`
-	CanReply bool    `json:"canReply"`
-	Replies  []Reply `json:"replies"`
+	Messages []Message `json:"messages"`
+	Earlier  bool      `json:"earlier"`
+	Sender   string    `json:"sender"`
+	Text     string    `json:"text"`
+	CanReply bool      `json:"canReply"`
+	Replies  []Reply   `json:"replies"`
+}
+
+type Message struct {
+	ID         string    `json:"id"`
+	Text       string    `json:"text"`
+	AcceptedAt time.Time `json:"acceptedAt"`
 }
 
 type Store struct{ db *sql.DB }
@@ -199,6 +209,10 @@ func (s *Store) Accept(ctx context.Context, bindingUUID string, delivery Deliver
 			if previousSender != delivery.Sender || previousText != delivery.Text || previousKind != kind {
 				_, err := tx.ExecContext(ctx, `INSERT INTO v2_sms.receipt_conflicts (tenant_id,receipt_id)
 					VALUES ($1,$2) ON CONFLICT DO NOTHING`, tenant.String, receipt.ID)
+				if err == nil && kind == "stop" {
+					_, err = tx.ExecContext(ctx, `INSERT INTO v2_sms.conflicting_stops(tenant_id,binding_id,sender,receipt_id)
+						VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING`, tenant.String, bindingUUID, delivery.Sender, receipt.ID)
+				}
 				rejected = ErrConflict
 				return Receipt{}, err
 			}
@@ -220,9 +234,23 @@ func (s *Store) Accept(ctx context.Context, bindingUUID string, delivery Deliver
 			}
 			return Receipt{}, ErrLimit
 		}
-		err = tx.QueryRowContext(ctx, `INSERT INTO v2_sms.receipts (tenant_id,binding_id,queue_id,delivery_id,sender,body,kind,next_attempt_at)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,CASE WHEN $7='stop' THEN 'infinity'::timestamptz ELSE clock_timestamp() END) RETURNING id`, tenant.String, bindingUUID, queueID, delivery.DeliveryID,
-			delivery.Sender, delivery.Text, kind).Scan(&receipt.ID)
+		var root sql.NullString
+		if kind == "message" {
+			// Check the deterministic Router key even before link commits. A
+			// lost enqueue ACK can outlive the interaction itself.
+			err = tx.QueryRowContext(ctx, `SELECT r.id FROM v2_sms.receipts r
+				LEFT JOIN v2_routing.interactions i ON i.tenant_id=r.tenant_id AND i.external_id='sms:'||r.id::text
+				WHERE r.tenant_id=$1 AND r.binding_id=$2 AND r.sender=$3 AND r.kind='message' AND r.thread_root IS NULL
+				AND ((r.interaction_id IS NULL AND i.id IS NULL) OR
+				     (i.queue_id=r.queue_id AND i.state IN ('pending','offered','active')))
+				ORDER BY r.accepted_at DESC,r.id DESC LIMIT 1`, tenant.String, bindingUUID, delivery.Sender).Scan(&root)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return Receipt{}, err
+			}
+		}
+		err = tx.QueryRowContext(ctx, `INSERT INTO v2_sms.receipts (tenant_id,binding_id,queue_id,delivery_id,sender,body,kind,thread_root,next_attempt_at)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,CASE WHEN $7='stop' OR $8::uuid IS NOT NULL THEN 'infinity'::timestamptz ELSE clock_timestamp() END) RETURNING id`, tenant.String, bindingUUID, queueID, delivery.DeliveryID,
+			delivery.Sender, delivery.Text, kind, root).Scan(&receipt.ID)
 		if err == nil && kind == "stop" {
 			_, err = tx.ExecContext(ctx, `INSERT INTO v2_sms.reply_suppressions (tenant_id,binding_id,sender,receipt_id)
 				VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING`, tenant.String, bindingUUID, delivery.Sender, receipt.ID)
@@ -244,7 +272,30 @@ func (s *Store) ReadAssigned(ctx context.Context, tenant, actor, interaction str
 		if err != nil {
 			return Evidence{}, err
 		}
-		replies, err := assignedReplies(ctx, tx, tenant, actor, interaction)
-		return Evidence{Sender: source.sender, Text: source.text, CanReply: source.canReply, Replies: replies}, err
+		view := Evidence{Sender: source.sender, Text: source.text, CanReply: source.canReply}
+		rows, err := tx.QueryContext(ctx, `SELECT id,body,accepted_at FROM v2_sms.receipts
+			WHERE tenant_id=$1 AND (id=$2 OR thread_root=$2)
+			ORDER BY accepted_at DESC,id DESC LIMIT 51`, tenant, source.id)
+		if err != nil {
+			return Evidence{}, err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var m Message
+			if err := rows.Scan(&m.ID, &m.Text, &m.AcceptedAt); err != nil {
+				return Evidence{}, err
+			}
+			view.Messages = append(view.Messages, m)
+		}
+		if err := rows.Err(); err != nil {
+			return Evidence{}, err
+		}
+		if len(view.Messages) > 50 {
+			view.Earlier = true
+			view.Messages = view.Messages[:50]
+		}
+		slices.Reverse(view.Messages)
+		view.Replies, err = assignedReplies(ctx, tx, tenant, actor, interaction)
+		return view, err
 	})
 }

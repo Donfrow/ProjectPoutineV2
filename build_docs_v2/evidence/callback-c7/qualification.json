@@ -1,0 +1,80 @@
+{
+  "verified": "2026-12-23T17:22:56.716Z",
+  "installedAt": "2026-12-23T17:22:28.646Z",
+  "generation": 59,
+  "systemImage": "docker.io/projectpoutine-v2/platform@sha256:8d4a7ed26ea996b36a63fe77aae77a78c10ce8fdbe2f039593ec0634974db390",
+  "health": [
+    204,
+    204
+  ],
+  "readyPods": 15,
+  "voice": {
+    "healthy": true,
+    "enabled": false,
+    "mediaEnabled": false,
+    "observing": false,
+    "pending": 0,
+    "channels": 0
+  },
+  "providers": 0,
+  "inventory": {
+    "observed": "df1c726c60225c10b36329dc30a521b6ad88682ccfe74ebae39b89810da202bf",
+    "historical": "0863c182d7d84fd6a2e9af0069f678bf2ac17ada119111cca4ba752b6c67435d"
+  },
+  "stationBase": "b2623edcb7493fd16b7067cd48e1f1453753bc5f28360eb7b8876bc22f127481",
+  "generation58Base": "88a33e4baa2accb91074a3c7822b3106eca7f92f3207767800ebc65086dd1ce3",
+  "c1StationBase": "beb3868f792bfaf3e7843832e814ed07a073d5a66eeae58d0ecb51c7d2cfaf13",
+  "priorStationBase": "ff0618e3a7e446a55deee8dff8ff313f0e84ff00bfe2eb755e4a193bef83b6be",
+  "hashes": {
+    "FreeSwitchTopology.cjs": "318657d9fe9ffc4c9b2c7e6cb399408aa265eef4abf14deaa96c2106a763d53c",
+    "Check-InstalledFeatures.cjs": "a3b36e366ac376bb510ae6e3e62d8e31dc2b0ab258120688d6879643cfc6da2b",
+    "Check-RecoveryHost.cjs": "4fc086010cefcfeec86a4557523f24eb30aa8b2456a2991c16d189045c6b44f4",
+    "Check-StateRelease.cjs": "bbdf4d2769daca5ae8e118faa968ad30b083518a4b17a42b4c71ae5a0623514c"
+  },
+  "trust": true,
+  "journal": "f46da5500f7857a9a0fa9246f5dcd64ce647a117678233b706ba162b789c91f1",
+  "runs": [
+    {
+      "at": "2026-12-23T17:21:51.331Z",
+      "scope": "Unbound server dry run and isolated local-profile startup",
+      "image": "postgres@sha256:f1c3376c26f2609ab9f29f71f824103fe2fcd8ee0346485cb6122a4f93df6f94",
+      "binary": "2ed725f2bc0562d4a62f56e96d0ad96a5ec82364bc517df80f94eca0e84a63e3",
+      "template": "cbf2e02af96ef9e3c9e12ee37528a196deff0c1665a4c9a3b6a7ba7bfb528065",
+      "overlay": "fe05173c7abf0b0c8e1e74ed69b296d806b10426234df0bc4d3e819324fcd7fd",
+      "checks": [
+        "TestCallbackC7Bootstrap",
+        "TestCallbackC7Bootstrap/reject-mismatched-release",
+        "TestCallbackC7Bootstrap/reject-incomplete-browser",
+        "TestCallbackC7Bootstrap/reject-reused-station-pin",
+        "TestCallbackC7Bootstrap/reject-missing-promotion"
+      ],
+      "sealed": true,
+      "cleaned": true,
+      "installedChange": false
+    },
+    {
+      "at": "2026-12-23T17:23:25.591Z",
+      "scope": "Unbound server dry run and isolated local-profile startup",
+      "image": "postgres@sha256:f1c3376c26f2609ab9f29f71f824103fe2fcd8ee0346485cb6122a4f93df6f94",
+      "binary": "0106de2757cdae23e1e9585765dae66033fdacafa320e1c37e379d52626d2532",
+      "template": "cbf2e02af96ef9e3c9e12ee37528a196deff0c1665a4c9a3b6a7ba7bfb528065",
+      "overlay": "f619006b0aa1c103ae18c9b8026fbfabba8220f76bf1f3490b2a025c3055cd04",
+      "checks": [
+        "TestCallbackC7Bootstrap",
+        "TestCallbackC7Bootstrap/reject-mismatched-release",
+        "TestCallbackC7Bootstrap/reject-incomplete-browser",
+        "TestCallbackC7Bootstrap/reject-reused-station-pin",
+        "TestCallbackC7Bootstrap/reject-missing-promotion"
+      ],
+      "sealed": true,
+      "cleaned": true,
+      "installedChange": false
+    }
+  ],
+  "independentRunIndex": 1,
+  "alert": "Same test process admitted one booking, applied one local position alert, checked unchanged intent and exactly one alert after replay",
+  "regressionTests": 11,
+  "fullGoTests": true,
+  "vet": true,
+  "installedStation": false
+}

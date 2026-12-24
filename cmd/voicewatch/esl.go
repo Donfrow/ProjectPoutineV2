@@ -36,10 +36,12 @@ const (
 )
 
 type observationEvent struct {
+	ReturnIdentity      string
 	Kind, CoreID, LegID string
 	At                  time.Time
 	Admission           bool
 	EndReason           string
+	Survey              string
 	PeerID              string
 	TokenDigest         string
 	TransferMarker      string
@@ -295,6 +297,13 @@ func decodeESLEvent(body []byte) (observationEvent, error) {
 			return observationEvent{}, nil
 		}
 		switch fields["Caller-Context"] {
+		case "poutine-survey":
+			if fields["Caller-Destination-Number"] != "9358" || fields["variable_poutine_voice_observer"] != "v2-survey" ||
+				fields["Event-Name"] != "CHANNEL_HANGUP_COMPLETE" {
+				return observationEvent{}, nil
+			}
+			event.Admission = true
+			event.Survey = surveyOutcome(fields)
 		case eslTransferContext:
 			if fields["Caller-Destination-Number"] != eslTransferDestination || fields["variable_poutine_voice_observer"] != eslTransferID {
 				return observationEvent{}, nil
@@ -308,10 +317,16 @@ func decodeESLEvent(body []byte) (observationEvent, error) {
 			return observationEvent{}, nil
 		}
 		switch {
-		case fields["Caller-Context"] == eslTransferContext:
+		case fields["Caller-Context"] == eslTransferContext || fields["Caller-Context"] == "poutine-survey":
 		case fields["Caller-Destination-Number"] == "7002" && fields["variable_poutine_voice_observer"] == eslObservationID:
 		case fields["Caller-Destination-Number"] == "7003" && fields["variable_poutine_voice_observer"] == eslAdmissionID:
 			event.Admission = true
+			// Only accept the authenticated directory identity. Caller ID, SIP
+			// From and X-headers are never trusted return destinations.
+			if id := fields["variable_sip_auth_username"]; fields["Event-Name"] == "CHANNEL_PARK" &&
+				fields["variable_sip_authorized"] == "true" && fields["variable_poutine_callback_identity"] == id && voicewire.IsUUID(id) {
+				event.ReturnIdentity = id
+			}
 		case fields["Caller-Destination-Number"] == "7004" && fields["variable_poutine_voice_observer"] == eslStationID:
 			event.Admission = true
 			if fields["Event-Name"] == "CHANNEL_PARK" {
@@ -403,7 +418,9 @@ func eslEventFields(body []byte) (map[string]string, error) {
 			default:
 				fields["DTMF-Category"] = "invalid"
 			}
-		case "Hangup-Cause", "variable_sip_hangup_disposition", transferReleaseHeader, holdMarkerHeader, "Event-Calling-Function",
+		case "variable_sip_auth_username", "variable_sip_authorized", "variable_poutine_callback_identity",
+			"variable_poutine_survey_answer", "variable_poutine_survey_finished", "variable_poutine_survey_answer_invalid",
+			"Hangup-Cause", "variable_sip_hangup_disposition", transferReleaseHeader, holdMarkerHeader, "Event-Calling-Function",
 			workflowMarkerHeader, "Playback-File-Path", "Playback-File-Type", "Playback-Status", "DTMF-Source", "Record-File-Path":
 			value, valid := eslFieldString(raw)
 			previous, seen := fields[name]
@@ -440,6 +457,29 @@ func eslEventFields(body []byte) (map[string]string, error) {
 		return nil, errors.New("unexpected data after ESL event")
 	}
 	return fields, nil
+}
+
+func surveyOutcome(fields map[string]string) string {
+	if fields["variable_poutine_survey_finished"] == "true" {
+		if answer, ok := fields["variable_poutine_survey_answer"]; ok {
+			if answer == "1" || answer == "2" {
+				return answer
+			}
+			return "failed"
+		}
+		if fields["variable_poutine_survey_answer_invalid"] != "" {
+			return "failed"
+		}
+		return "timeout"
+	}
+	switch fields["variable_sip_hangup_disposition"] {
+	case "recv_bye", "recv_cancel":
+		return "abandoned"
+	}
+	if fields["Hangup-Cause"] == "ALLOTTED_TIMEOUT" {
+		return "timeout"
+	}
+	return "failed"
 }
 
 func eslFieldString(raw json.RawMessage) (string, bool) {

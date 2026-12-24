@@ -34,6 +34,7 @@ func assignedSMS(ctx context.Context, tx *sql.Tx, tenant, actor, interaction str
 	var source assignedSMSReceipt
 	err := tx.QueryRowContext(ctx, `SELECT r.id,r.sender,r.body,i.revision,b.allow_replies
 		AND NOT EXISTS (SELECT FROM v2_sms.reply_safety AS f WHERE f.tenant_id=r.tenant_id)
+		AND NOT EXISTS (SELECT FROM v2_sms.conflicting_stops c WHERE c.tenant_id=r.tenant_id AND c.binding_id=b.id AND c.sender=r.sender)
 		AND NOT EXISTS (SELECT FROM v2_sms.reply_suppressions AS p WHERE p.tenant_id=r.tenant_id AND p.binding_id=b.id AND p.sender=r.sender)
 		FROM v2_sms.receipts AS r
 		JOIN v2_sms.bindings AS b ON b.tenant_id=r.tenant_id AND b.id=r.binding_id AND b.queue_id=r.queue_id
@@ -54,7 +55,12 @@ func scanReply(row interface{ Scan(...any) error }) (Reply, error) {
 }
 
 func assignedReplies(ctx context.Context, tx *sql.Tx, tenant, actor, interaction string) ([]Reply, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT `+replyFields+` FROM v2_sms.reply_intents
+	// A committed mailbox effect awaiting acknowledgement is never a
+	// reason to send again. Expose it until relay reconciliation finishes.
+	rows, err := tx.QueryContext(ctx, `SELECT id,request_id,route_revision,body,
+		CASE WHEN status='queued' AND EXISTS (SELECT FROM v2_sms.reply_mailbox m
+			WHERE m.tenant_id=i.tenant_id AND m.intent_id=i.id) THEN 'unknown' ELSE status END,
+		coalesce(reason,''),created_at FROM v2_sms.reply_intents i
 		WHERE tenant_id=$1 AND interaction_id=$2 AND agent_id=$3 ORDER BY created_at,id LIMIT $4`, tenant, interaction, actor, maxInteractionReplies)
 	if err != nil {
 		return nil, err

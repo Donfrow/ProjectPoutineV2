@@ -198,6 +198,16 @@ func fetchVoiceCommand(ctx context.Context, client *http.Client, claim voicewire
 }
 
 func (s *deliverySpool) commandWorker(ctx context.Context, client *http.Client, password string, mediaEnabled bool) error {
+	positions := make(announcements)
+	defer func() { positions.retire(time.Now().Add(time.Hour)) }()
+	var recorder nativeRecorder
+	defer func() { recorder.stop(context.Background(), client, password, false) }()
+	if mediaEnabled {
+		monitorCtx, cancel := context.WithCancel(ctx)
+		done := make(chan struct{})
+		go func() { defer close(done); s.monitorWorker(monitorCtx, client, password) }()
+		defer func() { cancel(); <-done }()
+	}
 	ticker := time.NewTicker(bridgeDispatchPeriod)
 	defer ticker.Stop()
 	for {
@@ -205,6 +215,7 @@ func (s *deliverySpool) commandWorker(ctx context.Context, client *http.Client, 
 		case <-ctx.Done():
 			return nil
 		case <-ticker.C:
+			positions.retire(time.Now())
 			if err := s.expireWorkflowMenus(time.Now()); err != nil {
 				return err
 			}
@@ -213,6 +224,7 @@ func (s *deliverySpool) commandWorker(ctx context.Context, client *http.Client, 
 			}
 			if claim, ready := s.workflowClaim(time.Now()); ready {
 				if command, claimed := fetchWorkflowCommand(ctx, client, claim); claimed {
+					positions.interrupt(ctx, password, command.Caller)
 					if err := s.workflowEffect(ctx, command, password); err != nil {
 						return err
 					}
@@ -221,9 +233,17 @@ func (s *deliverySpool) commandWorker(ctx context.Context, client *http.Client, 
 			if !mediaEnabled {
 				continue
 			}
+			recorder.poll(ctx, s, client, password)
 			if claim, ready := s.endClaim(time.Now()); ready {
 				if command, claimed := fetchEndCommand(ctx, client, claim); claimed {
-					if err := s.executeEnd(ctx, command, password); err != nil {
+					finalize, stopped := recorder.beforeChange(ctx, client, password, command.BridgeCommand)
+					// A failed recording stop must not carry audio into a survey.
+					if !stopped {
+						command.Survey = false
+					}
+					err := s.executeEnd(ctx, command, password)
+					finalize()
+					if err != nil {
 						return err
 					}
 				}
@@ -233,16 +253,25 @@ func (s *deliverySpool) commandWorker(ctx context.Context, client *http.Client, 
 					}
 				}
 				if command, claimed := fetchTransferCommand(ctx, client, claim); claimed {
-					if err := s.transferEffect(ctx, command, password); err != nil {
+					finalize, stopped := recorder.beforeChange(ctx, client, password, command.BridgeCommand)
+					if !stopped {
+						finalize()
+						continue
+					}
+					err := s.transferEffect(ctx, command, password)
+					finalize()
+					if err != nil {
 						return err
 					}
 				}
 			}
 			claim, ready := s.bridgeClaim(time.Now())
 			if !ready {
+				positions.play(ctx, s, client, password)
 				continue
 			}
 			if command, ready := fetchBridgeCommand(ctx, client, claim); ready {
+				positions.interrupt(ctx, password, command.Caller)
 				if err := s.executeBridge(ctx, command, password); err != nil {
 					return err
 				}
@@ -280,7 +309,13 @@ func withSwitchPair(ctx context.Context, password string, command voicewire.Brid
 func withSwitchControl(ctx context.Context, password string, commandDeadline time.Time,
 	run func(context.Context, net.Conn, *bufio.Reader) error,
 ) error {
-	ctx, cancel := context.WithDeadline(ctx, minTimeLimit(commandDeadline, time.Now().Add(time.Second)))
+	return withSwitchControlUntil(ctx, password, minTimeLimit(commandDeadline, time.Now().Add(time.Second)), run)
+}
+
+func withSwitchControlUntil(ctx context.Context, password string, commandDeadline time.Time,
+	run func(context.Context, net.Conn, *bufio.Reader) error,
+) error {
+	ctx, cancel := context.WithDeadline(ctx, commandDeadline)
 	defer cancel()
 	dial := net.Dialer{}
 	conn, err := dial.DialContext(ctx, "tcp4", eslAddress)
@@ -330,7 +365,7 @@ func writeSwitchEffect(ctx context.Context, conn net.Conn, reader *bufio.Reader,
 }
 
 func verifySwitchLeg(conn net.Conn, reader *bufio.Reader, leg, marker string) bool {
-	if !eslUUID(leg) || (marker != eslStationID && marker != eslAdmissionID && marker != eslTransferID) {
+	if !eslUUID(leg) || (marker != eslStationID && marker != eslAdmissionID && marker != eslTransferID && marker != "v2-voicemail-return") {
 		return false
 	}
 	exists, err := boundedESLAPI(conn, reader, "uuid_exists "+leg)

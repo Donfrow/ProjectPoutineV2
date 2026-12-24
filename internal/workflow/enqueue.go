@@ -52,6 +52,8 @@ func VoiceQueueTargets(graph Graph) []QueueTarget {
 		case "enqueue", VoiceVoicemail, VoiceCallback:
 			if queue, problem := parseFixedQueue(node); problem == "" {
 				targets = append(targets, QueueTarget{NodeID: node.ID, QueueID: queue, Kind: node.Kind})
+			} else if booking, ok := parseCallbackBooking(node); ok && node.Kind == VoiceCallback {
+				targets = append(targets, QueueTarget{NodeID: node.ID, QueueID: booking.QueueID, Kind: node.Kind})
 			}
 		}
 	}

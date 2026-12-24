@@ -13,6 +13,8 @@ const binaries = {
 };
 const custody = 'V2_CALLBACK_PHYSICAL_TERMINAL_CUSTODY_V6=1';
 const pickup = 'V2_CALLBACK_PHYSICAL_PICKUP_NATIVE=1';
+// The installed containers also serve connected calls and inherit these switches.
+const ringingCustody = '-u V2_CALLBACK_PHYSICAL_TERMINAL_CUSTODY_V6 -u V2_CALLBACK_PHYSICAL_PICKUP_NATIVE -u V2_CALLBACK_PHYSICAL_BRIDGE_NATIVE_QA';
 const browserPreparedMarker = 'STATION_BROWSER_ACTOR_PREPARED';
 const eligibilityPreparedMarker = 'STATION_RECIPIENT_ELIGIBILITY_PREPARED';
 const parkWitnessPreparedMarker = 'STATION_PARK_WITNESS_PREPARED';
@@ -44,6 +46,14 @@ const parkWitnessDiagnostics = new Map([
 ]);
 const actorActions = {
     executor: ['voice-switch', 65532, 65532, 'station-execute'],
+    preflightExecutor: ['voice-switch', 65532, 65532, 'station-execute', 'V2_CALLBACK_STATION_PREFLIGHT_FAULT=only'],
+    noAnswerExecutor: ['voice-switch', 65532, 65532, 'station-execute', 'V2_CALLBACK_STATION_PHYSICAL_RINGING=1'],
+    noAnswerClaimScope: ['voice-switch', 65532, 65532, 'station-execute'],
+    noAnswerAdmission: ['station-physical-admission', 65538, 65532, 'station-execute-physical-admission-no-answer', 'V2_CALLBACK_STATION_PHYSICAL_RINGING=1'],
+    noAnswerRecipient: ['station-recipient-reader', 65534, 65532, 'station-recipient-admission-read-ringing', 'V2_CALLBACK_STATION_PHYSICAL_RINGING=1'],
+    // Both ends use the recipient-proof handshake. V6 requires a live pickup/bridge witness.
+    noAnswerRelay: ['station-relay', 65532, 65532, 'station-relay-terminal-custody-recipient-proof', ringingCustody],
+    noAnswerWriter: ['station-terminal-writer', 65533, 65533, 'station-terminal-custody-recipient-proof', ringingCustody],
     readyPublisher: ['voice-switch', 65532, 65532, 'station-execute'],
     browser: ['station-browser-adapter', 65534, 65534, 'callback-station', 'V2_CALLBACK_PHYSICAL_PICKUP_MEDIA=1', browsermedia],
     relay: ['station-relay', 65532, 65532, 'station-relay-terminal-custody-recipient-proof', custody + ' ' + pickup],
@@ -155,13 +165,14 @@ const pickupProjectDiagnostics = new Map([
     ['physical callback pickup projection failed', 'projection-failed'],
 ]);
 
-function preparedBrowserGate(tenant, deadline) {
+function preparedBrowserGate(tenant, deadline, noAnswer) {
     if (/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.exec(tenant)?.[0] !== tenant) {
         throw new Error('The installed Browser preparation scope changed.');
     }
     return `printf '%s\\n' '${browserPreparedMarker}'
 denied() { printf 'STATION_BROWSER_ACTOR_DENIED %s\\n' "$1" >&2; exit 1; }
-wire=$(head -c 281 | base64 -w0) || denied frame
+${noAnswer ? `IFS= read -r -n 281 release || denied frame
+wire=$(printf '%s\\n' "$release" | base64 -w0) || denied frame` : 'wire=$(head -c 281 | base64 -w0) || denied frame'}
 IFS= read -r release < <(printf %s "$wire" | base64 -d) || denied frame
 test "$wire" = "$(printf '%s\\n' "$release" | base64 -w0)" || denied frame
 id_pattern='[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}'
@@ -237,17 +248,21 @@ printf -v eligibilityBudget '%d.%03ds' "$((remaining/1000))" "$((remaining%1000)
 
 function preparedClaimLane(phase, lane, stopAt) {
     const id = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
-    const scopes = { executor: '/station-executor/provision.json', relay: '/station-relay-input/scope.json',
-        parkRelay: '/station-relay-input/scope.json', readyPublisher: '/station-relay-control/input/scope.json' };
+    const scopes = { executor: '/station-executor/provision.json', preflightExecutor: '/station-executor/provision.json',
+        noAnswerExecutor: '/station-executor/provision.json', relay: '/station-relay-input/scope.json',
+        noAnswerRelay: '/station-relay-input/scope.json',
+        parkRelay: '/station-relay-input/scope.json', readyPublisher: '/station-relay-control/input/scope.json',
+        noAnswerClaimScope: '/station-relay-control/input/scope.json', noAnswerAdmission: '/station-physical-admission/no-answer.json' };
     if (!Object.hasOwn(scopes, phase) ||
         ![lane.attempt, lane.nonce, lane.tenant].every(value => typeof value === 'string' && id.exec(value)?.[0] === value) ||
         typeof lane.executorDigest !== 'string' || !/^[a-f0-9]{64}$/.test(lane.executorDigest) ||
         !Number.isSafeInteger(lane.original) || lane.original <= Date.now() || lane.original > stopAt) {
         throw new Error('The installed prepared claim lane changed.');
     }
-    const executor = phase === 'executor'
+    const executor = ['executor', 'preflightExecutor', 'noAnswerExecutor'].includes(phase)
         ? "test \"$digest\" = '" + lane.executorDigest + "'\ngrep -Fq -- '\"nonce\":\"" + lane.nonce + "\"' \"$scope\"\n"
         : '';
+    const admission = phase === 'noAnswerAdmission';
     return "printf '%s\\n' 'STATION_CLAIM_LANE_PREPARED " + phase + " " + lane.attempt + "'\n" +
         "wire=$(head -c 80 | base64 -w0)\n" +
         "IFS= read -r release < <(printf %s \"$wire\" | base64 -d)\n" +
@@ -257,11 +272,11 @@ function preparedClaimLane(phase, lane, stopAt) {
         "test \"$ready\" -lt '" + lane.original + "'\n" +
         "scope=" + scopes[phase] + "\n" +
         "test -f \"$scope\" && test ! -L \"$scope\"\n" +
-        "test \"$(stat -c '%u:%g:%a:%h' \"$scope\")\" = '65532:65532:400:1'\n" +
-        "test \"$(stat -c '%s' \"$scope\")\" -le 1536\n" +
+        "test \"$(stat -c '%u:%g:%a:%h' \"$scope\")\" = '65532:65532:" + (admission ? '440' : '400') + ":1'\n" +
+        "test \"$(stat -c '%s' \"$scope\")\" -le " + (admission ? 512 : 1536) + "\n" +
         "test \"$(sha256sum \"$scope\" | cut -d ' ' -f 1)\" = \"$digest\"\n" +
-        "grep -Fq -- '\"tenant\":\"" + lane.tenant + "\"' \"$scope\"\n" +
-        "grep -Fq -- '\"attempt\":\"" + lane.attempt + "\"' \"$scope\"\n" +
+        (admission ? '' : "grep -Fq -- '\"tenant\":\"" + lane.tenant + "\"' \"$scope\"\n" +
+        "grep -Fq -- '\"attempt\":\"" + lane.attempt + "\"' \"$scope\"\n") +
         executor +
         "now=$(date +%s%3N)\n" +
         "test \"$now\" -lt \"$ready\"\n" +
@@ -269,7 +284,30 @@ function preparedClaimLane(phase, lane, stopAt) {
         "printf -v readyBudget '%d.%03ds' \"$((remaining/1000))\" \"$((remaining%1000))\"\n";
 }
 
-function exactActorCommand(pod, voicePod, phase, deadline, scopeHash, diagnostic = false, preparedTenant, lane, observePickupGate = false) {
+function manual333Profile(pod, scope) {
+    const next = scope?.tenant === '3a02c610-cf7d-4d2e-b376-aef696e5f9fd';
+    if (next || scope?.tenant === '1248ef6c-2b59-4a36-b496-772549d4ac45') {
+        const retry = next ? diagnosticImages.manual333Next : diagnosticImages.manual333Retry;
+        const expectedScope = next ? '333dec1603' : '333dec1602';
+        const id = /^(?!00000000-0000-0000-0000-000000000000$)[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+        if (retry?.scope !== expectedScope || retry.tenant !== scope.tenant || scope.voicePod !== pod?.metadata?.uid || scope.queue !== retry.queue ||
+            scope.binding !== retry.binding || scope.runtime !== retry.runtime ||
+            (next && (retry.acceptanceVoicePod !== scope.voicePod || retry.runtime !== '7950b76b-aef8-4841-a6e6-42348c914d6c')) ||
+            ![retry.tenant, retry.queue, retry.binding, retry.runtime, scope.voicePod].every(value => typeof value === 'string' && id.test(value)) ||
+            typeof retry.rollout !== 'string' || !/^[a-f0-9]{10}$/.test(retry.rollout) ||
+            pod.metadata.annotations?.['projectpoutine.station-physical-rollout'] !== retry.rollout ||
+            retry.voice !== diagnosticImages.manual333.voice || retry.voicewatchSHA256 !== diagnosticImages.manual333.voicewatchSHA256 ||
+            retry.browserSHA256 !== diagnosticImages.manual333.browserSHA256) {
+            throw new Error('The 3.33 retry actor does not belong to its exact commissioned tuple.');
+        }
+        return retry;
+    }
+    if (scope?.tenant === diagnosticImages.manual333.tenant) return diagnosticImages.manual333;
+    return undefined;
+}
+
+function exactActorCommand(pod, voicePod, phase, deadline, scopeHash, diagnostic = false, preparedTenant, lane, observePickupGate = false, manual = false,
+    platformPreflight = false, noAnswer) {
     const actor = Object.hasOwn(actorActions, phase) && actorActions[phase];
     if (!actor || !Number.isSafeInteger(deadline) || deadline <= Date.now() || deadline - Date.now() > 75000 ||
         pod.metadata.uid !== voicePod || pod.metadata.deletionTimestamp ||
@@ -280,8 +318,38 @@ function exactActorCommand(pod, voicePod, phase, deadline, scopeHash, diagnostic
         pod.spec.hostPID || pod.spec.hostIPC) throw new Error('The installed Station actor target changed.');
 
     const [name, uid, gid, action, env, binary = voicewatch, pipes] = actor;
-    const pinnedImage = diagnostic ? diagnosticImages.voice : image;
-    const binaryHash = diagnostic && binary === browsermedia ? diagnosticImages.browserSHA256 : binaries[binary];
+    const scopedOnly = phase.startsWith('noAnswer');
+    const ringPhases = ['browser', 'noAnswerExecutor', 'noAnswerClaimScope', 'readyPublisher', 'parkRelay', 'park', 'eligibility',
+        'noAnswerRelay', 'noAnswerWriter', 'custodyReport', 'recipientBroker', 'transfer', 'noAnswerAdmission', 'noAnswerRecipient'];
+    if ((scopedOnly && !noAnswer) || (noAnswer && (!ringPhases.includes(phase) || platformPreflight || manual ||
+        !['333dec1606','333dec1607','333dec1608','333dec1609','333dec1610','333dec1611'].includes(noAnswer.replacementScope) || noAnswer.candidateScope !== noAnswer.replacementScope ||
+        pod.metadata.uid !== noAnswer.podUID || pod.metadata.name !== noAnswer.pod ||
+        pod.metadata.annotations['projectpoutine.station-no-answer-candidate'] !== noAnswer.candidateScope ||
+        pod.metadata.annotations['projectpoutine.station-physical-rollout'] !== noAnswer.rollout ||
+        !/^docker\.io\/projectpoutine-v2\/voice@sha256:[a-f0-9]{64}$/.test(noAnswer.image) ||
+        ![noAnswer.voicewatchSHA256, noAnswer.browserSHA256].every(value => /^[a-f0-9]{64}$/.test(value))))) {
+        throw new Error('The no-answer setup actor is outside its commissioned cohort.');
+    }
+    if ((['noAnswerExecutor','noAnswerRelay'].includes(phase) && !lane) || (!lane && ['noAnswerClaimScope', 'noAnswerAdmission'].includes(phase) &&
+        !/^[a-f0-9]{64}$/.test(scopeHash ?? ''))) throw new Error('The no-answer actor requires its original release digest.');
+    const manualProfile = manual === true ? diagnosticImages.manual333 : manual || undefined;
+    const faultProfile = [diagnosticImages.platformPreflight333, diagnosticImages.platformPreflight333Retry]
+        .find(profile => profile && profile.rollout === pod.metadata.annotations['projectpoutine.station-physical-rollout']);
+    if (phase === 'preflightExecutor' && (platformPreflight !== true || !lane) || platformPreflight && (
+        !['browser', 'preflightExecutor'].includes(phase) || !faultProfile ||
+        pod.metadata.annotations['projectpoutine.station-physical-rollout'] !== faultProfile.rollout ||
+        !/^docker\.io\/projectpoutine-v2\/voice@sha256:[a-f0-9]{64}$/.test(faultProfile.voice) ||
+        ![faultProfile.voicewatchSHA256, faultProfile.browserSHA256].every(value => /^[a-f0-9]{64}$/.test(value)))) {
+        throw new Error('The isolated platform preflight actor has no commissioned image and release scope.');
+    }
+    if (manualProfile && pod.metadata.annotations['projectpoutine.station-physical-rollout'] !== manualProfile.rollout) {
+        throw new Error('The 3.33 manual actor does not belong to its commissioned rollout.');
+    }
+    const pinnedImage = noAnswer?.image ?? (platformPreflight ? faultProfile.voice : manualProfile ? manualProfile.voice : diagnostic ? diagnosticImages.voice : image);
+    const binaryHash = noAnswer ? (binary === voicewatch ? noAnswer.voicewatchSHA256 : noAnswer.browserSHA256) :
+        platformPreflight ? (binary === voicewatch ? faultProfile.voicewatchSHA256 : faultProfile.browserSHA256) :
+        manualProfile && binary === voicewatch ? manualProfile.voicewatchSHA256 :
+            diagnostic && binary === browsermedia ? diagnosticImages.browserSHA256 : binaries[binary];
     const spec = pod.spec.containers.filter(container => container.name === name);
     const states = pod.status.containerStatuses.filter(container => container.name === name);
     const modes = spec[0]?.securityContext;
@@ -292,7 +360,8 @@ function exactActorCommand(pod, voicePod, phase, deadline, scopeHash, diagnostic
         (uid !== 65532 && (!modes.readOnlyRootFilesystem || modes.allowPrivilegeEscalation !== false))) {
         throw new Error('The installed Station actor image or Unix identity changed.');
     }
-    const run = [env && 'env ' + env, binary, action].filter(Boolean).join(' ');
+    const activation = noAnswer && phase === 'browser' ? `${env} V2_CALLBACK_STATION_NO_ANSWER_CLOSE=1` : env;
+    const run = [activation && 'env ' + activation, binary, action].filter(Boolean).join(' ');
     const eligibilityAttempt = phase === 'eligibility' ? scopeHash : undefined;
     const ingress = eligibilityAttempt ? 'printf \'%s\\n\' "$digest" | timeout --signal=TERM --kill-after=1s "$eligibilityBudget" ' :
         pipes === 'duplex' || pipes === 'input' ? 'cat | ' : '';
@@ -301,7 +370,7 @@ function exactActorCommand(pod, voicePod, phase, deadline, scopeHash, diagnostic
         "umask 077\nfile=$(mktemp /station-executor/.ready.XXXXXXXX)\n" +
         "trap 'rm -f \"$file\"' EXIT\nprintf '%s %s\\n' '" + lane.nonce + "' \"$digest\" > \"$file\"\n" +
         "test \"$(date +%s%3N)\" -lt \"$ready\"\nmv -T -n \"$file\" /station-executor/ready\ntest ! -e \"$file\"" :
-        lane && (phase === 'executor' || phase === 'parkRelay') ? 'exec timeout --signal=TERM --kill-after=1s "$readyBudget" ' + run :
+        lane && ['executor', 'preflightExecutor', 'noAnswerExecutor', 'parkRelay', 'noAnswerAdmission'].includes(phase) ? 'exec timeout --signal=TERM --kill-after=1s "$readyBudget" ' + run :
             pipes ? ingress + run + egress : `exec ${run}`;
     const relay = phase === 'relay' || phase === 'parkRelay';
     if (relay && !lane && (typeof scopeHash !== 'string' || /^[a-f0-9]{64}$/.exec(scopeHash)?.[0] !== scopeHash)) {
@@ -326,15 +395,24 @@ printf '%s\\n' STATION_PICKUP_PROJECT_RELEASE_ACCEPTED
     const parkAttempt = phase === 'park' ? scopeHash : undefined;
     const remoteGate = preparedTenant ? 'STATION_BROWSER_ACTOR_DENIED' : parkAttempt ? 'STATION_PARK_WITNESS_DENIED' : '';
     const denied = reason => remoteGate ? ` || { printf '%s\\n' '${remoteGate} ${reason}' >&2; exit 1; }` : '';
-    const prepared = preparedTenant ? `test "$(id -G)" = '65534 65532'${denied('identity')}\n${preparedBrowserGate(preparedTenant, deadline)}` :
+    const prepared = preparedTenant ? `test "$(id -G)" = '65534 65532'${denied('identity')}\n${preparedBrowserGate(preparedTenant, deadline, noAnswer)}` :
         parkAttempt ? preparedParkWitnessGate(parkAttempt, deadline) :
             eligibilityAttempt ? preparedEligibilityGate(eligibilityAttempt, deadline) :
                 lane ? preparedClaimLane(phase, lane, deadline) : '';
+    const readOwnScope = phase === 'noAnswerClaimScope';
+    const projectedFile = readOwnScope ? '/station-relay-control/input/scope.json' :
+        phase === 'noAnswerAdmission' ? '/station-physical-admission/no-answer.json' : undefined;
+    const verifyProjection = projectedFile && !lane ? `
+test -f '${projectedFile}' && test ! -L '${projectedFile}'
+test "$(stat -c '%u:%g:%a:%h' '${projectedFile}')" = '65532:65532:${readOwnScope ? '400' : '440'}:1'
+test "$(stat -c '%s' '${projectedFile}')" -le ${readOwnScope ? 1536 : 512}
+test "$(sha256sum '${projectedFile}' | cut -d ' ' -f 1)" = '${scopeHash}'
+` : '';
     const actorScript = `test "$(id -u):$(id -g)" = "${uid}:${gid}"${denied('identity')}
 test ! -e /var/run/secrets/kubernetes.io/serviceaccount/token${denied('token')}
 test "$(sha256sum ${binary} | cut -d ' ' -f 1)" = "${binaryHash}"${denied('binary')}
 test "$(date +%s%3N)" -lt "${deadline}"${denied('cutoff')}
-${relayCheck}${gate}${prepared}${invoke}`;
+${relayCheck}${gate}${prepared}${verifyProjection}${readOwnScope ? (lane ? `cat '${projectedFile}'; printf '\\n'` : `exec cat '${projectedFile}'`) : invoke}`;
     const budget = Math.ceil((deadline - Date.now()) / 1000);
     const encoded = Buffer.from(actorScript).toString('base64');
     return ['exec', '-i', pod.metadata.name, '-c', name, '--', 'timeout', '--signal=TERM', '--kill-after=1s',
@@ -342,24 +420,36 @@ ${relayCheck}${gate}${prepared}${invoke}`;
 }
 
 function launchInstalledActor(target, pod, phase, deadline, scopeHash, prepare = false, lane) {
-    const diagnostic = ['0d1b4ed6-a2dc-4cdc-9adb-a37a79dde4fd',
+    const platformPreflight = target.platformPreflight === true;
+    if (platformPreflight && ![diagnosticImages.platformPreflight333, diagnosticImages.platformPreflight333Retry]
+        .some(profile => profile?.tenant === target.scope.tenant && profile.rollout === pod.metadata.annotations?.['projectpoutine.station-physical-rollout'])) {
+        throw new Error('The isolated platform preflight actor is outside its commissioned tenant.');
+    }
+    const manual = manual333Profile(pod, target.scope);
+    const noAnswer = target.noAnswer === true ? require('./Callback333NoAnswerProfile.cjs').profileFor('tenant', target.scope.tenant) : undefined;
+    if (target.noAnswer === true && (!noAnswer || target.context !== 'k3d-projectpoutine-v2-dev' || target.namespace !== 'projectpoutine-v2' ||
+        target.scope.tenant !== noAnswer.tenant || target.scope.runtime !== noAnswer.runtime ||
+        target.scope.switchCore !== noAnswer.acceptanceVoiceCore || target.scope.voicePod !== noAnswer.podUID)) {
+        throw new Error('The installed no-answer setup actor is outside its exact original scope.');
+    }
+    const diagnostic = Boolean(manual) || ['0d1b4ed6-a2dc-4cdc-9adb-a37a79dde4fd',
         diagnosticImages.subsequentTenant, diagnosticImages.protectedTenant, diagnosticImages.preparedTenant,
         diagnosticImages.tenthTenant, diagnosticImages.eleventhTenant, diagnosticImages.twelfthTenant,
         diagnosticImages.thirteenthTenant, diagnosticImages.fourteenthTenant, diagnosticImages.fifteenthTenant,
         diagnosticImages.sixteenthTenant, diagnosticImages.seventeenthTenant, diagnosticImages.eighteenthTenant, diagnosticImages.nineteenthTenant].filter(Boolean).includes(target.scope.tenant);
-    const claimTenant = (diagnosticImages.fifteenthReplacement === '332dec13fb' && target.scope.tenant === diagnosticImages.fifteenthTenant) ||
+    const claimTenant = Boolean(manual) || (diagnosticImages.fifteenthReplacement === '332dec13fb' && target.scope.tenant === diagnosticImages.fifteenthTenant) ||
         (diagnosticImages.sixteenthReplacement === '332dec13fc' && target.scope.tenant === diagnosticImages.sixteenthTenant) ||
         (diagnosticImages.seventeenthReplacement === '332dec13fd' && target.scope.tenant === diagnosticImages.seventeenthTenant) ||
         (diagnosticImages.eighteenthReplacement === '332dec13fe' && target.scope.tenant === diagnosticImages.eighteenthTenant) ||
         (diagnosticImages.nineteenthReplacement === '332dec13ff' && target.scope.tenant === diagnosticImages.nineteenthTenant);
-    if (lane && (!claimTenant || lane.tenant !== target.scope.tenant)) {
+    if (lane && ((!claimTenant && !platformPreflight && !noAnswer) || lane.tenant !== target.scope.tenant)) {
         throw new Error('The prepared claim lane is outside the commissioned scope.');
     }
-    const observePickupGate = phase === 'pickupProject' && typeof target.scope.tenant === 'string' && (
+    const observePickupGate = phase === 'pickupProject' && typeof target.scope.tenant === 'string' && (Boolean(manual) ||
         (diagnosticImages.eighteenthReplacement === '332dec13fe' && target.scope.tenant === diagnosticImages.eighteenthTenant) ||
         (diagnosticImages.nineteenthReplacement === '332dec13ff' && target.scope.tenant === diagnosticImages.nineteenthTenant));
     const command = exactActorCommand(pod, target.scope.voicePod, phase, deadline, scopeHash, diagnostic,
-        prepare ? target.scope.tenant : undefined, lane, observePickupGate);
+        prepare ? target.scope.tenant : undefined, lane, observePickupGate, platformPreflight ? undefined : manual, platformPreflight, noAnswer);
     const flags = ['--kubeconfig', target.kubeconfig, '--context', target.context, '-n', target.namespace];
     const process = spawn(target.kubectl, [...flags, ...command], { windowsHide: true, shell: false, stdio: ['pipe', 'pipe', 'pipe'] });
     const readDiagnostic = phase === 'browser' ? readBrowserDiagnostic(process.stderr) :
@@ -378,10 +468,12 @@ function launchInstalledActor(target, pod, phase, deadline, scopeHash, prepare =
         });
     });
     closed.catch(() => {});
-    if (!prepare && !lane && phase !== 'eligibility' && phase !== 'transfer' && phase !== 'pickupProject' && !(phase === 'park' && scopeHash)) process.stdin.end();
+    if (!prepare && !lane && phase !== 'eligibility' && phase !== 'transfer' && phase !== 'pickupProject' &&
+        !(phase === 'park' && scopeHash) && !(noAnswer && phase === 'browser')) process.stdin.end();
+    const alive = () => process.exitCode === null && !process.signalCode && !process.killed;
     return { input: process.stdin, output: process.stdout, closed, readDiagnostic, stop: () => process.kill(),
-        running: () => process.exitCode === null && !process.signalCode && !process.killed && !process.stdin.destroyed };
+        alive, running: () => alive() && !process.stdin.destroyed };
 }
 
-module.exports = { browserPreparedMarker, parkWitnessPreparedMarker, parkWitnessReleaseMarker, eligibilityPreparedMarker, launchInstalledActor, exactActorCommand,
+module.exports = { browserPreparedMarker, parkWitnessPreparedMarker, parkWitnessReleaseMarker, eligibilityPreparedMarker, launchInstalledActor, exactActorCommand, manual333Profile,
     readBrowserDiagnostic, readParkWitnessDiagnostic };

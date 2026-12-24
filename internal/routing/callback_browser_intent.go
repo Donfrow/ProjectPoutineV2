@@ -41,6 +41,12 @@ func (s *Store) WithPromotedCallbackBrowserIntents() *Store {
 	return &configured
 }
 
+func (s *Store) WithPrivateCallbackBrowserIntents() *Store {
+	configured := *s
+	configured.privateBrowserIntents = true
+	return &configured
+}
+
 func (request CallbackBrowserRequest) valid() bool {
 	return voicewire.IsUUID(request.AttemptID) && voicewire.IsUUID(request.InteractionID) &&
 		voicewire.IsUUID(request.RequestID) && request.Revision > 0
@@ -129,7 +135,10 @@ func (s *Store) callbackBrowserIntent(ctx context.Context, tenant, agent, action
 		var record callbackBrowserRecord
 		query := `SELECT result,interaction_id,revision,request_id,deadline
 			FROM v2_voice.callback_browser_intent($1,$2,$3,$4,$5,$6,$7,$8,$9)`
-		if s.promotedBrowserIntents {
+		if s.privateBrowserIntents {
+			query = `SELECT result,interaction_id,revision,request_id,deadline
+				FROM v2_voice.private_browser_intent($1,$2,$3,$4,$5,$6,$7,$8,$9)`
+		} else if s.promotedBrowserIntents {
 			query = `SELECT result,interaction_id,revision,request_id,deadline
 				FROM v2_voice.pilot_callback_browser_intent($1,$2,$3,$4,$5,$6,$7,$8,$9)`
 		}

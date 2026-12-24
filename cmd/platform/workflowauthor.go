@@ -35,16 +35,50 @@ func (app *application) workflowRoutes(mux *http.ServeMux) {
 		workflowResult(w, http.StatusCreated, value, err)
 	}))
 	mux.HandleFunc("POST /api/admin/workflows/preview", app.authorized("admin", func(w http.ResponseWriter, r *http.Request, _ identity.Session) {
-		var input workflow.PreviewInput
+		var input struct {
+			Graph           workflow.Graph             `json:"graph"`
+			Variables       map[string]json.RawMessage `json:"variables"`
+			ExpectedDigest  string                     `json:"expectedDigest"`
+			BookedCallbacks bool                       `json:"bookedCallbacks"`
+		}
 		if !decodeBounded(w, r, &input, workflowRequestLimit) {
 			return
 		}
 		if input.Graph.Revision == "" && input.ExpectedDigest == "" {
 			input.Graph.Revision = "draft"
 		}
+		// An alert is evaluated only by its worker with trusted facts. The
+		// editor may validate its shape without simulating a firing.
+		if input.Graph.Channel == "digital" && input.Graph.Role == "callbackAlert" {
+			if input.BookedCallbacks {
+				workflowResult(w, 0, nil, workflowauthor.ErrInput)
+				return
+			}
+			if issues := workflow.ValidateCallbackAlert(input.Graph); len(issues) > 0 {
+				write(w, http.StatusUnprocessableEntity, workflow.PreviewResult{Status: "invalid_graph", Issues: issues})
+				return
+			}
+			digest, err := workflow.Digest(input.Graph)
+			if err != nil {
+				workflowResult(w, 0, nil, workflowauthor.ErrInput)
+				return
+			}
+			if input.ExpectedDigest != "" && input.ExpectedDigest != digest {
+				write(w, http.StatusConflict, workflow.PreviewResult{Status: "revision_mismatch"})
+				return
+			}
+			write(w, http.StatusOK, workflow.PreviewResult{Status: "alert_validated", Digest: digest, Revision: input.Graph.Revision})
+			return
+		}
 		ctx, cancel := context.WithTimeout(r.Context(), time.Second)
 		defer cancel()
-		result := workflow.Preview(ctx, input)
+		var result workflow.PreviewResult
+		preview := workflow.PreviewInput{Graph: input.Graph, Variables: input.Variables, ExpectedDigest: input.ExpectedDigest}
+		if input.BookedCallbacks {
+			result = previewBookedVoice(ctx, preview, time.Now().UTC())
+		} else {
+			result = workflow.Preview(ctx, preview)
+		}
 		status := http.StatusOK
 		switch result.Status {
 		case "invalid_graph", "invalid_input":
@@ -124,20 +158,52 @@ func (app *application) workflowRoutes(mux *http.ServeMux) {
 	}))
 }
 
+// Simulate only the positive path. No caller-supplied effect receipts, binding
+// credentials, or route-specific customer data enter the Admin preview.
+func previewBookedVoice(ctx context.Context, input workflow.PreviewInput, now time.Time) workflow.PreviewResult {
+	input.VoiceReceivedAt = &now
+	input.VoiceOutcomes = make(map[string]workflow.VoiceOutcome)
+	policy := workflow.CallbackBookingPreviewPolicy{Now: now, BusinessZone: time.UTC}
+	for n := 0; n <= workflow.MaxVoiceEffectsPerPath; n++ {
+		result := workflow.PreviewCallbackBooking(ctx, input, policy)
+		effect := result.PendingVoiceEffect
+		if result.Status != workflow.VoiceEffectPending || effect == nil {
+			return result
+		}
+		switch effect.Kind {
+		case workflow.VoiceAudio:
+			input.VoiceOutcomes[effect.NodeID] = workflow.VoicePlayed
+		case workflow.VoiceMusicOnHold:
+			input.VoiceOutcomes[effect.NodeID] = workflow.VoiceElapsed
+		case workflow.VoiceMenu:
+			input.VoiceOutcomes[effect.NodeID] = workflow.VoiceChosen
+		default:
+			return workflow.PreviewResult{Status: "invalid_graph"}
+		}
+	}
+	return workflow.PreviewResult{Status: "invalid_graph"}
+}
+
 func (app *application) publishWorkflow(w http.ResponseWriter, r *http.Request, s identity.Session, id string, voice bool) {
 	var input struct {
-		ExpectedHead   int64  `json:"expectedHead"`
-		ExpectedActive *int64 `json:"expectedActive"`
+		CallbackAlert   bool   `json:"callbackAlert"`
+		BookedCallbacks bool   `json:"bookedCallbacks"`
+		ExpectedHead    int64  `json:"expectedHead"`
+		ExpectedActive  *int64 `json:"expectedActive"`
 	}
 	if !decode(w, r, &input) {
 		return
 	}
-	if input.ExpectedHead < 1 || input.ExpectedActive == nil || *input.ExpectedActive < 0 {
+	if input.ExpectedHead < 1 || input.ExpectedActive == nil || *input.ExpectedActive < 0 || (input.BookedCallbacks && !voice) || (input.CallbackAlert && voice) {
 		workflowResult(w, 0, nil, workflowauthor.ErrInput)
 		return
 	}
 	publish := app.workflows.Publish
-	if voice {
+	if input.CallbackAlert {
+		publish = app.workflows.PublishCallbackAlert
+	} else if input.BookedCallbacks {
+		publish = app.workflows.PublishBookedVoice
+	} else if voice {
 		publish = app.workflows.PublishVoice
 	}
 	value, err := publish(r.Context(), s.TenantID, s.UserID, id, input.ExpectedHead, *input.ExpectedActive)

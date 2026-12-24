@@ -15,7 +15,37 @@ import (
 )
 
 const callbackLifecycleRole = "v2_callback_pickup_history_runtime_qa"
+const callbackLifecycleLocalRole = "v2_callback_lifecycle_reader"
+const callbackLifecycleEnv = "CALLBACK_LIFECYCLE_DB"
 const callbackLifecycleLimit = 512
+
+func validCallbackLifecycleReader(db *sql.DB) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	// A new pod can start before its database network path is ready.
+	// Keep the startup deadline and validate privileges exactly once.
+	for db.PingContext(ctx) != nil {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
+	var valid bool
+	err := db.QueryRowContext(ctx, `SELECT session_user::text=$1 AND current_user::text=$1
+		AND current_database() IN ('poutine_v2','ppv2_334_qa')
+		AND rolcanlogin AND NOT (rolsuper OR rolbypassrls OR rolcreatedb OR rolcreaterole OR rolreplication OR rolinherit)
+		AND NOT EXISTS (SELECT FROM pg_catalog.pg_auth_members WHERE r.oid IN (member,roleid))
+		AND has_schema_privilege('v2_history','USAGE')
+		AND has_function_privilege('v2_history.list_callback_lifecycle_queues(uuid,bytea)','EXECUTE')
+		AND has_function_privilege('v2_history.count_callback_lifecycle(uuid,bytea,uuid,timestamptz,timestamptz)','EXECUTE')
+		AND NOT EXISTS (SELECT FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+			WHERE n.nspname LIKE 'v2\_%' AND c.relkind IN ('r','p','v','m','f')
+			AND (has_any_column_privilege(c.oid,'SELECT,INSERT,UPDATE,REFERENCES')
+				OR has_table_privilege(c.oid,'DELETE,TRUNCATE,TRIGGER')))
+		FROM pg_catalog.pg_roles r WHERE rolname=current_user`, callbackLifecycleLocalRole).Scan(&valid)
+	return err == nil && valid
+}
 
 type callbackLifecycleQueue struct {
 	ID   string `json:"id"`
@@ -34,10 +64,11 @@ type callbackLifecycleCounts struct {
 		Deferred int64 `json:"deferred"`
 	} `json:"current"`
 	Window struct {
-		Deferred            int64 `json:"deferred"`
-		Resumed             int64 `json:"resumed"`
-		VerifiedPickups     int64 `json:"verifiedPickups"`
-		VerifiedCompletions int64 `json:"verifiedCompletions"`
+		DistinctSources     *int64 `json:"distinctSources,omitempty"`
+		Deferred            int64  `json:"deferred"`
+		Resumed             int64  `json:"resumed"`
+		VerifiedPickups     int64  `json:"verifiedPickups"`
+		VerifiedCompletions int64  `json:"verifiedCompletions"`
 	} `json:"window"`
 }
 
@@ -72,7 +103,11 @@ func (app *application) readCallbackLifecycle(w http.ResponseWriter, r *http.Req
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 	defer cancel()
-	tx, err := beginCallbackStationServiceTransaction(ctx, app.callbackLifecycleDB, callbackLifecycleRole)
+	role := callbackLifecycleRole
+	if app.callbackLifecycleLocal {
+		role = callbackLifecycleLocalRole
+	}
+	tx, err := beginCallbackStationServiceTransaction(ctx, app.callbackLifecycleDB, role)
 	if err != nil {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
@@ -80,14 +115,18 @@ func (app *application) readCallbackLifecycle(w http.ResponseWriter, r *http.Req
 	defer tx.Rollback()
 	sessionHash := sha256.Sum256([]byte(tokenFrom(r)))
 	if list {
-		listCallbackLifecycleQueues(w, ctx, tx, session.TenantID, sessionHash)
+		listCallbackLifecycleQueues(w, ctx, tx, session.TenantID, sessionHash, app.callbackLifecycleLocal)
 		return
 	}
-	countCallbackLifecycle(w, ctx, tx, session.TenantID, sessionHash, query)
+	countCallbackLifecycle(w, ctx, tx, session.TenantID, sessionHash, query, app.callbackLifecycleLocal)
 }
 
-func listCallbackLifecycleQueues(w http.ResponseWriter, ctx context.Context, tx *sql.Tx, tenant string, session [sha256.Size]byte) {
-	rows, err := tx.QueryContext(ctx, `SELECT outcome,queue_id,queue_name FROM v2_history.pilot_list_callback_lifecycle_queues($1,$2)`, tenant, session[:])
+func listCallbackLifecycleQueues(w http.ResponseWriter, ctx context.Context, tx *sql.Tx, tenant string, session [sha256.Size]byte, local bool) {
+	statement := `SELECT outcome,queue_id,queue_name FROM v2_history.pilot_list_callback_lifecycle_queues($1,$2)`
+	if local {
+		statement = `SELECT outcome,queue_id,queue_name FROM v2_history.list_callback_lifecycle_queues($1,$2)`
+	}
+	rows, err := tx.QueryContext(ctx, statement, tenant, session[:])
 	if err != nil {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
@@ -137,7 +176,7 @@ func callbackLifecycleOverflow(w http.ResponseWriter) {
 	write(w, http.StatusUnprocessableEntity, map[string]string{"error": "Too much callback activity for this selection."})
 }
 
-func countCallbackLifecycle(w http.ResponseWriter, ctx context.Context, tx *sql.Tx, tenant string, session [sha256.Size]byte, query url.Values) {
+func countCallbackLifecycle(w http.ResponseWriter, ctx context.Context, tx *sql.Tx, tenant string, session [sha256.Size]byte, query url.Values, local bool) {
 	queueID := query.Get("queueId")
 	from, fromErr := time.Parse(time.RFC3339Nano, query.Get("from"))
 	to, toErr := time.Parse(time.RFC3339Nano, query.Get("to"))
@@ -150,12 +189,21 @@ func countCallbackLifecycle(w http.ResponseWriter, ctx context.Context, tx *sql.
 	var outcome string
 	var asOf sql.NullTime
 	var name sql.NullString
-	var counts [7]sql.NullInt64
-	err := tx.QueryRowContext(ctx, `SELECT outcome,as_of,queue_name,waiting,deferred,deferred_in_period,
+	counts := make([]sql.NullInt64, 7, 8)
+	statement := `SELECT outcome,as_of,queue_name,waiting,deferred,deferred_in_period,
 		resumed_in_period,physical_pickups,legacy_pickups,completed_in_period
-		FROM v2_history.pilot_count_callback_lifecycle($1,$2,$3,$4,$5)`,
-		tenant, session[:], queueID, from.UTC(), to.UTC()).Scan(&outcome, &asOf, &name,
-		&counts[0], &counts[1], &counts[2], &counts[3], &counts[4], &counts[5], &counts[6])
+		FROM v2_history.pilot_count_callback_lifecycle($1,$2,$3,$4,$5)`
+	fields := []any{&outcome, &asOf, &name}
+	if local {
+		statement = `SELECT outcome,as_of,queue_name,waiting,deferred,deferred_in_period,
+			resumed_in_period,physical_pickups,legacy_pickups,completed_in_period,distinct_sources
+			FROM v2_history.count_callback_lifecycle($1,$2,$3,$4,$5)`
+		counts = counts[:8]
+	}
+	for i := range counts {
+		fields = append(fields, &counts[i])
+	}
+	err := tx.QueryRowContext(ctx, statement, tenant, session[:], queueID, from.UTC(), to.UTC()).Scan(fields...)
 	if errors.Is(err, sql.ErrNoRows) {
 		operationsResult(w, 0, nil, operations.ErrNotFound)
 		return
@@ -179,11 +227,9 @@ func countCallbackLifecycle(w http.ResponseWriter, ctx context.Context, tx *sql.
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
-	for _, count := range counts {
-		if !count.Valid || count.Int64 < 0 || count.Int64 > callbackLifecycleLimit {
-			w.WriteHeader(http.StatusServiceUnavailable)
-			return
-		}
+	if !validCallbackCounts(counts) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return
 	}
 	if tx.Commit() != nil {
 		w.WriteHeader(http.StatusServiceUnavailable)
@@ -193,5 +239,29 @@ func countCallbackLifecycle(w http.ResponseWriter, ctx context.Context, tx *sql.
 	result.Current.Waiting, result.Current.Deferred = counts[0].Int64, counts[1].Int64
 	result.Window.Deferred, result.Window.Resumed = counts[2].Int64, counts[3].Int64
 	result.Window.VerifiedPickups, result.Window.VerifiedCompletions = counts[4].Int64, counts[6].Int64
+	if local {
+		result.Window.DistinctSources = &counts[7].Int64
+	}
 	write(w, http.StatusOK, result)
+}
+
+func validCallbackCounts(counts []sql.NullInt64) bool {
+	var total int64
+	for i, count := range counts {
+		if !count.Valid || count.Int64 < 0 || count.Int64 > callbackLifecycleLimit {
+			return false
+		}
+		if i < 7 {
+			total += count.Int64
+		}
+	}
+	if total > callbackLifecycleLimit {
+		return false
+	}
+	if len(counts) == 7 { // Disposable pilot has no distinct source column.
+		return true
+	}
+	events := total - counts[0].Int64 - counts[1].Int64
+	sources := counts[7].Int64
+	return sources <= events && (events == 0 || sources > 0)
 }

@@ -26,6 +26,9 @@ type ExecutorScope struct {
 	WindowedRecipient                       bool
 	RecipientParkReceipt                    bool
 	PhysicalBridgeMode                      string
+	ReportMissingRecipientProfile           bool
+	RequireMissingRecipientProfile          bool
+	ProvePhysicalNoAnswer                   bool
 }
 
 // ExecutorCredentials are used only for the one private claim and native setup.
@@ -34,6 +37,7 @@ type ExecutorCredentials struct {
 	Roots                   *x509.CertPool
 	ESLPassword, Capability string
 	SigningKey              [32]byte
+	reportMissingProfile    func(context.Context, voicewire.CallbackPlatformPreflightReport) error
 }
 
 // Execute obtains one fresh private claim and opens and arms its native permit.
@@ -47,6 +51,12 @@ func Execute(ctx context.Context, expected ExecutorScope, credentials ExecutorCr
 		return errors.New("station executor could not configure its private claim client")
 	}
 	defer client.CloseIdleConnections()
+	if expected.ReportMissingRecipientProfile {
+		credentials.reportMissingProfile = func(ctx context.Context, report voicewire.CallbackPlatformPreflightReport) error {
+			_, err := voicewire.ReportCallbackPlatformPreflight(ctx, client, report)
+			return err
+		}
+	}
 	origin := time.Now()
 	return execute(ctx, expected, credentials, ready,
 		func(ctx context.Context, request voicewire.CallbackStationClaimV2Request) (voicewire.CallbackStationClaimV2Response, error) {
@@ -84,6 +94,39 @@ func execute(ctx context.Context, expected ExecutorScope, credentials ExecutorCr
 	}
 	ctx, cancel := context.WithDeadline(ctx, wall.Add(remaining))
 	defer cancel()
+	native := nativeSource{password: credentials.ESLPassword, dial: dial}
+	if expected.ReportMissingRecipientProfile {
+		if credentials.reportMissingProfile == nil {
+			return errors.New("station executor preflight reporter is unavailable")
+		}
+		withinOriginalWindow := func() bool {
+			instant, elapsed := now()
+			return ctx.Err() == nil && !instant.Before(wall) && instant.Before(expected.Deadline) &&
+				elapsed >= monotonic && elapsed < cutoff
+		}
+		present, err := native.recipientProfilePresent(ctx, expected.SwitchCore, withinOriginalWindow)
+		if err != nil {
+			return err
+		}
+		if !present {
+			sampled, _ := now()
+			if !withinOriginalWindow() || sampled.Before(wall) || !sampled.Before(expected.Deadline) {
+				return errors.New("station executor recipient profile observation expired")
+			}
+			report := voicewire.CallbackPlatformPreflightReport{
+				Tenant: expected.Tenant, Attempt: expected.Attempt, Runtime: expected.Runtime,
+				Request: expected.Request, SwitchCore: expected.SwitchCore, Stage: voicewire.CallbackPlatformPreflightStage,
+				ObservedAt: sampled.UTC().Truncate(time.Microsecond),
+			}
+			if err := credentials.reportMissingProfile(ctx, report); err != nil {
+				return errors.New("station executor could not confirm its recipient profile fault report")
+			}
+			return errors.New("station executor did not claim because its recipient profile is missing")
+		}
+		if expected.RequireMissingRecipientProfile {
+			return errors.New("station executor fault-only mode found its recipient profile present")
+		}
+	}
 	response, err := claim(ctx, voicewire.CallbackStationClaimV2Request{
 		Tenant: expected.Tenant, Attempt: expected.Attempt, Runtime: expected.Runtime, Request: expected.Request,
 	})
@@ -125,7 +168,6 @@ func execute(ctx context.Context, expected ExecutorScope, credentials ExecutorCr
 	if !withinWindow() {
 		return errors.New("station executor claim clock is outside its original window")
 	}
-	native := nativeSource{password: credentials.ESLPassword, dial: dial}
 	boot, err := native.apiWithin(ctx, "global_getvar core_uuid", withinWindow)
 	if err != nil || boot != expected.SwitchCore {
 		return errors.New("station executor could not confirm the exact live switch boot")
@@ -158,6 +200,11 @@ func execute(ctx context.Context, expected ExecutorScope, credentials ExecutorCr
 		armMode = "ready-windowed-receipt-park-bridge"
 		if expected.PhysicalBridgeMode == "hold" {
 			armMode += "-hold"
+		} else if expected.ProvePhysicalNoAnswer {
+			if response.BrowserReadyUntil == nil || !wallCutoff.Before(expected.Deadline) {
+				return errors.New("station executor physical ringing requires the exact earlier ready cutoff")
+			}
+			armMode += "-ringing-" + strconv.FormatInt(wallCutoff.UnixMicro(), 10)
 		}
 	}
 	armCommand := signedStationExecutorCommand(credentials.SigningKey, "arm", boot, expected.Runtime,
@@ -177,6 +224,9 @@ func (scope ExecutorScope) valid() bool {
 	}
 	return validHex(scope.TokenDigest) && executorTimestamp(scope.Deadline) && (!scope.WindowedRecipient || scope.BrowserLinked) &&
 		(!scope.RecipientParkReceipt || scope.WindowedRecipient) &&
+		(!scope.ReportMissingRecipientProfile || scope.PhysicalBridgeMode == "live") &&
+		(!scope.RequireMissingRecipientProfile || scope.ReportMissingRecipientProfile) &&
+		(!scope.ProvePhysicalNoAnswer || scope.PhysicalBridgeMode == "live") &&
 		(scope.PhysicalBridgeMode == "" || scope.RecipientParkReceipt && (scope.PhysicalBridgeMode == "live" || scope.PhysicalBridgeMode == "hold"))
 }
 

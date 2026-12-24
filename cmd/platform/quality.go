@@ -10,9 +10,35 @@ import (
 )
 
 func (app *application) qualityRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("POST /api/quality/survey-review", app.authorized("quality", func(w http.ResponseWriter, r *http.Request, s identity.Session) {
+		var in struct {
+			ID string `json:"id"`
+		}
+		if !decodeBounded(w, r, &in, 256) {
+			return
+		}
+		if app.voice == nil || !ids(in.ID) {
+			writeError(w, errInput)
+			return
+		}
+		if err := app.voice.ReviewSurvey(r.Context(), s.TenantID, s.UserID, in.ID); err != nil {
+			writeError(w, err)
+			return
+		}
+		write(w, 200, map[string]bool{"reviewed": true})
+	}))
 	mux.HandleFunc("GET /api/quality", app.authorized("quality", func(w http.ResponseWriter, r *http.Request, s identity.Session) {
 		items, err := app.quality.Queue(r.Context(), s.TenantID)
-		qualityResult(w, http.StatusOK, map[string]any{"items": items}, err)
+		out := map[string]any{"items": items}
+		if err == nil && app.voice != nil {
+			w.Header().Set("Cache-Control", "no-store")
+			if surveys, e := app.voice.SurveyReviews(r.Context(), s.TenantID, s.UserID); e == nil {
+				out["surveys"] = surveys
+			} else {
+				out["surveyUnavailable"] = true
+			}
+		}
+		qualityResult(w, http.StatusOK, out, err)
 	}))
 	mux.HandleFunc("GET /api/quality/evidence/{id}", app.qualityByID(func(w http.ResponseWriter, r *http.Request, s identity.Session, id string) {
 		view, err := app.quality.Evidence(r.Context(), s.TenantID, s.UserID, id)

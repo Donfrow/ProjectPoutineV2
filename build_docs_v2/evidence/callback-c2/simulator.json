@@ -1,0 +1,24 @@
+{
+  "at": "2026-12-23T16:50:01.721Z",
+  "done": {
+    "state": "callback_completed",
+    "revision": 15,
+    "enqueuedAt": "2026-12-23T16:50:11.080239Z",
+    "lastAction": "complete",
+    "customerFailures": 1,
+    "platformFailures": 1,
+    "resumeAt": null
+  },
+  "exhausted": {
+    "state": "callback_exhausted",
+    "revision": 14,
+    "enqueuedAt": "2026-12-23T16:51:25.620011Z",
+    "lastAction": "noanswer",
+    "customerFailures": 3,
+    "platformFailures": 0,
+    "resumeAt": null
+  },
+  "replay": true,
+  "cancellation": true,
+  "scope": "Offline callback Workbench using synthetic endpoints and replacement processes"
+}

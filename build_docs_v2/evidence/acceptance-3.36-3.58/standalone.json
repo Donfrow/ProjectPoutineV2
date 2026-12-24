@@ -1,0 +1,102 @@
+{
+  "date": "2026-12-22T19:27:46.123Z",
+  "scope": "Offline build, isolated integration tests and Kubernetes server dry run only",
+  "linuxPlatformSHA256": "1eb81cfb5ac03147757cfd942adf14541dbe3e5993f7d0d2d2667e6a9993b06e",
+  "goPackagesPassed": 29,
+  "goVetExit": 0,
+  "manifestTests": 4,
+  "kubernetesStrictDryRunResources": 10,
+  "chrome": [
+    "Passed synthetic Admin 390px Chrome creation, save, focus, booked preview, alert validation, publication flags and synthetic execution denial",
+    "Passed synthetic Agent view at 390px, focus, wait fallback and stale-response suppression",
+    "Passed Reporting at 390px, focus, DST callback boundaries and CSV action",
+    "Passed 390px Agent email thread, keyboard reply, request identity and confirmation",
+    "Passed both inbound transcripts, escaped content, read-only controls and assignment removal"
+  ],
+  "activeHost": {
+    "deployments": {
+      "count": 7,
+      "sha256": "fdc4abd17e01f4e17c4d53d3b7f9416eb25cf98c4c4c88581f76cda526ea4539"
+    },
+    "statefulSets": {
+      "count": 3,
+      "sha256": "47b4db3afdf94e4b6c8d06e32bdf28904d7bfdb6dfd31e74d7f580c3aab57f4b"
+    },
+    "readyPods": 10,
+    "containers": {
+      "count": 42,
+      "sha256": "3ef1ff760dde277fea016d12fdba8f1ab1d8548723c9dcf8a7d126233b039302"
+    },
+    "restarts": 1,
+    "claims": {
+      "count": 226,
+      "sha256": "2db29d856790a6ccc4ba1004b9931ffbba0d10d428592e6db95c4de243fb9ae7"
+    },
+    "otherContainers": {
+      "count": 19,
+      "sha256": "40a8b19927c80ea9c7c30c421c6ef4d86fcc1065c011fbeea581185e89e1722b"
+    },
+    "voice": {
+      "healthy": true,
+      "enabled": false,
+      "mediaEnabled": false,
+      "observing": false,
+      "pending": 0,
+      "channels": 0
+    }
+  },
+  "earlierOtherContainers": {
+    "count": 19,
+    "sha256": "78e2e7d4de26c3d9dcc47d55cf667ca6c2a6fa1aadb0c3fbdc2ddf90d4c853d8"
+  },
+  "remainingTemporaryContainers": 0,
+  "liveV2EndpointsUnchanged": true,
+  "digital": {
+    "passed": [
+      "TestDigitalSMSPostgres",
+      "TestMailboxLoopback",
+      "TestCommitAndTLS",
+      "TestProviderMail",
+      "TestSignedWebhook",
+      "TestReplyAndEarlyReceipts",
+      "TestStopAndOwnership",
+      "TestExclusiveWriterAndRouteExpiry",
+      "TestConflictingStopSurvivesExpiry",
+      "TestStandaloneConnectorsPostgres",
+      "TestConnectorConfiguration",
+      "TestMailboxSignedInPostgres",
+      "TestDigitalReportingHTTP",
+      "TestDigitalSMSHTTP",
+      "TestStandaloneToolsPostgres"
+    ],
+    "journeys": [],
+    "fixtureRemoved": true
+  },
+  "extended": {
+    "passed": [
+      "TestExtendedDirectoryHTTP",
+      "TestExtendedLifecyclePostgres",
+      "TestWebhook",
+      "TestDurableThrottle",
+      "TestCanonicalFields",
+      "TestStatusScopeInBothOrders",
+      "TestPinnedLoopback",
+      "TestProtectedLoopback",
+      "TestReportedValues",
+      "TestButton",
+      "TestFinalLeg",
+      "TestSurveyExclusions"
+    ],
+    "journeys": [
+      "PASS 390px keyboard system /api/tenants",
+      "PASS 390px keyboard agent /api/agent",
+      "PASS signed-in keyboard reference save, reload, reminder and clear",
+      "PASS 390px keyboard supervisor /api/supervisor",
+      "PASS 390px keyboard reporting /api/reporting",
+      "PASS 390px keyboard quality /api/quality",
+      "PASS 390px keyboard admin /api/admin",
+      "PASS offline logical restore in ms 5421 sessions cleared, removed grant and stale offer fenced, workers disabled"
+    ],
+    "fixtureRemoved": true
+  }
+}

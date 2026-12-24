@@ -1,0 +1,58 @@
+{
+  "at": "2026-12-23T17:23:27.254Z",
+  "reasons": [
+    "station-profile-incomplete"
+  ],
+  "warnings": [
+    "certificate-expires-within-seven-days"
+  ],
+  "missing": [
+    "V2_CALLBACK_ENROLLMENT_PROFILE",
+    "V2_CALLBACK_ENROLLMENT_PROMOTION_PATHS",
+    "V2_CALLBACK_BROWSER_BINDING_PROFILE",
+    "V2_CALLBACK_BROWSER_ACTIVATION_PROFILE",
+    "V2_CALLBACK_STATION_ACTIVATION_PROFILE",
+    "V2_CALLBACK_ENROLLMENT_TENANT"
+  ],
+  "systemGeneration": 59,
+  "systemExpected": "docker.io/projectpoutine-v2/platform@sha256:8d4a7ed26ea996b36a63fe77aae77a78c10ce8fdbe2f039593ec0634974db390",
+  "systemObserved": "docker.io/projectpoutine-v2/platform@sha256:8d4a7ed26ea996b36a63fe77aae77a78c10ce8fdbe2f039593ec0634974db390",
+  "tenantAndVoiceMatch": true,
+  "trust": {
+    "ok": true,
+    "at": "2026-12-23T17:23:26.835Z",
+    "serving": {
+      "server": "2027-03-01T19:26:24.000Z",
+      "client": "2027-03-01T19:26:24.000Z",
+      "browser": "2027-03-01T19:26:25.000Z"
+    },
+    "stations": [
+      {
+        "scope": "333dec1607",
+        "expires": "2026-12-28T21:02:03.000Z"
+      },
+      {
+        "scope": "333dec1608",
+        "expires": "2026-12-28T21:22:07.000Z"
+      },
+      {
+        "scope": "333dec1609",
+        "expires": "2026-12-28T21:37:30.000Z"
+      },
+      {
+        "scope": "333dec1610",
+        "expires": "2026-12-28T21:52:04.000Z"
+      },
+      {
+        "scope": "333dec1611",
+        "expires": "2026-12-28T22:07:33.000Z"
+      }
+    ],
+    "plans": 0,
+    "liveArms": 0,
+    "inactiveStationCertificates": {
+      "publicLeaves": 20,
+      "expired": 0
+    }
+  }
+}

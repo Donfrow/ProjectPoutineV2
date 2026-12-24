@@ -26,21 +26,22 @@ func main() {
 }
 
 func command(args []string) error {
-	const usage = "voicewatch accepts run, snapshot, health, delivery-status, prepare-journal-rollback, station-execute, " +
+	const usage = "voicewatch accepts run, snapshot, health, delivery-status, prepare-journal-rollback, station-execute, station-retire-manual-generation, " +
 		"station-relay, station-witness, station-witness-submit, station-relay-park, station-witness-park, station-witness-park-submit, " +
 		"station-recipient-eligibility, station-relay-terminal-custody, station-terminal-custody, station-terminal-custody-inspect, " +
 		"station-relay-terminal-custody-park, station-terminal-custody-park, station-witness-terminal-custody-submit, " +
 		"station-terminal-custody-continue, station-relay-terminal-custody-continue, station-witness-terminal-custody-continue, " +
 		"station-relay-terminal-custody-transfer, station-request-physical-custody-transfer, station-terminal-custody-recipient, " +
-		"station-relay-terminal-custody-recipient, station-execute-physical-admission, station-request-physical-recipient-transfer, " +
+		"station-relay-terminal-custody-recipient, station-execute-physical-admission, station-execute-physical-admission-no-answer, station-request-physical-recipient-transfer, " +
 		"station-recipient-admission-read, station-recipient-admission-broker, station-recipient-admission-inspect, station-recipient-admission-public-key, " +
 		"station-recipient-admission-read-park, station-recipient-admission-broker-park, station-recipient-admission-inspect-park, " +
-		"station-recipient-admission-read-bridge-media, " +
+		"station-recipient-admission-read-bridge-media, station-recipient-admission-read-ringing, " +
 		"station-recipient-park-proof-submit, station-recipient-park-proof-replay, " +
 		"station-physical-bridge-grant, station-physical-end, station-physical-connected-end, station-dispatch-physical-end, " +
 		"station-physical-connected, station-physical-connected-confirm-replay, station-enroll-callback, station-enroll-callback-pinned, station-sign-operator-plan, station-project-physical-wrap, " +
 		"station-witness-physical-pickup-native, station-project-physical-pickup, " +
 		"station-witness-terminal-pair-submit, station-witness-terminal-pair-replay, " +
+		"station-witness-no-answer-station, station-witness-no-answer-recipient, station-witness-no-answer-recipient-gated, station-apply-no-answer, " +
 		"station-terminal-custody-recipient-proof or station-relay-terminal-custody-recipient-proof"
 	action := "run"
 	if len(args) > 1 {
@@ -50,6 +51,20 @@ func command(args []string) error {
 		action = args[0]
 	}
 	switch action {
+	case "private-executor":
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		return runPrivateExecutor(ctx)
+	case "callback-witness":
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		return runCallbackWitness(ctx)
+	case "callback-native":
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		return runCallbackNative(ctx)
+	case "voicemail-return-pickup", "voicemail-return-no-answer":
+		return serveReturnFixture(action == "voicemail-return-pickup")
 	case "run":
 		password := os.Getenv("ESL_PASSWORD")
 		if !observerPassword.MatchString(password) {
@@ -118,20 +133,21 @@ func command(args []string) error {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
 		return runStationPhysicalPickupProject(ctx, os.Stdout)
-	case "station-execute", "station-relay", "station-witness", "station-witness-submit", "station-relay-park", "station-witness-park",
+	case "station-execute", "station-retire-manual-generation", "station-relay", "station-witness", "station-witness-submit", "station-relay-park", "station-witness-park",
 		"station-witness-park-submit", "station-recipient-eligibility", "station-relay-terminal-custody", "station-terminal-custody", "station-terminal-custody-inspect",
 		"station-relay-terminal-custody-park", "station-terminal-custody-park", "station-witness-terminal-custody-submit",
 		"station-terminal-custody-continue", "station-relay-terminal-custody-continue", "station-witness-terminal-custody-continue",
 		"station-relay-terminal-custody-transfer", "station-request-physical-custody-transfer", "station-terminal-custody-recipient",
-		"station-relay-terminal-custody-recipient", "station-execute-physical-admission", "station-request-physical-recipient-transfer",
+		"station-relay-terminal-custody-recipient", "station-execute-physical-admission", "station-execute-physical-admission-no-answer", "station-request-physical-recipient-transfer",
 		"station-recipient-admission-read", "station-recipient-admission-broker", "station-recipient-admission-inspect", "station-recipient-admission-public-key",
 		"station-recipient-admission-read-park", "station-recipient-admission-broker-park", "station-recipient-admission-inspect-park",
-		"station-recipient-admission-read-bridge-media",
+		"station-recipient-admission-read-bridge-media", "station-recipient-admission-read-ringing",
 		"station-recipient-park-proof-submit", "station-recipient-park-proof-replay",
 		"station-physical-bridge-grant", "station-physical-end", "station-physical-connected-end", "station-dispatch-physical-end",
 		"station-physical-connected", "station-physical-connected-confirm-replay",
 		"station-witness-physical-pickup-native",
 		"station-witness-terminal-pair-submit", "station-witness-terminal-pair-replay",
+		"station-witness-no-answer-station", "station-witness-no-answer-recipient", "station-witness-no-answer-recipient-gated", "station-apply-no-answer",
 		"station-terminal-custody-recipient-proof", "station-relay-terminal-custody-recipient-proof":
 		return commandStationRelay(action)
 	default:
@@ -182,6 +198,10 @@ func runObserver(ctx context.Context, dir, password, binding string, ingress *ht
 			cancel()
 		}()
 		if binding != "" {
+			if mediaEnabled {
+				workers++
+				go func() { spool.returnWorker(ctx, ingress, password); drained <- nil }()
+			}
 			workers++
 			go func() {
 				drained <- spool.commandWorker(ctx, ingress, password, mediaEnabled)

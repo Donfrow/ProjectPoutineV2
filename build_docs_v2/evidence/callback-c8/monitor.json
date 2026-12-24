@@ -1,0 +1,38 @@
+{
+  "schema": 1,
+  "scope": "local sealed callback observation",
+  "started": "2026-12-23T17:55:32.234Z",
+  "at": "2026-12-23T17:55:51.387Z",
+  "status": "warning",
+  "checks": {
+    "environment": "ok",
+    "deployment": "ok",
+    "database": "ok",
+    "channels": "ok",
+    "certificates": "warning",
+    "neighbors": "warning",
+    "consistent": "ok",
+    "fresh": "ok"
+  },
+  "data": {
+    "counts": {
+      "bindings": 0,
+      "waiting": 0,
+      "overdueBookings": 0,
+      "overdueDeferrals": 0,
+      "reservations": 0,
+      "runtimes": 0,
+      "liveArms": 0,
+      "qaAuthority": 0,
+      "pendingAlerts": 0,
+      "lateWatches": 0,
+      "expiredLeases": 0,
+      "connections": 0,
+      "sealedRoles": 5
+    },
+    "channels": 0,
+    "earliestExpiry": "2026-12-28T21:02:03.000Z",
+    "expiredInactive": 0
+  },
+  "activationApproved": false
+}

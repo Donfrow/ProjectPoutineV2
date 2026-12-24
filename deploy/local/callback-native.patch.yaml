@@ -1,0 +1,31 @@
+# Strategic merge fragment for the voice-switch Deployment.
+# Resolve the image digest, receiver Secret and private Sofia route first.
+spec:
+  template:
+    spec:
+      containers:
+        - name: callback-native
+          image: docker.io/projectpoutine-v2/callback-native:local
+          imagePullPolicy: Never
+          command: [/voicewatch, callback-native]
+          ports: [{name: dispatch, containerPort: 9443}]
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65549
+            runAsGroup: 65532
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+            seccompProfile: {type: RuntimeDefault}
+          resources:
+            requests: {cpu: 20m, memory: 24Mi}
+            limits: {cpu: 300m, memory: 96Mi}
+          volumeMounts:
+            - {name: callback-native, mountPath: /callback-native, readOnly: true}
+          readinessProbe:
+            tcpSocket: {port: dispatch}
+            periodSeconds: 10
+            timeoutSeconds: 2
+      volumes:
+        - name: callback-native
+          secret: {secretName: callback-native, defaultMode: 0440}

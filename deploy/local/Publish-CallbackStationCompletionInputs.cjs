@@ -40,6 +40,13 @@ function exactString(value, pattern) {
     return typeof value === 'string' && pattern.exec(value)?.[0] === value;
 }
 
+function pinnedPublisherImage(pod, rolloutScope) {
+    const manual = [diagnosticImages.manual333, diagnosticImages.manual333Retry, diagnosticImages.manual333Next]
+        .find(profile => profile.rollout === rolloutScope);
+    if (manual) return manual.voice;
+    return pod.spec?.containers?.[0]?.image === diagnosticImages.voice ? diagnosticImages.voice : expectedImage;
+}
+
 function publisherPod(pods, expectedUID, rolloutScope) {
     const problem = 'The original Station completion publisher is outside the exact installed boundary.';
     requireExact(exactString(expectedUID, uuid) && exactString(rolloutScope, /^[0-9a-f]{10}$/) && Array.isArray(pods?.items), problem);
@@ -48,7 +55,7 @@ function publisherPod(pods, expectedUID, rolloutScope) {
     const pod = current[0];
     const meta = pod.metadata;
     const spec = pod.spec;
-    const image = spec?.containers?.[0]?.image === diagnosticImages.voice ? diagnosticImages.voice : expectedImage;
+    const image = pinnedPublisherImage(pod, rolloutScope);
     requireExact(meta.uid === expectedUID && meta.namespace === namespace && /^voice-switch-[a-z0-9]+-[a-z0-9]+$/.test(meta.name) &&
         meta.labels?.['projectpoutine.version'] === 'v2' && meta.labels?.['app.kubernetes.io/name'] === 'voice-switch' &&
         meta.annotations?.[rolloutAnnotation] === rolloutScope && spec?.nodeName === `${context}-server-0` &&
@@ -165,7 +172,7 @@ function literal(env, name) {
 function checkedWrapTrust(pods, service, platform, publicLeaf, { plan, rolloutScope, endpoint, serverSHA256, terminalWrapLeaf }) {
     const podName = publisherPod(pods, plan.voicePod, rolloutScope);
     const voice = pods.items.find(item => item.metadata.name === podName && item.metadata.uid === plan.voicePod);
-    const image = voice.spec.containers[0].image === diagnosticImages.voice ? diagnosticImages.voice : expectedImage;
+    const image = pinnedPublisherImage(voice, rolloutScope);
     const core = voice.spec.containers.filter(item => item.name === 'voice-switch');
     const actor = voice.spec.containers.filter(item => item.name === 'station-physical-wrap');
     const recipient = voice.status.containerStatuses.filter(item => item.name === 'station-physical-wrap');
@@ -218,15 +225,16 @@ async function prepareWrapPublisher({ plan, rolloutScope, endpoint, serverSHA256
     const pod = checkedWrapTrust(JSON.parse(pods), JSON.parse(service), JSON.parse(platform), publicLeaf, trusted);
     let original;
     let active = false;
-    return async function publishWrap({ custodyPlan, pickup, terminalAck }) {
+    return async function publishWrap({ custodyPlan, pickup, terminalAck, terminalProof }) {
         requireExact(!active, 'The original Station Wrap publication is already in progress.');
         const wall = Date.now();
         const monotonic = performance.now();
         const sampled = original?.sampled ?? { wall, monotonic };
-        const batch = buildWrapInput({ ...trusted, custodyPlan, pickup, terminalAck }, sampled.wall);
+        const batch = buildWrapInput({ ...trusted, custodyPlan, pickup, terminalAck, terminalProof }, sampled.wall);
         requireExact(!original || (original.custodyPlan === custodyPlan && original.pickup === pickup &&
-            original.terminalAck === terminalAck && original.wire === batch.wire), 'The prepared Station Wrap publisher accepts only the original evidence.');
-        original ??= { sampled, custodyPlan, pickup, terminalAck, wire: batch.wire };
+            original.terminalAck === terminalAck && original.terminalProof === terminalProof && original.wire === batch.wire),
+        'The prepared Station Wrap publisher accepts only the original evidence.');
+        original ??= { sampled, custodyPlan, pickup, terminalAck, terminalProof, wire: batch.wire };
         const script = wrapInputScript(batch);
         const remaining = Math.min(batch.deadline - Date.now(), Math.floor(batch.deadline - sampled.wall - (performance.now() - sampled.monotonic)));
         requireExact(remaining > 0, 'The original Station Wrap publication cutoff elapsed.');

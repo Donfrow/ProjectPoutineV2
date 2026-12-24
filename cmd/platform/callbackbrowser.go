@@ -51,6 +51,8 @@ type callbackBrowserStartInput struct {
 
 type callbackBrowserPollResponse struct {
 	routing.CallbackBrowserIntent
+	ExtendedPrivate  bool       `json:"extendedPrivate,omitempty"`
+	PrivateStation   bool       `json:"privateStation,omitempty"`
 	Answer           string     `json:"answer,omitempty"`
 	ReadyUntil       *time.Time `json:"readyUntil,omitempty"`
 	Connected        bool       `json:"connected,omitempty"`
@@ -130,6 +132,8 @@ func (app *application) pollCallbackBrowser(w http.ResponseWriter, r *http.Reque
 			callbackBrowserLinkFailure(w, err)
 			return
 		}
+		result.PrivateStation = app.privateCallbackFor(owner.TenantID)
+		result.ExtendedPrivate = result.PrivateStation && link.connectedV2() && result.ConnectedUntil != nil
 		result.EndSupported = result.Connected && app.callbackPhysicalEndAvailable(owner.TenantID) &&
 			(result.ConnectedUntil == nil || app.callbackPhysicalConnectedEndEnabled ||
 				(result.ReadyUntil != nil && result.ReadyUntil.After(time.Now())))
@@ -155,6 +159,7 @@ func (app *application) pollCallbackBrowser(w http.ResponseWriter, r *http.Reque
 	if link.activeFor(owner.TenantID) {
 		if result, ok := link.activeOwnerSignal(r.Context(), owner.TenantID, owner.UserID, session, scope, false); ok &&
 			result.Deadline.Equal(receipt.Deadline) {
+			result.PrivateStation = app.privateCallbackFor(owner.TenantID)
 			w.Header().Set("Cache-Control", "no-store")
 			write(w, http.StatusOK, result)
 			return

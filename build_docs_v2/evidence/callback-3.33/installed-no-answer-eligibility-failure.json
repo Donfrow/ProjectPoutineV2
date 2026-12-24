@@ -1,0 +1,27 @@
+{
+  "scope": "333dec1608",
+  "classification": "stopped after Park and before recipient eligibility",
+  "acceptedAsCustomerNoAnswer": false,
+  "interaction": "7413f2d6-bffd-4d33-865e-b85a43c5d170",
+  "attempt": "c792676c-9c82-43cc-8abb-ebec8e604f09",
+  "source": "5dc3912c-2a63-4bdf-881a-ff5cd619080d",
+  "originalEnqueuedAt": "2026-12-21T21:31:44.613306Z",
+  "readyAt": "2026-12-21T21:32:20.639697Z",
+  "claimAt": "2026-12-21T21:32:21.026837Z",
+  "ownershipClosedAt": "2026-12-21T21:32:21.884103Z",
+  "recipientAdmitted": false,
+  "receipts": 0,
+  "customerCharges": 0,
+  "platformCharges": 0,
+  "recovery": {
+    "claimStop": "expired",
+    "settledAt": "2026-12-21T21:35:44.887391Z",
+    "revision": 4,
+    "originalRankPreserved": true,
+    "rolesSealed": 10,
+    "receiverLoginsSealed": 12,
+    "routeClosed": true,
+    "proof": "deploy/voice/callback332/recoverpark/closed.sql"
+  },
+  "fix": "Verify the signed preparation deadline and allow a strictly earlier forwarding cutoff on the no-answer path."
+}

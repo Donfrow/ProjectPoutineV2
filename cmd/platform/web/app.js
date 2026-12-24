@@ -2,10 +2,11 @@
 
 const find = (id) => document.getElementById(id);
 const operatorMode = location.hostname === "127.0.0.1";
-const pages = ["welcome", "system", "admin", "agent", "supervisor", "reporting", "quality"];
+const pages = ["welcome", "system", "system-users", "system-password", "admin", "agent", "supervisor", "reporting", "quality"];
 const adminSections = {
   agents: ["Agents", "Set up the people who handle interactions."],
   queues: ["Queues", "Create queues and assign the agents who serve them."],
+  callbacks: ["Callbacks", "Choose why and when agents can schedule another attempt. Refresh discards unsaved edits."],
   interactions: ["Interactions", "Queue synthetic interactions and review their current state."],
   "local-sms": ["Local SMS", "Map signed local SMS fixtures to a queue."],
   dispositions: ["Dispositions", "Create optional completion codes for tenant agents."],
@@ -52,9 +53,29 @@ const utcTime = new Intl.DateTimeFormat(undefined, {
   year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit", timeZone: "UTC", timeZoneName: "short",
 });
 const roleLabels = { admin: "Admin", agent: "Agent", supervisor: "Supervisor", reporting: "Reporting", quality: "Quality" };
+// A bookmark narrows which authenticated session this page may display.
+// Tenant identity and role always come from the session response.
+function readTenantBookmark(search) {
+  const params = new URLSearchParams(search);
+  if (!params.has("tenant") && !params.has("workspace")) return null;
+  const tenant = params.get("tenant") || "";
+  const role = params.get("workspace");
+  if (params.getAll("tenant").length !== 1 || !/^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$/.test(tenant) ||
+      params.getAll("workspace").length > 1 || (role !== null && !Object.hasOwn(roleLabels, role))) {
+    return { invalid: true };
+  }
+  return { tenant, role };
+}
+const tenantBookmark = operatorMode ? null : readTenantBookmark(location.search);
 
-let operatorToken = "";
+let operatorAccount = null;
 let session = null;
+let positionRead = 0;
+function resetPosition() {
+  positionRead++;
+  find("position-result").textContent = "";
+  find("position-task").value = "";
+}
 let agentSnapshot = null;
 let agentFresh = false;
 let agentActionKey = "";
@@ -64,6 +85,7 @@ let callbackCancelAttempt = null;
 let callbackBrowserAttempt = null;
 let callbackBrowserExpiry = null;
 let completionAttempt = null;
+let callLaterAttempt = null;
 let voiceAnswerAttempt = null;
 let voiceEndAttempt = null;
 let voiceHoldAttempt = null;
@@ -89,6 +111,7 @@ let version = 0;
 let polling = false;
 let agentChat = null;
 let agentSMS = null;
+let agentEmail = null;
 let agentVoicemail = null;
 let smsBindings = [];
 let smsQueues = [];
@@ -124,14 +147,14 @@ class RequestError extends Error {
   }
 }
 
-async function request(path, body, token, timeout = 10000) {
+async function request(path, body, token, timeout = 10000, method = "POST") {
   const headers = { Accept: "application/json" };
   if (body !== undefined) headers["Content-Type"] = "application/json";
   if (token) headers.Authorization = "Bearer " + token;
   let response;
   try {
     response = await fetch(path, {
-      method: body === undefined ? "GET" : "POST",
+      method: body === undefined ? "GET" : method,
       headers,
       body: typeof body === "string" ? body : JSON.stringify(body),
       credentials: "same-origin",
@@ -198,9 +221,13 @@ function welcome(moveFocus = false) {
   clearTimeout(callbackBrowserExpiry);
   callbackBrowserExpiry = null;
   browserVoiceIssue = null;
-  operatorToken = "";
+  operatorAccount = null;
+  find("system-user-rows").replaceChildren();
+  for (const id of ["operator-login", "provision", "system-create-user", "system-change-password"]) find(id).reset();
   session = null;
+  resetPosition();
   agentSnapshot = null;
+  syncAssignedTools(null);
   callbackReservation = null;
   callbackReserveAttempt = null;
   callbackCancelAttempt = null;
@@ -223,12 +250,20 @@ function welcome(moveFocus = false) {
   find("work-voice-pairing").hidden = true;
   find("work-voice-station-code").textContent = "";
   agentFresh = false;
+  find("callback-fault-banner").hidden = true;
   agentActionKey = "";
   completionAttempt = null;
+  callLaterAttempt = null;
+  resetCallbackPolicy();
+  renderCallbackChoices(null);
+  clearCallbackPauses("agent");
   renderAgentDispositions(null, []);
   updateCompletionControls();
+  updateCallLaterControls();
   setAgentChatWork(null);
   clearAgentSMS();
+  clearEmail();
+  find("connector-status").replaceChildren();
   renderAgentVoicemail(null);
   version += 1;
   find("work-actions").replaceChildren();
@@ -246,6 +281,8 @@ function welcome(moveFocus = false) {
   operations = null;
   voicemailGrants = null;
   find("admin-voicemail-grants").reset();
+  find("media-grants").reset();
+  find("media-grants-status").textContent = "";
   updateVoicemailGrantControls();
   find("operations-people").replaceChildren();
   find("operations-queue-options").replaceChildren();
@@ -276,10 +313,29 @@ function welcome(moveFocus = false) {
   find("workspace-name").textContent = operatorMode ? "System Admin" : "Tenant workspace";
   find("welcome-title").textContent = operatorMode ? "System Admin sign-in" : "Sign in to your workspace";
   find("welcome-copy").textContent = operatorMode
-    ? "Use your operator token to provision and review tenants."
+    ? "Enter your System Admin username and password."
     : "Enter your tenant sign-in name and account credentials.";
   find("operator-login").hidden = !operatorMode;
   find("tenant-login").hidden = operatorMode;
+  if (tenantBookmark) {
+    const login = find("tenant-login");
+    if (tenantBookmark.invalid) {
+      login.hidden = true;
+      find("welcome-title").textContent = "Invalid workspace link";
+      find("welcome-copy").textContent = "Check the tenant name and workspace in the link. ";
+    } else {
+      const input = login.elements.tenant;
+      input.defaultValue = input.value = tenantBookmark.tenant;
+      input.readOnly = true;
+      const label = tenantBookmark.role ? roleLabels[tenantBookmark.role] + " workspace" : "workspace";
+      find("welcome-title").textContent = "Sign in to the " + label;
+      find("welcome-copy").textContent = "Use your account for " + tenantBookmark.tenant + ". ";
+    }
+    const general = document.createElement("a");
+    general.href = "/";
+    general.textContent = "Open general sign-in";
+    find("welcome-copy").append(general);
+  }
   navigation([]);
   show("welcome", moveFocus);
 }
@@ -297,7 +353,7 @@ async function operation(action, control) {
   try {
     await action();
   } catch (error) {
-    if (error.status === 401 && (session || operatorToken)) {
+    if (error.status === 401 && (session || operatorAccount)) {
       welcome(true);
       notice("Your access has ended. Sign in again.", true);
     } else {
@@ -368,7 +424,38 @@ function tenantRows(data) {
 }
 
 async function refreshOperator() {
-  tenantRows(await request("/api/tenants", undefined, operatorToken));
+  tenantRows(await request("/api/tenants"));
+}
+
+async function refreshSystemUsers() {
+  const { users } = await request("/api/system/users");
+  setRows("system-user-rows", users ?? [], (user) => [
+    user.username, user.mustChange ? "Change required" : "Set",
+  ], "No admin users found.");
+}
+
+async function systemSection(page, moveFocus = true) {
+  const required = operatorAccount.mustChange;
+  if (required) page = "system-password";
+  const sections = [["system", "Tenants"], ["system-users", "Admin users"], ["system-password", "Change password"]];
+  navigation(required ? [] : sections.map(([id, label]) => [
+    id, label, id === page ? null : () => void operation(() => systemSection(id)),
+  ]));
+  for (const id of ["provision", "system-create-user", "system-change-password"]) find(id).reset();
+  find("system-password-help").textContent = required
+    ? "Enter your temporary password as the current password, then choose a new one to continue."
+    : "Choose a new password for your System Admin account.";
+  show(page, moveFocus);
+  if (page === "system") await refreshOperator();
+  if (page === "system-users") await refreshSystemUsers();
+}
+
+async function openSystem(account, moveFocus) {
+  operatorAccount = account;
+  find("tenant-label").textContent = "Provider console";
+  find("account-label").textContent = account.username;
+  find("workspace-name").textContent = "System Admin";
+  await systemSection("system", moveFocus);
 }
 
 function adminSection(section, moveFocus = false) {
@@ -427,7 +514,9 @@ async function refreshHistory() {
       const time = document.createElement("time");
       time.dateTime = event.occurredAt;
       time.textContent = historyTime.format(timestamp);
-      return [eventLabels.get(event.kind) || "Routing event", interaction, event.revision, time];
+      const label = event.kind === "interaction.callback_platform_fault_deferred" ? "Warning: callback deferred after a platform fault" : event.callbackReason ? "Call Later · " + event.callbackReason + (event.hasNote ? " · Note added" : "") :
+        callbackHistoryLabels.get(event.kind) || eventLabels.get(event.kind) || "Routing event";
+      return [event.variablesFailed ? label + " (Error saving callback variables)" : label, interaction, event.revision, time];
     }, "No routing events have arrived yet.");
     table.hidden = events.length === 0;
     status.textContent = events.length === 0
@@ -443,7 +532,457 @@ async function refreshHistory() {
   }
 }
 
+const callbackPolicyPath = "/api/admin/callback-policy";
+let bookingGeneration = 0;
+const bookingQueue = find("booking-queue");
+const bookingList = find("booking-list");
+const bookingStatus = find("booking-status");
+const bookingNext = find("booking-next");
+const bookingRefresh = find("booking-refresh");
+const bookingsPath = "/api/admin/callback-bookings";
+function resetBookings(queues = []) {
+  bookingGeneration++;
+  bookingList.replaceChildren();
+  bookingQueue.replaceChildren(new Option("Select a queue", ""), ...queues.map(q => new Option(q.name, q.id)));
+  bookingQueue.disabled = queues.length === 0;
+  bookingRefresh.disabled = true;
+  bookingNext.hidden = true;
+  bookingStatus.textContent = queues.length ? "" : "No queues available.";
+}
+async function readBookings(after = "") {
+  const generation = ++bookingGeneration;
+  const account = session;
+  const queueId = bookingQueue.value;
+  bookingList.replaceChildren();
+  bookingStatus.textContent = "";
+  bookingNext.hidden = true;
+  bookingRefresh.disabled = !queueId;
+  if (!queueId || account?.role !== "admin") return;
+  const current = () => session === account && generation === bookingGeneration && bookingQueue.value === queueId;
+  bookingStatus.textContent = "Loading bookings…";
+  try {
+    const page = await request(bookingsPath + "?queueId=" + encodeURIComponent(queueId) + (after ? "&after=" + encodeURIComponent(after) : ""));
+    if (!current()) return;
+    const labels = {scheduled: "Scheduled", due: "Due", admitted: "Admitted", cancelled: "Cancelled"};
+    for (const item of page.items) {
+      const row = document.createElement("li");
+      row.className = "form-stack";
+      const label = document.createElement("span");
+      const heading = item.bookedFor.replace("T", " ").replace(/Z$/, " UTC") + " · " + item.requestId.slice(0, 8);
+      label.textContent = heading + " · " + labels[item.state];
+      row.append(label);
+      bookingList.append(row);
+      if (item.state !== "scheduled") continue;
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "secondary";
+      button.textContent = "Cancel booking";
+      button.setAttribute("aria-label", "Cancel booking " + heading);
+      row.append(button);
+      button.onclick = async () => {
+        if (!current() || !window.confirm("Cancel the booking for " + heading + "? This cannot be undone.")) return;
+        button.disabled = true;
+        bookingStatus.textContent = "Cancelling booking…";
+        try {
+          await request(bookingsPath + "/cancel", {queueId, requestId: item.requestId, bookedFor: item.bookedFor});
+          if (!current()) return;
+          label.textContent = heading + " · Cancelled";
+          button.remove();
+          bookingStatus.textContent = "Booking cancelled for " + heading + ".";
+        } catch (error) {
+          if (!current()) return;
+          bookingStatus.textContent = error.status === 409 ? "This booking changed or became due. Refresh bookings." : "Cancellation unconfirmed. Refresh bookings to check its status.";
+        }
+        bookingStatus.focus();
+      };
+    }
+    bookingStatus.textContent = page.items.length ? "Showing " + page.items.length + " bookings in UTC." : "No bookings in this queue.";
+    bookingNext.hidden = !page.more;
+    bookingNext.onclick = () => readBookings(page.items.at(-1).requestId);
+    if (after) bookingStatus.focus();
+  } catch {
+    if (current()) bookingStatus.textContent = "Could not load bookings. Refresh to try again.";
+  }
+}
+bookingQueue.onchange = () => readBookings();
+bookingRefresh.onclick = () => readBookings();
+let callbackDraft = null;
+function resetCallbackPolicy() {
+  resetBookings();
+  resetAlertRules();
+  callbackDraft = null;
+  find("callback-policy-status").textContent = "";
+  find("callback-policy-editor").replaceChildren();
+  find("callback-policy-fields").disabled = true;
+}
+async function refreshCallbackPolicy() {
+  const account = session;
+  resetCallbackPolicy();
+  const [policy, directory] = await Promise.all([request(callbackPolicyPath), request("/api/admin")]);
+  if (session === account && session?.role === "admin") {
+    renderCallbackPolicy(policy, directory);
+    resetBookings(directory.queues || []);
+    await refreshAlertRules(directory);
+  }
+}
+
+function renderCallbackPolicy(policy, directory) {
+  const editor = find("callback-policy-editor");
+  editor.replaceChildren();
+  callbackDraft = { policy, directory };
+  find("callback-policy-fields").disabled = false;
+  find("callback-policy-status").textContent = "Revision " + policy.revision + ". Queue and agent permissions must both allow a choice.";
+  function element(tag, parent, text, className) {
+    const node = document.createElement(tag);
+    if (text) node.textContent = text;
+    if (className) node.className = className;
+    parent.append(node);
+    return node;
+  }
+  function button(parent, label, action) {
+    const node = element("button", parent, label, "secondary");
+    node.type = "button";
+    node.addEventListener("click", action);
+    return node;
+  }
+  function check(parent, label, value, update) {
+    const node = element("input", element("label", parent, label, "queue-option"));
+    node.parentElement.prepend(node);
+    node.type = "checkbox";
+    node.checked = value;
+    node.onchange = () => update(node.checked);
+  }
+  function section(parent, label) {
+    const details = element("details", parent);
+    element("summary", details, label);
+    return element("div", details, "", "stack");
+  }
+  const ordered = [];
+  function membership(parent, label, choices, ids) {
+    const box = element("fieldset", parent, "", "queue-grants");
+    element("legend", box, label);
+    const rows = element("div", box);
+    function draw() {
+      rows.replaceChildren();
+      if (!parent.parentElement.open) return;
+      const active = choices.filter(item => !item.deleted);
+      if (!active.length) rows.textContent = "None configured.";
+      const move = (from, to) => {
+        ids.splice(to, 0, ...ids.splice(from, 1));
+        draw();
+        rows.children[to]?.querySelector("input")?.focus();
+      };
+      let dragged = null;
+      const byID = new Map(active.map(item => [item.id, item]));
+      for (const id of [...ids, ...active.filter(item => !ids.includes(item.id)).map(item => item.id)]) {
+        const item = byID.get(id);
+        if (!item) continue;
+        const row = element("div", rows, "", "actions");
+        const index = ids.indexOf(id);
+        check(row, item.name || "Unnamed", index >= 0, on => {
+          if (on) ids.push(id);
+          else ids.splice(index, 1);
+          draw();
+          rows.children[on ? ids.length - 1 : index]?.querySelector("input")?.focus();
+        });
+        if (index < 0) continue;
+        if (index > 0) button(row, "Up", () => move(index, index - 1));
+        if (index + 1 < ids.length) button(row, "Down", () => move(index, index + 1));
+        row.draggable = true;
+        row.ondragstart = event => { dragged = index; event.dataTransfer.setData("text/plain", id); };
+        row.ondragend = () => { dragged = null; };
+        row.ondragover = event => { if (dragged !== null) event.preventDefault(); };
+        row.ondrop = event => {
+          event.preventDefault();
+          if (dragged !== null) move(dragged, index);
+        };
+      }
+    }
+    ordered.push({ draw, choices, ids });
+    parent.parentElement.addEventListener("toggle", draw);
+    draw();
+  }
+  policy.reasons ||= [];
+  policy.lists ||= [];
+  policy.queues ||= [];
+  function registry(items, label, list) {
+    element("h3", editor, label + "s");
+    const entries = element("div", editor, "", "stack");
+    function add(item, fresh) {
+      if (item.deleted) return;
+      const panel = section(entries, item.name || "New " + label.toLowerCase());
+      const name = element("input", element("label", panel, label + " name"));
+      name.maxLength = 100;
+      name.required = true;
+      name.value = item.name;
+      name.oninput = () => {
+        item.name = name.value.trim();
+        panel.previousElementSibling.textContent = item.name || "Unnamed";
+        for (const group of ordered) if (group.choices === items) group.draw();
+      };
+      const tags = element("input", element("label", panel, "Tags (comma separated)"));
+      tags.value = (item.tags || []).join(", ");
+      tags.oninput = () => { item.tags = tags.value.split(",").map(s => s.trim()).filter(Boolean); };
+      if (list) membership(panel, "Reasons in order", policy.reasons, item.reasonIds ||= []);
+      button(panel, "Retire " + label.toLowerCase(), () => {
+        if (fresh) items.splice(items.indexOf(item), 1);
+        else item.deleted = true;
+        for (const group of ordered) if (group.choices === items) {
+          const index = group.ids.indexOf(item.id);
+          if (index >= 0) group.ids.splice(index, 1);
+          group.draw();
+        }
+        panel.parentElement.remove();
+      });
+      if (fresh) {
+        panel.parentElement.open = true;
+        name.focus();
+      }
+    }
+    items.forEach(item => add(item, false));
+    button(editor, "Add " + label.toLowerCase(), () => {
+      const item = { id: crypto.randomUUID(), name: "", tags: [], deleted: false };
+      items.push(item);
+      add(item, true);
+    });
+  }
+  registry(policy.reasons, "Reason", false);
+  registry(policy.lists, "Reason list", true);
+  element("h3", editor, "Queue choices");
+  element("p", editor, "List reasons appear before direct reasons. Drag selected rows or use Up and Down to set their order.", "hint");
+  const grants = [["allowFreeText","freeTextAgents","Other reason"], ["allowNote","noteAgents","Callback note"],
+    ["allowCustomTime","customTimeAgents","Choose time"]];
+  for (const queue of directory.queues || []) {
+    const panel = section(editor, queue.name);
+    let config = policy.queues.find(row => row.queueId === queue.id);
+    if (!config) {
+      config = { queueId: queue.id, allowFreeText: false, allowNote: false, allowCustomTime: false };
+      policy.queues.push(config);
+    }
+    membership(panel, "Reason lists", policy.lists, config.listIds ||= []);
+    membership(panel, "Direct reasons", policy.reasons, config.reasonIds ||= []);
+    for (const [key,,label] of grants) check(panel, label, config[key], on => { config[key] = on; });
+  }
+  element("h3", editor, "Agent permissions");
+  for (const agent of directory.agents || []) {
+    const panel = section(editor, agent.displayName || agent.email);
+    for (const [,key,label] of grants) {
+      const ids = policy[key] ||= [];
+      check(panel, label, ids.includes(agent.id), on => {
+        if (on) ids.push(agent.id);
+        else ids.splice(ids.indexOf(agent.id), 1);
+      });
+    }
+  }
+}
+bindForm("callback-policy-form", async () => {
+  if (!callbackDraft || session?.role !== "admin") return;
+  const draft = callbackDraft;
+  find("callback-policy-fields").disabled = true;
+  try {
+    const saved = await request(callbackPolicyPath, draft.policy, undefined, 10000, "PUT");
+    if (draft !== callbackDraft) return;
+    renderCallbackPolicy(saved, draft.directory);
+    notice("Callback policy saved.");
+  } catch (error) {
+    if (draft === callbackDraft) {
+      find("callback-policy-fields").disabled = false;
+      if (error.status === 409) find("callback-policy-status").textContent = "Policy changed. Refresh before reapplying your edits.";
+    }
+    throw error;
+  }
+});
+
+const alertRulePath = "/api/admin/callback-alerts";
+const alertForm = find("callback-alert-form");
+const alertFields = find("callback-alert-fields");
+const alertStatus = find("callback-alert-status");
+let alertLibrary = null;
+function resetAlertRules() {
+  alertLibrary = null;
+  alertFields.disabled = alertFields.hidden = true;
+  alertForm.reset();
+  alertForm.elements.binding.replaceChildren();
+  alertForm.elements.workflowId.replaceChildren();
+  alertStatus.textContent = find("callback-alert-version").textContent = "";
+}
+async function refreshAlertRules(directory) {
+  const account = session;
+  resetAlertRules();
+  alertStatus.textContent = "Loading alert rules.";
+  try {
+    const data = await request(alertRulePath);
+    if (account !== session) return;
+    if (!data.bindings?.length) {
+      alertStatus.textContent = "No callback-enabled voice bindings are available.";
+      return;
+    }
+    const library = await request(workflowPath);
+    if (account !== session) return;
+    const choices = (library.workflows || []).filter(w => w.channel === "digital" && w.role === "callbackAlert" && w.active > 0);
+    if (!choices.length) {
+      alertStatus.textContent = "Publish a digital callback alert in Workflows to configure rules.";
+      return;
+    }
+    const queues = new Map((directory.queues || []).map(q => [q.id, q.name]));
+    const f = alertForm.elements;
+    f.trigger.replaceChildren(new Option("Queue position", "position"), new Option("Estimated wait (minutes)", "estimated_wait"));
+    for (const row of data.bindings) f.binding.append(new Option((queues.get(row.queue) || row.queue) + " · " + row.binding, row.binding));
+    fillSelect(f.workflowId, choices, w => w.name + " · revision " + w.active, "a workflow");
+    alertLibrary = { rules: data.rules || [], choices };
+    alertFields.hidden = alertFields.disabled = false;
+    alertStatus.textContent = "Changing the binding or trigger discards unsaved rule edits.";
+    selectAlertRule();
+  } catch (error) {
+    if (error.status === 401) throw error;
+    if (account === session) alertStatus.textContent = error.status === 404 ?
+      "Alert rules are unavailable on this installation." : "Unable to load alert rules. Refresh to retry.";
+  }
+}
+function currentAlertRule() {
+  const f = alertForm.elements;
+  return alertLibrary.rules.find(r => r.binding === f.binding.value && r.trigger === f.trigger.value);
+}
+function updateThresholdFields() {
+  const f = alertForm.elements;
+  for (const key of ["workflowThreshold", "campaignThreshold", "threshold", "variable"]) {
+    const input = f[key];
+    input.disabled = key.endsWith("Threshold") ? !f.standard.checked : f.standard.checked;
+    input.parentElement.hidden = input.disabled;
+    if (input.type === "number") input.max = f.trigger.value === "position" ? 10000 : 1440;
+  }
+}
+alertForm.elements.standard.onchange = updateThresholdFields;
+const weeklyList = find("callback-weekly-list");
+function addWeeklyInterval(interval = { day: 1, start: "09:00", end: "17:00" }) {
+  const row = document.createElement("fieldset");
+  row.className = "form-stack";
+  const day = document.createElement("select");
+  for (const [index, name] of ["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"].entries())
+    day.append(new Option(name, String(index + 1)));
+  day.value = String(interval.day);
+  for (const [text, field] of [["Day",day],["Opens",document.createElement("input")],["Closes",document.createElement("input")]]) {
+    const label = document.createElement("label");
+    if (field !== day) {
+      field.value = text === "Opens" ? interval.start : interval.end;
+      field.pattern = text === "Opens" ? "([01][0-9]|2[0-3]):[0-5][0-9]" : "(([01][0-9]|2[0-3]):[0-5][0-9]|24:00)";
+      field.title = "Enter a time in HH:MM format";
+      field.required = true;
+    }
+    label.append(text, field);
+    row.append(label);
+  }
+  const overnight = document.createElement("input");
+  overnight.type = "checkbox";
+  overnight.checked = Boolean(interval.overnight);
+  const label = document.createElement("label");
+  label.className = "queue-option";
+  label.append(overnight, "Closes the next day");
+  row.append(label);
+  const remove = document.createElement("button");
+  remove.type = "button";
+  remove.textContent = "Remove interval";
+  remove.onclick = () => {
+    row.remove();
+    find("callback-weekly-add").disabled = false;
+    find("callback-weekly-add").focus();
+  };
+  row.append(remove);
+  weeklyList.append(row);
+  find("callback-weekly-add").disabled = weeklyList.children.length >= 56;
+  return day;
+}
+function toggleWeeklyHours() {
+  const panel = find("callback-weekly");
+  panel.hidden = panel.disabled = !alertForm.elements.weekly.checked;
+  if (!panel.hidden && !weeklyList.children.length) addWeeklyInterval();
+}
+find("callback-weekly-add").onclick = () => addWeeklyInterval().focus();
+alertForm.elements.weekly.onchange = toggleWeeklyHours;
+function selectAlertRule() {
+  const rule = currentAlertRule(), f = alertForm.elements;
+  weeklyList.replaceChildren();
+  find("callback-weekly-add").disabled = false;
+  f.weekly.checked = Boolean(rule?.weekly);
+  f.weeklyHolidays.value = (rule?.weekly?.holidays || []).join(", ");
+  f.weeklyZone.value = rule?.weekly?.zone || Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  for (const interval of rule?.weekly?.intervals || []) addWeeklyInterval(interval);
+  toggleWeeklyHours();
+  f.standard.checked = Boolean(rule?.standard);
+  f.workflowVariable.value = rule?.workflowVariable || "";
+  f.workflowThreshold.value = rule?.workflowThreshold || "";
+  f.campaignThreshold.value = rule?.campaignThreshold || "";
+  updateThresholdFields();
+  f.threshold.value = rule?.threshold ?? 1;
+  f.workflowId.value = rule?.workflowId || "";
+  f.variable.value = rule?.variable || "";
+  f.continueAfterPause.checked = Boolean(rule?.continueAfterPause);
+  f.enabled.checked = Boolean(rule?.enabled);
+  f.minutesBeforeClose.value = rule?.minutesBeforeClose ?? 0;
+  for (const key of ["opens","closes"]) {
+    const date = new Date(rule?.[key]);
+    f[key].value = rule ? new Date(date.getTime()-date.getTimezoneOffset()*60000).toISOString().slice(0,-1) : "";
+  }
+  find("callback-alert-version").textContent = rule ?
+    "Version " + rule.version + " · Pinned revision " + rule.revision + " · Incomplete runs " + (rule.incomplete ?? 0) : "New rule";
+}
+alertForm.elements.binding.onchange = alertForm.elements.trigger.onchange = selectAlertRule;
+bindForm("callback-alert-form", async data => {
+  if (!alertLibrary || session?.role !== "admin") return;
+  const previous = currentAlertRule();
+  let weekly;
+  if (data.weekly) {
+    const holidays = [...new Set(data.weeklyHolidays.split(/[,\n]/).map(s => s.trim()).filter(Boolean))];
+    if (holidays.length > 366 || holidays.some(s => !/^\d{4}-\d{2}-\d{2}$/.test(s) ||
+        !Number.isFinite(Date.parse(s)) || new Date(s).toISOString().slice(0,10) !== s)) {
+      notice("Enter up to 366 valid closed dates in YYYY-MM-DD format.", true);
+      return;
+    }
+    weekly = { zone: data.weeklyZone.trim(), holidays, intervals: Array.from(weeklyList.children, row => {
+      const [day, start, end, overnight] = row.elements;
+      return { day: Number(day.value), start:start.value, end:end.value, overnight:overnight.checked };
+    }) };
+    const minute = s => Number(s.slice(0,2))*60 + Number(s.slice(3));
+    const spans = weekly.intervals.map(a => [a.day*1440+minute(a.start), (a.day+Number(a.overnight))*1440+minute(a.end)]);
+    if (!spans.length || spans.some(([start,end], i) => start >= end || end-start > 1440 ||
+        (weekly.intervals[i].overnight && end-start === 1440) ||
+        spans.slice(i+1).some(([b,c]) => [-10080,0,10080].some(offset => start < c+offset && end > b+offset)))) {
+      notice("Add at least one interval without overlap. For overnight hours, select Closes the next day and use an earlier closing time.", true);
+      return;
+    }
+  }
+  const workflow = alertLibrary.choices.find(w => w.id === data.workflowId);
+  const opens = new Date(data.opens), closes = new Date(data.closes);
+  if (!workflow || !(opens.getTime()+Number(data.minutesBeforeClose)*60000 < closes.getTime())) {
+    notice("Choose a published workflow and a closing time after the opening time and margin.", true);
+    return;
+  }
+  const library = alertLibrary;
+  alertFields.disabled = true;
+  try {
+    const saved = await request(alertRulePath, {
+      binding:data.binding, trigger:data.trigger, threshold:Number(data.threshold || 1), variable:(data.variable || "").trim(),
+      weekly, standard:Boolean(data.standard), workflowVariable:data.workflowVariable.trim(),
+      workflowThreshold:Number(data.workflowThreshold || 0), campaignThreshold:Number(data.campaignThreshold || 0),
+      minutesBeforeClose:Number(data.minutesBeforeClose), continueAfterPause:Boolean(data.continueAfterPause),
+      enabled:Boolean(data.enabled), workflowId:workflow.id, revision:workflow.active,
+      version:previous?.version ?? 0, opens:opens.toISOString(), closes:closes.toISOString()
+    });
+    if (library !== alertLibrary) return;
+    if (previous) Object.assign(previous,saved);
+    else library.rules.push(saved);
+    selectAlertRule();
+    notice("Callback alert rule saved.");
+  } catch (error) {
+    if (error.status === 409) alertStatus.textContent = "Rule or binding changed. Refresh before reapplying edits.";
+    throw error;
+  } finally {
+    if (library === alertLibrary) alertFields.disabled = false;
+  }
+});
+
 function refreshCurrentAdmin() {
+  if (adminPage === "callbacks") return refreshCallbackPolicy();
   if (adminPage === "history") return refreshHistory();
   if (adminPage === "workflows") return refreshWorkflows();
   if (adminPage === "operations") return refreshOperations();
@@ -612,6 +1151,14 @@ function renderOperations(data) {
   const grant = find("admin-voicemail-grants");
   fillSelect(grant.elements.reviewerId, people.filter((person) => person.role === "quality"), name, "a reviewer");
   fillSelect(grant.elements.queueId, data.queues ?? [], (queue) => queue.name, "a queue");
+  const media = find("media-grants").elements;
+  fillSelect(media.queue, data.queues ?? [], (q) => q.name, "a queue");
+  media.mode.onchange = () => {
+    const role = media.mode.value === "survey" ? "quality" : "supervisor";
+    fillSelect(media.user, people.filter(p => p.role === role), name, role === "quality" ? "a reviewer" : "a supervisor");
+    find("media-grants-status").textContent = "";
+  };
+  media.mode.onchange();
   updateVoicemailGrantControls();
 }
 
@@ -644,6 +1191,22 @@ function renderOperationsScope() {
 
 async function refreshOperations() {
   renderOperations(await request("/api/admin/operations"));
+  const list = find("connector-status");
+  list.replaceChildren();
+  const viewer = session;
+  try {
+    const state = await request("/api/admin/connectors");
+    if (session !== viewer) return;
+    for (const [key, label] of [["mail","Email"], ["whatsapp","WhatsApp intake"], ["customApi","Custom API intake"]]) {
+      const row = document.createElement("li");
+      row.textContent = label + " — " + (state[key] || "unavailable");
+      list.append(row);
+    }
+  } catch (error) {
+    if (error.status === 401) throw error;
+    if (viewer !== session) return;
+    list.textContent = "Channel status is unavailable. Refresh to try again.";
+  }
   voicemailGrants = null;
   updateVoicemailGrantControls();
   try {
@@ -697,6 +1260,10 @@ function resetCallbackLifecycle(role, keepQueue = false) {
   state.range = null;
   const panel = find(`${role}-callback-lifecycle`);
   const select = find(`${role}-callback-queue`);
+  if (role === "supervisor" && !keepQueue) {
+    find("supervisor-callback-period").value = "1";
+    find("supervisor-callback-through").value = "";
+  }
   clearCallbackLifecycleMetrics(panel);
   panel.hidden = true;
   select.disabled = true;
@@ -719,6 +1286,9 @@ function renderCallbackLifecycle(panel, data, range) {
     verifiedPickups: data?.window?.verifiedPickups,
     verifiedCompletions: data?.window?.verifiedCompletions,
   };
+  const distinct = data?.window?.distinctSources;
+  if (distinct !== undefined) values.distinctSources = distinct;
+  panel.querySelector('[data-callback-value="distinctSources"]').parentElement.hidden = distinct === undefined;
   if (typeof data?.queue?.name !== "string" || !data.queue.name || typeof data.asOf !== "string" ||
       !Number.isFinite(asOf.getTime()) || from.getTime() !== Date.parse(range.from) || to.getTime() !== Date.parse(range.to) ||
       Object.values(values).some(value => !Number.isSafeInteger(value) || value < 0)) {
@@ -729,7 +1299,7 @@ function renderCallbackLifecycle(panel, data, range) {
     panel.querySelector(`[data-callback-value="${field}"]`).textContent = count.format(value);
   }
   panel.querySelector("[data-callback-window]").textContent = utcTime.format(from) + " inclusive to " + utcTime.format(to) + " exclusive";
-  panel.querySelector("[data-callback-freshness]").textContent = "Snapshot at " + utcTime.format(asOf) + ".";
+  panel.querySelector("[data-callback-freshness]").textContent = "Snapshot at " + utcTime.format(asOf) + ". Recent events may still be reaching History.";
   panel.querySelector("[data-callback-status]").textContent = "";
   panel.querySelector("[data-callback-metrics]").hidden = false;
 }
@@ -741,7 +1311,8 @@ function callbackLifecycleUnavailable(role, panel, error) {
     return;
   }
   const unavailable = error.status === 403 || error.status === 404;
-  clearCallbackLifecycleMetrics(panel, unavailable ? "This queue is no longer available." : "Callback activity is unavailable. Refresh to try again.");
+  clearCallbackLifecycleMetrics(panel, unavailable ? "This queue is no longer available." :
+    error.status === 422 ? "Too much callback activity. Try a shorter period." : "Callback activity is unavailable. Refresh to try again.");
   if (unavailable) {
     const select = find(`${role}-callback-queue`);
     select.options[select.selectedIndex]?.remove();
@@ -805,6 +1376,8 @@ async function refreshCallbackLifecycle(role, enabled, range) {
 }
 
 function clearSupervisor(message) {
+  clearMonitor();
+  clearCallbackPauses("supervisor");
   resetCallbackLifecycle("supervisor");
   find("supervisor-queues").replaceChildren();
   find("supervisor-agents").replaceChildren();
@@ -842,6 +1415,46 @@ function renderSupervisor(data) {
   find("supervisor-data").hidden = false;
 }
 
+let monitorExpiry;
+function clearMonitor() {
+  clearTimeout(monitorExpiry);
+  find("monitor-panel").hidden = true;
+  find("monitor-message").textContent = "";
+  find("monitor-choices").replaceChildren();
+  find("monitor-stop").hidden = true;
+  find("monitor-stop").onclick = null;
+}
+
+async function refreshMonitor(account, generation, agents) {
+  const data = await request("/api/supervisor/media").catch(() => null);
+  if (session !== account || generation !== supervisorRequest || document.hidden) return;
+  const choices = data?.choices ?? [];
+  const stop = find("monitor-stop");
+  if (!stop.hidden) return;
+  find("monitor-panel").hidden = !choices.length;
+  find("monitor-choices").replaceChildren(...choices.map(({agent, attempt, mode}) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = ({listen:"Listen", coach:"Coach", barge:"Barge"})[mode] + " · " +
+      (agents.find(person => person.id === agent)?.displayName ?? "Assigned Agent");
+    button.onclick = () => operation(async () => {
+      const code = crypto.randomUUID().replaceAll("-", "");
+      await request("/api/supervisor/media", { attempt, mode, code });
+      if (session !== account) return;
+      find("monitor-choices").replaceChildren();
+      find("monitor-panel").hidden = false;
+      find("monitor-message").textContent = "Enter this code at your local SIP station within 8 seconds. " + code;
+      stop.hidden = false;
+      stop.onclick = () => operation(async () => {
+        await request("/api/supervisor/media", { attempt, mode:"stop" });
+        clearMonitor();
+      }, stop);
+      monitorExpiry = setTimeout(clearMonitor, 15000);
+    }, button);
+    return button;
+  }));
+}
+
 async function refreshSupervisor() {
   const requested = ++supervisorRequest;
   const account = session;
@@ -849,9 +1462,11 @@ async function refreshSupervisor() {
     const data = await request("/api/supervisor", undefined, undefined, 4000);
     if (supervisorRequest !== requested || account !== session || document.hidden) return;
     renderSupervisor(data);
+    void refreshMonitor(account, requested, data.agents ?? []);
+    if (find("supervisor-pauses").open) void readCallbackPauses("supervisor");
     const to = Date.parse(data?.asOf);
     if (data?.callbackLifecycle === true && Number.isFinite(to) && data.queues?.length) {
-      await refreshCallbackLifecycle("supervisor", true, { from: new Date(to - dayMillis).toISOString(), to: new Date(to).toISOString() });
+      await refreshSupervisorCallbacks(to);
     } else {
       resetCallbackLifecycle("supervisor");
     }
@@ -885,6 +1500,7 @@ function resetReport() {
   const instant = new Date();
   const today = Date.UTC(instant.getUTCFullYear(), instant.getUTCMonth(), instant.getUTCDate());
   const form = find("report-form");
+  form.elements.zone.value = "UTC";
   form.elements.from.value = new Date(today - 6 * dayMillis).toISOString().slice(0, 10);
   form.elements.to.value = new Date(today + dayMillis).toISOString().slice(0, 10);
   find("report-data").hidden = true;
@@ -900,6 +1516,12 @@ function resetReport() {
 
 function renderReport(data) {
   const formatter = new Intl.NumberFormat();
+  find("report-export").disabled = Boolean(data.queuesTruncated);
+  const reviews = data.reviews;
+  find("report-legs").textContent = "Accepted legs " + (data.acceptedLegs ?? "unavailable") +
+    " · Metric version " + (data.metricVersion ?? "unavailable") +
+    (reviews ? " · Reviewed segments by end time " + reviews.segments + " · Submitted evaluations " +
+      reviews.submitted + " · Mean score " + (reviews.average == null ? "unavailable" : formatter.format(reviews.average) + "%") : " · Review data unavailable");
   find("report-entered").textContent = formatter.format(data.entered);
   find("report-completed").textContent = formatter.format(data.completed);
   find("report-abandoned").textContent = Number.isFinite(data.abandoned) ? formatter.format(data.abandoned) : "Unavailable";
@@ -944,6 +1566,7 @@ async function runReport() {
   const form = find("report-form");
   const fromDay = form.elements.from.value;
   const toDay = form.elements.to.value;
+  const zone = form.elements.zone.value;
   const from = fromDay + "T00:00:00Z";
   const to = toDay + "T00:00:00Z";
   const days = (Date.parse(to) - Date.parse(from)) / dayMillis;
@@ -953,11 +1576,15 @@ async function runReport() {
   find("report-data").hidden = true;
   find("report-status").textContent = "Loading report.";
   try {
-    const query = new URLSearchParams({ from, to });
+    const query = new URLSearchParams(zone === "UTC" ? { from, to } : { from: fromDay, to: toDay, zone });
     const data = await request("/api/reporting?" + query);
-    if (requested !== reportRequest || account !== session || fromDay !== form.elements.from.value || toDay !== form.elements.to.value) return;
+    if (requested !== reportRequest || account !== session || fromDay !== form.elements.from.value || toDay !== form.elements.to.value || zone !== form.elements.zone.value) return;
     renderReport(data);
-    await refreshCallbackLifecycle("reporting", data?.callbackLifecycle === true, { from, to });
+    if (data?.callbackLifecycle === true && Date.parse(data.to) - Date.parse(data.from) > 31 * dayMillis) {
+      find("report-status").textContent = "Report loaded. For callback details, choose a shorter range of up to 744 elapsed hours.";
+      return;
+    }
+    await refreshCallbackLifecycle("reporting", data?.callbackLifecycle === true, { from: data.from, to: data.to });
   } catch (error) {
     if (requested !== reportRequest || account !== session) return;
     find("report-status").textContent = "The report could not load. Run the report to try again.";
@@ -974,6 +1601,9 @@ const qualityPages = {
 };
 
 function resetQuality() {
+  window.clearCallRecordings?.();
+  find("survey-results").replaceChildren();
+  find("survey-status").textContent = "";
   quality = { page: "reviews", items: [], cards: [], evidence: null, card: null, rubric: null };
   resetQualityVoicemails();
   for (const id of ["quality-evidence-form", "quality-library-form", "quality-rubric-form"]) {
@@ -1036,6 +1666,24 @@ function updateQualityControls() {
 }
 
 function showCompletedChats(data) {
+  const surveys = data.surveys ?? [];
+  find("survey-status").textContent = data.surveyUnavailable ? "Survey results unavailable." :
+    surveys.length ? "Open reviews first, up to 50 calls." : "No survey results available.";
+  find("survey-results").replaceChildren(...surveys.map(row => {
+    const li = document.createElement("li");
+    li.textContent = row.outcome + " · " + historyTime.format(new Date(row.at)) + " · " + row.interaction;
+    if (row.outcome === "Needs review") {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = "Mark reviewed";
+      button.onclick = () => operation(async () => {
+        await request("/api/quality/survey-review", { id: row.interaction });
+        await refreshQuality();
+      }, button);
+      li.append(" ", button);
+    }
+    return li;
+  }));
   quality.items = data.items ?? [];
   const select = find("quality-evidence-form").elements.interactionId;
   fillSelect(select, quality.items.map((item) => ({ ...item, id: item.interactionId })), (item) => {
@@ -1385,20 +2033,25 @@ function updateWorkflowControls() {
   find("workflow-variables").readOnly = busy;
   find("workflow-save").disabled = busy || !dirty;
   const standardVoice = workflow?.channel === "voice" && workflow.role === "standard";
+  const alert = workflow?.channel === "digital" && workflow.role === "callbackAlert";
+  find("workflow-preview").textContent = alert ? "Validate alert" : "Preview";
+  find("workflow-publish").textContent = alert ? "Publish callback alert" : "Publish local revision";
   const canPublish = !busy && workflow && !dirty && workflow.head !== workflow.active;
   find("workflow-publish").disabled = !canPublish || workflowHasVoiceEffects(savedGraphText) !== false;
   const voicePublish = find("workflow-publish-voice");
+  voicePublish.textContent = workflowHasBooking(savedGraphText) ? "Publish booked callbacks" : "Publish voice revision";
   voicePublish.hidden = !standardVoice;
   voicePublish.disabled = !standardVoice || !canPublish;
   const run = find("workflow-run-form");
   const pending = workflow && pendingWorkflowRuns.get(workflow.id);
-  const runnable = Boolean(pending) || Boolean(workflow?.active && activeWorkflowSynthetic === true);
+  const runnable = !alert && (Boolean(pending) || Boolean(workflow?.active && activeWorkflowSynthetic === true));
   run.elements.variables.readOnly = busy || Boolean(pending) || !runnable;
   const runButton = run.querySelector("button[type=submit]");
   runButton.disabled = busy || !runnable;
   runButton.textContent = pending ? "Retry same run" : "Run published revision";
   const pinned = pending?.expectedActive ?? workflow?.active;
-  find("workflow-run-pin").textContent = !pinned ? "Publish a local revision to run it." :
+  find("workflow-run-pin").textContent = alert ? "Set scheduleId on Start to the hours schedule UUID. Only a matching enabled callback rule can run this alert." :
+    !pinned ? "Publish a local revision to run it." :
     runnable ? "Synthetic runs use published revision " + pinned + "." :
     activeWorkflowSynthetic === false ? "Published revision " + pinned + " requires live voice execution." :
     activeWorkflowSynthetic === "unavailable" ? "Could not check the published revision. Reload the saved draft to try again." :
@@ -1495,6 +2148,14 @@ function workflowRevisionTitle(revision) {
   return "Revision " + revision.number;
 }
 
+function workflowHasBooking(graphText) {
+  try {
+    return JSON.parse(graphText).nodes.some((node) => node.kind === "callback" && node.config?.callAtVariable);
+  } catch {
+    return false;
+  }
+}
+
 function workflowHasVoiceEffects(graphText) {
   try {
     return JSON.parse(graphText).nodes.some((node) => node.kind === "audio" || node.kind === "menu");
@@ -1509,7 +2170,7 @@ async function checkActiveWorkflowGraph(data) {
       await request(workflowPath + "/" + encodeURIComponent(data.id) + "/revisions/" + data.active);
     if (workflow?.id !== data.id || workflow.active !== data.active) return;
     const asyncVoice = workflowHasVoiceEffects(revision.graphText);
-    activeWorkflowSynthetic = asyncVoice === null ? null : !asyncVoice;
+    activeWorkflowSynthetic = data.role === "callbackAlert" ? false : asyncVoice === null ? null : !asyncVoice;
     updateWorkflowControls();
   } catch {
     if (workflow?.id !== data.id || workflow.active !== data.active) return;
@@ -1799,6 +2460,13 @@ function initialGraph(context) {
     { id: "finish", kind: "disconnect" },
   ];
   const graph = { revision: "draft", channel, role, nodes };
+  if (role === "callbackAlert") {
+    nodes[0].config = { scheduleId: "" };
+    nodes[0].exits.next = "mark";
+    nodes.splice(1, 0, {
+      id: "mark", kind: "setVariable", config: { variable: "alerted", value: true }, exits: { next: "finish" },
+    });
+  }
   if (role === "inQueue") {
     graph.loopBackNodeId = "repeat";
     nodes[0].exits.next = "repeat";
@@ -1837,12 +2505,15 @@ function updateAgentControls() {
   for (const button of find("work-actions").children) {
     button.disabled = disabled || Boolean(completionAttempt) ||
       (button.dataset.action === "next" && !agentSnapshot?.available) ||
-      (button.dataset.action === "complete" && dispositionChoiceRequired);
+      (button.dataset.action === "complete" && (dispositionChoiceRequired || callLaterMatches(agentSnapshot?.work))) ||
+      (button.dataset.action === "call-later" && Boolean(callLaterAttempt));
   }
   find("work-voice-transfer-confirm").disabled = disabled;
   find("work-voice-transfer-cancel").disabled = busy;
   find("work-disposition").disabled = disabled || Boolean(completionAttempt);
+  find("callback-inputs").disabled = disabled || Boolean(completionAttempt || callLaterAttempt);
   updateCompletionControls();
+  updateCallLaterControls();
   renderAgentCallback();
 }
 
@@ -1888,6 +2559,25 @@ function updateCompletionControls() {
     : "Completing interaction.";
   if (status.textContent !== message) status.textContent = message;
   find("work-completion-retry").disabled = busy || !completionAttempt?.uncertain;
+}
+
+function callLaterMatches(work) {
+  const payload = callLaterAttempt?.payload;
+  return Boolean(payload && work?.id === payload.interactionId && work.callbackAttemptId === payload.attemptId &&
+    work.revision === payload.wrapRevision);
+}
+
+function updateCallLaterControls() {
+  const panel = find("work-call-later-pending");
+  const status = find("work-call-later-status");
+  panel.hidden = !callLaterAttempt;
+  const message = !callLaterAttempt ? "" : callLaterAttempt.pending && !callLaterAttempt.uncertain
+    ? "Waiting for both sides to disconnect before rescheduling."
+    : callLaterAttempt.uncertain
+    ? "Call Later may have been saved. Retry to confirm the original request."
+    : "Scheduling the callback.";
+  if (status.textContent !== message) status.textContent = message;
+  find("work-call-later-retry").disabled = busy || !callLaterAttempt?.uncertain;
 }
 
 function agentSnapshotPath() {
@@ -2038,7 +2728,7 @@ function syncAgentCallback(data) {
     stopCallbackBrowser();
   }
   clearTimeout(callbackBrowserExpiry);
-  const deadline = reservation?.deadline ?? callbackBrowserAttempt?.deadline;
+  const deadline = callbackBrowserAttempt?.connectedUntil ?? reservation?.deadline ?? callbackBrowserAttempt?.deadline;
   callbackBrowserExpiry = deadline ? setTimeout(() => {
     callbackBrowserExpiry = null;
     if (callbackBrowserAttempt && !ownsCallbackBrowser(callbackBrowserAttempt)) stopCallbackBrowser();
@@ -2126,16 +2816,17 @@ function applyCallbackBrowserMediaLease(attempt, result) {
     }
   } else if (result.connectedLeaseId !== undefined || result.connectedUntil !== undefined) {
     const until = callbackBrowserClock(result.connectedUntil);
+    const extension = result.privateStation === true && result.extendedPrivate === true ? 900000 : 0;
     if (result.connected !== true || !attempt.active || !attempt.readyUntil || !attempt.answer ||
         attempt.peer?.connectionState !== "connected" || !["connected", "completed"].includes(attempt.peer.iceConnectionState) ||
         typeof result.connectedLeaseId !== "string" || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(result.connectedLeaseId) ||
         result.connectedLeaseId === "00000000-0000-0000-0000-000000000000" || callbackBrowserMediaRemaining(attempt) <= 0 ||
-        !(until > callbackBrowserClock(attempt.readyUntil) && until <= callbackBrowserClock(attempt.deadline))) {
+        !(until > callbackBrowserClock(attempt.readyUntil) && until <= callbackBrowserClock(attempt.deadline) + extension * 1000)) {
       throw new Error("The callback audio connection changed.");
     }
     attempt.connectedLeaseId = result.connectedLeaseId;
     attempt.connectedUntil = result.connectedUntil;
-    attempt.connectedCutoff = Math.min(attempt.hardCutoff, performance.now() + until / 1000 - Date.now());
+    attempt.connectedCutoff = Math.min(attempt.hardCutoff + extension, performance.now() + until / 1000 - Date.now());
   }
   if (attempt.readyUntil) armCallbackBrowserMediaExpiry(attempt);
 }
@@ -2144,7 +2835,8 @@ function callbackBrowserReceipt(result, scope) {
   return result?.state === "pending" && result.attemptId === scope.attemptId &&
     result.interactionId === scope.interactionId && result.requestId === scope.requestId &&
     result.revision === scope.revision && result.deadline === scope.deadline &&
-    Date.parse(result.deadline) > Date.now();
+    (Date.parse(result.deadline) > Date.now() || (result.privateStation === true && result.extendedPrivate === true && result.connected === true &&
+      scope.connectedLeaseId && result.connectedLeaseId === scope.connectedLeaseId && result.connectedUntil === scope.connectedUntil && callbackBrowserMediaRemaining(scope) > 0));
 }
 
 function renderAgentCallback() {
@@ -2177,7 +2869,7 @@ function renderAgentCallback() {
   const physicalEnd = connected && callbackReservation.browser?.endSupported && callbackBrowserAttempt?.active;
   const ending = callbackBrowserAttempt?.endRequested;
   end.hidden = !physicalEnd;
-  end.disabled = busy || !agentFresh || Boolean(ending || callbackBrowserAttempt?.endInFlight);
+  end.disabled = busy || !agentFresh || Boolean(ending || callbackBrowserAttempt?.endInFlight || callLaterAttempt);
   end.textContent = callbackBrowserAttempt?.endRequest && !ending ? "Retry End" : "End call";
   const message = connected ? (ending ? "Ending the callback." : "Callback connected.") : retryingCancel ? "Check the outcome by retrying the same cancellation." :
     retryingReserve ? "Check the outcome by retrying the same reservation." :
@@ -2189,10 +2881,10 @@ function renderAgentCallback() {
         { cancelled: "Callback reservation cancelled.", expired: "Callback reservation expired.", withdrawn: "Callback reservation withdrawn." }[callbackReservation?.state] ?? "";
   const status = find("agent-callback-status");
   if (status.textContent !== message) status.textContent = message;
-  const cutoff = Date.parse(reserved ? callbackReservation.deadline : offer?.offerExpiresAt);
+  const cutoff = Date.parse(connected ? callbackBrowserAttempt?.connectedUntil : reserved ? callbackReservation.deadline : offer?.offerExpiresAt);
   const deadline = find("agent-callback-deadline");
   deadline.hidden = !current || !Number.isFinite(cutoff);
-  if (!deadline.hidden) deadline.textContent = (reserved ? "Reservation expires at " : "Offer expires at ") +
+  if (!deadline.hidden) deadline.textContent = (connected ? "Call ends by " : reserved ? "Reservation expires at " : "Offer expires at ") +
     new Intl.DateTimeFormat(undefined, { timeStyle: "medium" }).format(cutoff);
   if ((focus === reserve && reserve.hidden) || (focus === cancel && cancel.hidden) || (focus === connect && connect.hidden) || (focus === end && end.hidden)) {
     ((!reserve.hidden && !reserve.disabled && reserve) || (!connect.hidden && !connect.disabled && connect) ||
@@ -2228,14 +2920,78 @@ async function endPhysicalCallback() {
   }
 }
 
+let assignedTools = null;
+function syncAssignedTools(data) {
+  const work = data?.tools && data.work;
+  if (work && assignedTools?.id === work.id && assignedTools.revision === work.revision) return;
+  if (!work && !assignedTools) return;
+  clearTimeout(assignedTools?.expiry);
+  assignedTools = null;
+  find("assigned-tools").hidden = !work;
+  find("assigned-reference").value = "";
+  find("assigned-banner").textContent = "";
+  find("assigned-banner").hidden = true;
+  find("assigned-notice").textContent = "";
+  if (!work) return;
+  assignedTools = { id: work.id, revision: work.revision, expected: 0 };
+  void runAssignedTool("read");
+}
+
+async function runAssignedTool(action) {
+  const state = assignedTools;
+  if (!state || state.busy) return;
+  state.busy = true;
+  const panel = find("assigned-tools"), field = find("assigned-reference");
+  const controls = panel.querySelectorAll("button, input");
+  const focus = document.activeElement;
+  controls.forEach(control => control.disabled = true);
+  try {
+    const result = await request("/api/agent/tools", {
+      id: state.id, revision: state.revision, expected: state.expected, action,
+      value: action === "save" ? field.value : undefined,
+      request: action === "remind" ? crypto.randomUUID() : undefined,
+    });
+    if (state !== assignedTools) return;
+    if (action !== "remind") {
+      field.value = result.field.Text;
+      state.expected = result.field.Sequence;
+    }
+    const banner = result.banners[0];
+    clearTimeout(state.expiry);
+    find("assigned-banner").hidden = !banner;
+    find("assigned-banner").textContent = banner?.Message || "";
+    if (banner) state.expiry = setTimeout(() => {
+      if (state === assignedTools) find("assigned-banner").hidden = true;
+    }, Math.max(0, Date.parse(banner.Expires) - Date.now()));
+    find("assigned-notice").textContent = { save: "Reference saved.", clear: "Reference cleared.", read: "", remind: "Reminder shown." }[action];
+    controls.forEach(control => control.disabled = false);
+  } catch {
+    if (state !== assignedTools) return;
+    field.value = "";
+    find("assigned-banner").textContent = "";
+    find("assigned-notice").textContent = "Interaction unavailable. Reload to check the assignment.";
+    panel.querySelector('[data-tool="read"]').disabled = false;
+  } finally {
+    state.busy = false;
+    if (state === assignedTools && panel.contains(focus) && document.activeElement === document.body) focus.focus();
+  }
+}
+find("assigned-tools")?.addEventListener("click", event => {
+  if (event.target.dataset.tool) void runAssignedTool(event.target.dataset.tool);
+});
+
 function renderAgent(data) {
   const physicalWrap = data.callbackWrap;
   if (!data.work && data.callbackReserved && physicalWrap?.state === "callback_wrap_up" &&
       typeof physicalWrap.attemptId === "string" && typeof physicalWrap.interactionId === "string" &&
       Number.isSafeInteger(physicalWrap.revision) && Array.isArray(physicalWrap.dispositions)) {
+    const options = physicalWrap.callLater;
+    const callLaterDelay = Number.isSafeInteger(options?.delayMinutes) && options.delayMinutes >= 1 && options.delayMinutes <= 10080 &&
+      Number.isSafeInteger(options.attemptNumber) && options.attemptNumber >= 1 && Number.isSafeInteger(options.maxAttempts) &&
+      options.maxAttempts <= 100 && options.attemptNumber < options.maxAttempts ? options.delayMinutes : null;
     data = { ...data, work: { id: physicalWrap.interactionId, queueId: physicalWrap.queueId,
       subject: "Callback", state: "wrap_up", channel: "callback", revision: physicalWrap.revision,
-      callbackAttemptId: physicalWrap.attemptId }, dispositions: physicalWrap.dispositions };
+      callbackAttemptId: physicalWrap.attemptId, callLaterDelay, callLater: options }, dispositions: physicalWrap.dispositions };
   }
   const previousWork = agentSnapshot?.work;
   const knownWithdrawal = viewedVoiceWork?.withdrawal;
@@ -2246,6 +3002,13 @@ function renderAgent(data) {
   }
   updateViewedVoiceWork(data.work, data.voiceWithdrawal);
   agentSnapshot = data;
+  renderCallbackChoices(data.work || livePauseWork(data));
+  find("callback-fault-banner").hidden = data.callbackReservation?.platformFault !== true;
+  const notes = find("agent-pauses");
+  notes.hidden = !data.callbackReserved && data.work?.channel !== "callback";
+  if (notes.hidden || data.work?.id !== previousWork?.id) clearCallbackPauses("agent");
+  else if (notes.open) void readCallbackPauses("agent");
+  syncAssignedTools(data);
   syncAgentCallback(data);
   agentFresh = true;
   syncVoiceHold(data);
@@ -2272,6 +3035,7 @@ function renderAgent(data) {
   renderAgentVoicemail(work);
   setAgentChatWork(work);
   setAgentSMSWork(work);
+  refreshEmail(work);
   updateAgentControls();
 }
 
@@ -2402,12 +3166,13 @@ function renderWorkActions(work) {
   const muted = browserVoiceMuted(work);
   const canTransfer = agentSnapshot?.voiceCanTransfer && !voiceEndAttempt && !work?.voiceEndPending &&
     !voiceTransferChoice && !retryHold && (!holdState || holdState === "active");
-  const key = work ? [work.id, work.state, work.revision, work.callbackAttemptId, Boolean(voiceAnswerAttempt?.uncertain), Boolean(voiceEndAttempt?.uncertain),
+  const key = work ? [work.id, work.state, work.revision, work.callbackAttemptId, work.callLaterDelay, Boolean(voiceAnswerAttempt?.uncertain), Boolean(voiceEndAttempt?.uncertain),
     media?.phase, Boolean(media?.playbackBlocked), browserRecovery?.deadline, connectExpired, transferring, retryTransfer, canTransfer,
-    holdState, canHold, canMute, muted].join("/") : "empty";
+    holdState, canHold, canMute, muted, work.voiceSurvey].join("/") : "empty";
   if (agentActionKey === key) return;
   agentActionKey = key;
   const actions = find("work-actions");
+  window.renderRecordingControls?.(work);
   const focusedAction = actions.contains(document.activeElement) ? document.activeElement.dataset.action : "";
   actions.replaceChildren();
   const buttons = work ? {
@@ -2420,6 +3185,10 @@ function renderWorkActions(work) {
       : [["wrap", "Start wrap-up"]],
     wrap_up: [["complete", "Complete interaction"]],
   }[work.state] ?? [] : [["next", "Get next interaction"]];
+  if (work?.state === "wrap_up" && work.callbackAttemptId && work.callLaterDelay) {
+    const unit = work.callLaterDelay === 1 ? "minute" : "minutes";
+    buttons.push(["call-later", `Call later (${work.callLaterDelay} ${unit})`]);
+  }
   if (browserMode && (work.state === "offered" || work.state === "connecting")) {
     buttons.length = 0;
     if (!connectExpired && (media?.phase === "uncertain" || (work.state === "offered" && !media))) {
@@ -2431,6 +3200,9 @@ function renderWorkActions(work) {
     else if (canTransfer) buttons.unshift(["choose-voice-transfer", "Transfer to queue"]);
   }
   if (canHold) buttons.unshift(["hold-voice", holdAction]);
+  if (work?.voiceSurvey && !voiceEndAttempt && buttons.some(([action]) => action === "end-voice")) {
+    buttons.push(["survey-voice", "End with caller consent and start survey"]);
+  }
   if (canMute) buttons.unshift(["toggle-voice-mute", muted ? "Unmute microphone" : "Mute microphone"]);
   if (browserMode && work.state === "active" && !work.voiceEndPending && !voiceEndAttempt && !transferring && !retryTransfer &&
       !voiceHoldBlocksRecovery(work) &&
@@ -2451,11 +3223,15 @@ function renderWorkActions(work) {
       else if (action === "reconnect-browser-voice") void answerBrowserVoice(input, button, true);
       else if (action === "enable-browser-playback" && browserVoice) void playBrowserVoice(browserVoice);
       else if (action === "end-voice") void endVoice(input, button);
+      else if (action === "survey-voice" && window.confirm("Has the caller agreed to stay for the resolution survey?")) {
+        void endVoice({ ...input, surveyConsent: true }, button);
+      }
       else if (action === "hold-voice") void setVoiceHeld(input, button);
       else if (action === "toggle-voice-mute") toggleBrowserMicrophone(input);
       else if (action === "choose-voice-transfer") void chooseVoiceTransfer(input, button);
       else if (action === "retry-voice-transfer") void submitVoiceTransfer(button);
       else if (action === "complete") void completeInteraction(work, button);
+      else if (action === "call-later") void callLater(work, button);
       else void changeAgent(action, input, button);
     });
     actions.append(button);
@@ -2633,13 +3409,15 @@ function monitorBrowserVoice(media) {
   if (browserVoice === media) refreshBrowserVoiceControls();
 }
 
-function safeBrowserAnswer(sdp) {
+function safeBrowserAnswer(sdp, privateStation = false) {
   if (typeof sdp !== "string" || !sdp || sdp.length > 12000) return false;
   const lines = sdp.split(/\r?\n/);
   const candidates = lines.filter(line => line.startsWith("a=candidate:"));
   const media = lines.filter(line => line.startsWith("m="));
   return media.length === 1 && /^m=audio \d+ UDP\/TLS\/RTP\/SAVPF 0$/.test(media[0]) &&
-    candidates.length === 1 && /^a=candidate:\S+ 1 tcp \d+ 127\.0\.0\.1 28572 typ host tcptype passive(?:\s|$)/i.test(candidates[0]);
+    candidates.length === 1 && (privateStation === true ?
+      /^a=candidate:\S+ 1 tcp \d+ 127\.0\.0\.1 28573 typ host tcptype passive(?:\s|$)/i :
+      /^a=candidate:\S+ 1 tcp \d+ 127\.0\.0\.1 28572 typ host tcptype passive(?:\s|$)/i).test(candidates[0]);
 }
 
 function ambiguousBrowserVoiceError(error) {
@@ -2811,8 +3589,12 @@ async function answerBrowserVoice(work, control, recovery = false) {
 }
 
 function markAgentStale() {
+  clearCallbackPauses("agent");
+  syncAssignedTools(null);
   agentFresh = false;
+  find("callback-fault-banner").hidden = true;
   maskAgentSMS();
+  clearEmail();
   renderAgentVoicemail(agentSnapshot?.work);
   find("agent-freshness").textContent = "Data may be stale. Refresh to recover.";
   updateAgentControls();
@@ -2824,8 +3606,51 @@ function canPlayAgentVoicemail(work) {
     (work.state === "active" || work.state === "wrap_up");
 }
 
+let voicemailReturn = null;
+async function requestVoicemailReturn() {
+  const work = agentSnapshot?.work;
+  if (!canPlayAgentVoicemail(work) || work.state !== "active" || voicemailReturn || busy) return;
+  const attempt = {id: work.id, account: session, revision: work.revision};
+  voicemailReturn = attempt;
+  const code = crypto.randomUUID().replaceAll("-", "");
+  const path = "/api/agent/voicemail/" + encodeURIComponent(work.id) + "/return";
+  const status = find("agent-voicemail-return-status");
+  find("agent-voicemail-return").hidden = true;
+  status.textContent = "Requesting a local return call…";
+  const labels = {
+    requested: "Waiting for the local switch.",
+    dialing: "Calling the recipient. Prepare the local station.",
+    waiting: "Recipient answered. Join at station 7004 with code " + code,
+    joining: "Confirming the station connection.",
+    connected: "Pickup confirmed. Hang up at the station when finished.",
+    no_answer: "No answer. This archive cannot be dialed again.",
+    drained: "The call ended without confirmed pickup.",
+    unknown: "Outcome unconfirmed. Do not redial."
+  };
+  for (let i = 0; i < 60 && voicemailReturn === attempt; i++) {
+    try {
+      const result = await request(path, i ? undefined : {revision: work.revision, stationCode: code});
+      if (voicemailReturn !== attempt) return;
+      status.textContent = labels[result.state] || labels.unknown;
+      if (!["requested","dialing","waiting","joining","unknown"].includes(result.state)) return;
+    } catch {
+      if (voicemailReturn === attempt) status.textContent = "Return unavailable or unconfirmed. Check the local switch before continuing.";
+      return;
+    }
+    await new Promise(resolve => setTimeout(resolve, 350));
+  }
+  if (voicemailReturn === attempt) status.textContent = labels.unknown;
+}
+find("agent-voicemail-return").addEventListener("click", requestVoicemailReturn);
+
 function renderAgentVoicemail(work) {
   const eligible = canPlayAgentVoicemail(work);
+  if (!eligible || work.state !== "active" || voicemailReturn?.account !== session ||
+      voicemailReturn?.id !== work.id || voicemailReturn?.revision !== work.revision) {
+    voicemailReturn = null;
+    find("agent-voicemail-return-status").textContent = "";
+  }
+  find("agent-voicemail-return").hidden = !eligible || work.state !== "active" || Boolean(voicemailReturn);
   const audio = find("agent-voicemail-audio");
   if (!eligible || (agentVoicemail && (agentVoicemail.account !== session ||
       agentVoicemail.id !== work.id || agentVoicemail.revision !== work.revision))) {
@@ -2874,6 +3699,105 @@ function clearAgentSMS() {
   agentSMS = null;
 }
 
+function clearEmail() {
+  clearTimeout(agentEmail?.expiry);
+  agentEmail = null;
+  find("agent-email").hidden = true;
+  find("agent-email-messages").replaceChildren();
+  find("agent-email-status").textContent = "";
+  find("agent-email-reply-form").reset();
+  find("agent-email-reply-form").elements.text.readOnly = false;
+}
+
+async function refreshEmail(work) {
+  const channel = work?.subject === "Local WhatsApp" ? "whatsapp" :
+    work?.subject === "Local Custom API" ? "customApi" : "";
+  if ((!channel && work?.subject !== "Local email") || !["active", "wrap_up"].includes(work.state) ||
+      !agentFresh || document.hidden) {
+    if (agentEmail) clearEmail();
+    return;
+  }
+  if (agentEmail?.id !== work.id) {
+    clearEmail();
+    const prefix = channel ? "/api/agent/connectors/" + channel + "/" : "/api/agent/email/";
+    agentEmail = { id: work.id, channel, url: prefix + encodeURIComponent(work.id) };
+    const title = channel === "whatsapp" ? "WhatsApp messages" : channel ? "Custom API messages" : "Email conversation";
+    find("agent-email-title").textContent = title;
+    find("agent-email-messages").setAttribute("aria-label", title);
+    find("agent-email-reply-form").hidden = Boolean(channel);
+  }
+  const mail = agentEmail;
+  if (mail.loading) return;
+  mail.loading = true;
+  try {
+    const rows = await request(mail.url, undefined, undefined, 4000);
+    if (agentEmail !== mail) return;
+    if (!rows.length) return clearEmail();
+    mail.receiveOnly = Boolean(channel || rows[0]?.receiveOnly);
+    find("agent-email-reply-form").hidden = mail.receiveOnly;
+    if (mail.receiveOnly) find("agent-email-status").textContent = "Incoming messages only.";
+    const key = JSON.stringify(rows);
+    if (mail.key !== key) {
+      const messages = rows.map(row => {
+        const item = document.createElement("li");
+        if (channel) {
+          item.textContent = row;
+          return item;
+        }
+        const header = document.createElement("strong");
+        header.textContent = row.Subject + " · " + row.From;
+        const body = document.createElement("p");
+        body.textContent = row.Text;
+        item.append(header, body);
+        return item;
+      });
+      find("agent-email-messages").replaceChildren(...messages);
+      mail.key = key;
+    }
+    find("agent-email").hidden = false;
+    clearTimeout(mail.expiry);
+    mail.expiry = setTimeout(() => { if (mail === agentEmail) clearEmail(); }, 9000);
+  } catch {
+    if (mail === agentEmail) clearEmail();
+  } finally {
+    mail.loading = false;
+  }
+}
+
+bindForm("agent-email-reply-form", async ({ text }, form) => {
+  const mail = agentEmail;
+  if (!mail || mail.channel || mail.receiveOnly || mail.sending || !agentFresh || document.hidden || !text.trim()) return;
+  const status = find("agent-email-status");
+  if (mail.pending && mail.pending.text !== text) {
+    status.textContent = "Check the previous reply before changing its text.";
+    return;
+  }
+  mail.pending ??= { text, requestId: crypto.randomUUID() };
+  mail.sending = true;
+  form.elements.text.readOnly = true;
+  try {
+    const result = await request(mail.url + "/replies", mail.pending);
+    if (agentEmail !== mail) return;
+    if (result.status === "unknown") {
+      status.textContent = "Delivery unconfirmed. Check again to retrieve the saved result.";
+      return;
+    }
+    mail.pending = null;
+    if (result.status === "sent") {
+      form.reset();
+      status.textContent = "Reply sent.";
+    } else status.textContent = "Reply declined. Your draft is still here.";
+  } catch (error) {
+    if (agentEmail !== mail) return;
+    if ([401, 403, 404].includes(error.status)) return clearEmail();
+    if (error.status === 422 || error.status === 409) mail.pending = null;
+    status.textContent = error.message || "Unable to confirm delivery.";
+  } finally {
+    mail.sending = false;
+    if (mail === agentEmail) form.elements.text.readOnly = Boolean(mail.pending);
+  }
+});
+
 function setAgentSMSWork(work) {
   if (!work || work.state !== "active" || work.channel === "voice" || work.channel === "voicemail") {
     clearAgentSMS();
@@ -2905,6 +3829,7 @@ function updateAgentSMSControls() {
 
 const smsReplyLabels = new Map([
   ["queued", "Queued for local fixture"],
+  ["unknown", "Checking receipt. No resend needed."],
   ["received", "Received by local fixture"],
   ["blocked", "Blocked"],
 ]);
@@ -2955,7 +3880,14 @@ async function refreshAgentSMS(current) {
     current.available = true;
     current.canReply = sms.canReply === true;
     find("agent-sms-sender").textContent = sms.sender;
-    find("agent-sms-text").textContent = sms.text;
+    const inbound = sms.messages?.map(message => message.text) || [sms.text];
+    if (sms.earlier) inbound.unshift("Showing the latest 50 incoming messages.");
+    find("agent-sms-text").replaceChildren(...inbound.map(text => {
+      const line = document.createElement("span");
+      line.style.display = "block";
+      line.textContent = text;
+      return line;
+    }));
     find("agent-sms-reply-form").elements.text.value = current.draft;
     find("agent-sms").hidden = false;
     const replies = sms.replies ?? [];
@@ -3102,7 +4034,13 @@ async function loadAgentSnapshot() {
       try {
         const { deadline, ...payload } = scope;
         const pending = await request("/api/agent/voice/callback/browser/poll", payload, undefined, 2000);
-        if (!callbackBrowserReceipt(pending, scope)) delete held.browser;
+        // Only the live owner can carry a previously confirmed lease across refresh.
+        const active = callbackBrowserAttempt;
+        const matching = held.state === "connected" && held.browser.active && active?.active &&
+          active.session === session && active.attemptId === scope.attemptId &&
+          active.interactionId === scope.interactionId && active.revision === scope.revision &&
+          active.requestId === scope.requestId && active.deadline === scope.deadline;
+        if (!callbackBrowserReceipt(pending, matching ? active : scope)) delete held.browser;
       } catch (error) {
         if (error.status === 401) throw error;
         if (error.status === 403 || error.status === 404 || error.status === 409) delete held.browser;
@@ -3239,7 +4177,7 @@ async function pollCallbackBrowserMedia(attempt) {
     attempt.pollRetried = false;
     attempt.confirmed = true;
     if (result.answer !== undefined) {
-      if (!safeBrowserAnswer(result.answer) || (attempt.answer && attempt.answer !== result.answer)) {
+      if (!safeBrowserAnswer(result.answer, result.privateStation) || (attempt.answer && attempt.answer !== result.answer)) {
         throw new Error("The callback audio answer changed.");
       }
       if (!attempt.answer) {
@@ -3581,7 +4519,7 @@ function completeInteraction(work, control) {
     }
     if (!completionAttempt) {
       const current = agentSnapshot?.work;
-      if (!agentFresh || dispositionChoiceRequired || !current || current.state !== "wrap_up" || current.id !== work?.id ||
+      if (!agentFresh || dispositionChoiceRequired || !current || callLaterMatches(current) || current.state !== "wrap_up" || current.id !== work?.id ||
           current.revision !== work.revision || current.callbackAttemptId !== work.callbackAttemptId) return;
       const dispositionId = find("work-disposition").value;
       const payload = { id: work.id, revision: work.revision, requestId: crypto.randomUUID() };
@@ -3616,9 +4554,222 @@ function completeInteraction(work, control) {
   }, control);
 }
 
+const pauseRequests = { agent: 0, supervisor: 0 };
+const callbackHistoryLabels = new Map([
+  ["interaction.callback_cancelled","Callback cancelled"],
+  ["interaction.callback_exhausted","Callback attempts exhausted"],
+  ["interaction.callback_platform_exhausted","Platform retries exhausted"],
+  ["interaction.callback_resumed","Callback resumed"],
+  ["interaction.callback_deferred_cancelled","Deferred callback cancelled"]
+]);
+function clearCallbackPauses(role) {
+  pauseRequests[role]++;
+  const panel = find(role + "-pauses");
+  panel.open = false;
+  panel.querySelector("div").replaceChildren();
+}
+async function readCallbackPauses(role) {
+  const panel = find(role + "-pauses"), box = panel.querySelector("div");
+  const account = session, sequence = ++pauseRequests[role];
+  const current = () => session === account && account?.role === role && !document.hidden &&
+    panel.open && !panel.hidden && sequence === pauseRequests[role];
+  if (!current()) return;
+  try {
+    const { pauses } = await request("/api/" + role + "/callback-pauses");
+    if (!current()) return;
+    const rows = (pauses || []).map(item => {
+      const row = document.createElement("article");
+      const title = document.createElement("strong");
+      title.textContent = item.reasonLabel + " · Due " + new Date(item.dueAt).toLocaleString();
+      if (item.platformFault) row.classList.add("error");
+      const detail = document.createElement("p");
+      detail.textContent = "Interaction " + item.interactionId + " · Queue " + item.queueId +
+        " · Deferred " + new Date(item.deferredAt).toLocaleString();
+      detail.className = "hint";
+      row.append(title, detail, item.note || "");
+      return row;
+    });
+    box.replaceChildren(...(rows.length ? rows : ["No callback notes or deferrals to show."]));
+  } catch (error) {
+    if (!current()) return;
+    box.textContent = "Callback details unavailable. Close and reopen to retry.";
+    if (error.status === 401) welcome(true);
+  }
+}
+for (const role of Object.keys(pauseRequests)) {
+  find(role + "-pauses").addEventListener("toggle", event => {
+    if (event.target.open) void readCallbackPauses(role);
+    else clearCallbackPauses(role);
+  });
+}
+
+let choiceKey = "";
+function livePauseWork(data) {
+  const r = data?.callbackReservation;
+  const o = r?.callLater;
+  if (data?.work || !data?.callbackReserved || r?.state !== "connected" || !r.browser?.endSupported ||
+      !r.browser.active || !Number.isSafeInteger(r.browser.revision) || !Number.isSafeInteger(o?.policyRevision) ||
+      !Number.isSafeInteger(o.delayMinutes) || o.delayMinutes < 1 || o.delayMinutes > 10080 ||
+      !(o.attemptNumber >= 1 && o.attemptNumber < o.maxAttempts && o.maxAttempts <= 100)) return null;
+  return { id: r.interactionId, callbackAttemptId: r.attemptId, revision: r.browser.revision + 1,
+    state: "callback_active", callLaterDelay: o.delayMinutes, callLater: o };
+}
+find("callback-live-later").addEventListener("click", event => {
+  const work = livePauseWork(agentSnapshot);
+  if (work && !callLaterAttempt && !callbackBrowserAttempt?.endRequest) void callLater(work, event.currentTarget);
+});
+function renderCallbackChoices(work) {
+  const options = work?.callLaterDelay && work.callLater;
+  const key = options && (Array.isArray(options.reasons) || options.allowNote || options.allowCustomTime || options.allowFreeText)
+    ? JSON.stringify([work.id, work.revision, work.callbackAttemptId, options]) : "";
+  if (choiceKey === key) return;
+  choiceKey = key;
+  const panel = find("callback-choices"), reason = find("callback-why");
+  panel.hidden = !key;
+  const live = work?.state === "callback_active";
+  panel.open = !live;
+  const submit = find("callback-live-later");
+  submit.hidden = !live;
+  if (live) submit.textContent = "End call and call later (" + options.delayMinutes + " min)";
+  find("callback-attempt").textContent = "";
+  reason.replaceChildren();
+  for (const id of ["callback-note", "callback-at", "callback-other"]) {
+    const input = find(id);
+    input.value = "";
+    input.parentElement.hidden = true;
+  }
+  if (!key) return;
+  find("callback-attempt").textContent = "Attempt " + options.attemptNumber + " of " + options.maxAttempts;
+  if (options.reasons?.length) {
+    reason.append(new Option("Choose a reason", ""));
+    for (const item of options.reasons) reason.append(new Option(item.name, item.id));
+    if (options.allowFreeText) reason.append(new Option("Other (type your own)", "custom"));
+  } else {
+    for (const [code, name] of Object.entries({customer_requested:"Customer requested", no_answer:"No answer", voicemail:"Voicemail", other:"Other"}))
+      reason.append(new Option(name, code));
+  }
+  find("callback-note").parentElement.hidden = !options.allowNote;
+  find("callback-at").parentElement.hidden = !options.allowCustomTime;
+  find("callback-delay").textContent = options.allowCustomTime
+    ? "Choose a time within seven days or leave blank to use the default delay." : "";
+}
+find("callback-why").addEventListener("change", event => {
+  const other = find("callback-other");
+  other.parentElement.hidden = event.target.value !== "custom";
+  if (other.parentElement.hidden) other.value = "";
+});
+find("callback-at").addEventListener("input", event => {
+  const live = livePauseWork(agentSnapshot);
+  if (live) {
+    find("callback-live-later").textContent = event.target.value ? "End call and call at chosen time" :
+      "End call and call later (" + live.callLaterDelay + " min)";
+    return;
+  }
+  const button = find("work-actions").querySelector('[data-action="call-later"]');
+  const minutes = agentSnapshot?.work?.callLaterDelay;
+  if (button) button.textContent = event.target.value ? "Call at chosen time" :
+    "Call later (" + minutes + (minutes === 1 ? " minute)" : " minutes)");
+});
+function callbackChoice(work) {
+  if (!choiceKey) return {};
+  const options = work.callLater, result = {};
+  if (Number.isSafeInteger(options.policyRevision)) result.policyRevision = options.policyRevision;
+  const reason = find("callback-why").value;
+  const invalid = (id, message) => {
+    find("callback-choices").open = true;
+    find(id).focus();
+    notice(message, true);
+    return null;
+  };
+  if (!reason) return invalid("callback-why", "Choose a callback reason.");
+  if (reason === "custom") {
+    result.freeText = find("callback-other").value.trim();
+    if (!result.freeText) return invalid("callback-other", "Enter a callback reason.");
+  } else if (options.reasons?.length) result.reasonId = reason;
+  else result.reasonCode = reason;
+  const note = find("callback-note").value.trim();
+  if (note && options.allowNote) result.note = note;
+  const at = find("callback-at");
+  if (options.allowCustomTime && (at.value || at.validity.badInput)) {
+    result.delayMinutes = Math.ceil((Date.parse(at.value) - Date.now()) / 60000);
+    if (!(result.delayMinutes >= 1 && result.delayMinutes <= 10080))
+      return invalid("callback-at", "Choose a future time within seven days.");
+  }
+  return result;
+}
+
+function callLater(work, control) {
+  const hadFocus = document.activeElement === control;
+  return operation(async () => {
+    if (!callLaterAttempt) {
+      const current = agentSnapshot?.work || livePauseWork(agentSnapshot);
+      if (!agentFresh || completionAttempt || !["wrap_up", "callback_active"].includes(current?.state) || !current.callLaterDelay ||
+          current.id !== work?.id || current.revision !== work.revision || current.callbackAttemptId !== work.callbackAttemptId) return;
+      const choice = callbackChoice(current);
+      if (!choice) return;
+      const payload = Object.freeze({ interactionId: current.id, attemptId: current.callbackAttemptId,
+        wrapRevision: current.revision, requestId: crypto.randomUUID(), ...choice });
+      callLaterAttempt = { account: session, payload, uncertain: false, live: current.state === "callback_active", checks: 0 };
+    }
+    const attempt = callLaterAttempt;
+    if (attempt.account !== session) return;
+    attempt.uncertain = false;
+    updateAgentControls();
+    try {
+      const receipt = await request("/api/agent/voice/callback/call-later", attempt.payload);
+      if (attempt.account !== session || callLaterAttempt !== attempt) return;
+      if (attempt.live && receipt?.outcome === "pending" && receipt.requestId === attempt.payload.requestId &&
+          receipt.interactionId === attempt.payload.interactionId) {
+        attempt.pending = true;
+        if (++attempt.checks >= 12) {
+          attempt.uncertain = true;
+          attempt.checks = 0;
+        } else {
+          const check = () => {
+            if (attempt !== callLaterAttempt || attempt.account !== session || attempt.uncertain) return;
+            if (busy) setTimeout(check, 500);
+            else void callLater(null, find("work-call-later-retry"));
+          };
+          setTimeout(check, 1000);
+        }
+        return;
+      }
+      const deferredAt = Date.parse(receipt?.deferredAt);
+      const dueAt = Date.parse(receipt?.dueAt);
+      if (!["stored", "replayed"].includes(receipt?.outcome) || receipt.interactionId !== attempt.payload.interactionId ||
+          receipt.revision !== attempt.payload.wrapRevision + (attempt.live ? 2 : 1) || !Number.isFinite(deferredAt) || !(dueAt > deferredAt)) {
+        throw new RequestError(0, "Could not confirm Call Later. Retry using the same request.");
+      }
+      if (attempt.account !== session || callLaterAttempt !== attempt) return;
+      if (callLaterMatches(agentSnapshot?.work)) markAgentStale();
+      callLaterAttempt = null;
+      await refreshAgent().catch(() => {});
+      notice(`Callback scheduled for ${new Date(dueAt).toLocaleString()}.`);
+      if (hadFocus) find("work-title").focus();
+    } catch (error) {
+      if (attempt.account !== session || callLaterAttempt !== attempt) return;
+      attempt.uncertain = error.status === 0 || error.status === 408 || error.status === 429 || error.status >= 500;
+      if (!attempt.uncertain) callLaterAttempt = null;
+      if (error.status === 404 || error.status === 409) await refreshAgent().catch(() => {});
+      if (error.status === 403) markAgentStale();
+      if (hadFocus && attempt.uncertain) {
+        // The operation enables the retry control when it releases the busy state.
+        requestAnimationFrame(() => find("work-call-later-retry").focus());
+      } else if (hadFocus && !control.isConnected) {
+        find("work-title").focus();
+      }
+      throw error;
+    }
+  }, control);
+}
+
 async function openTenant(account, moveFocus) {
   if (!Object.hasOwn(roleLabels, account?.role)) {
     throw new RequestError(403, "This account has no workspace available in the local environment.");
+  }
+  if (tenantBookmark && (tenantBookmark.invalid || account.tenantSlug !== tenantBookmark.tenant ||
+      (tenantBookmark.role && account.role !== tenantBookmark.role))) {
+    throw new RequestError(403, "The signed-in account does not match this link. Use the matching account in a separate browser profile or open general sign-in.");
   }
   stopCallbackBrowser();
   session = account;
@@ -3628,6 +4779,7 @@ async function openTenant(account, moveFocus) {
   if (session.role === "admin") {
     navigation(Object.entries(adminSections).map(([key, [label]]) => [key, label, () => {
       adminSection(key, true);
+      if (key === "callbacks") void operation(refreshCallbackPolicy, find("admin-refresh"));
       if (key === "history") void operation(refreshHistory, find("admin-refresh"));
       if (key === "workflows") void operation(refreshWorkflows, find("admin-refresh"));
       if (key === "operations") void operation(refreshOperations, find("admin-refresh"));
@@ -3674,25 +4826,47 @@ async function openTenant(account, moveFocus) {
 }
 
 bindForm("operator-login", async (data, form) => {
+  form.elements.password.value = "";
+  const account = await request("/api/system/login", { username: data.username.trim().toLowerCase(), password: data.password });
   form.reset();
-  const tenants = await request("/api/tenants", undefined, data.token.trim());
-  operatorToken = data.token.trim();
-  tenantRows(tenants);
-  find("tenant-label").textContent = "Provider console";
-  find("account-label").textContent = "Platform operator";
-  navigation([["tenants", "Tenants"]]);
-  show("system", true);
+  await openSystem(account, true);
+});
+
+function validateSystemPassword(password) {
+  const size = new TextEncoder().encode(password).length;
+  if (size < 12 || size > 72) throw new RequestError(400, "Use a password between 12 and 72 bytes.");
+}
+
+bindForm("system-create-user", async ({ username, password }, form) => {
+  username = username.trim().toLowerCase();
+  if (!/^[a-z0-9][a-z0-9._-]{2,63}$/.test(username)) throw new RequestError(400, "Check the username format.");
+  validateSystemPassword(password);
+  form.elements.password.value = "";
+  await request("/api/system/users", { username, password });
+  form.reset();
+  await refreshSystemUsers();
+  notice("Admin user " + username + " created. Share the temporary password privately.");
+});
+
+bindForm("system-change-password", async ({ currentPassword, newPassword, confirm }, form) => {
+  if (newPassword !== confirm) throw new RequestError(400, "The new passwords do not match.");
+  if (currentPassword === newPassword) throw new RequestError(400, "Choose a different password.");
+  validateSystemPassword(newPassword);
+  form.reset();
+  await openSystem(await request("/api/system/password", { currentPassword, newPassword }), true);
+  notice("Password changed.");
 });
 
 bindForm("tenant-login", async (data, form) => {
   form.elements.password.value = "";
-  await request("/api/login", { ...data, tenant: data.tenant.trim(), email: data.email.trim() });
+  if (tenantBookmark?.invalid) return;
+  await request("/api/login", { ...data, tenant: tenantBookmark?.tenant ?? data.tenant.trim(), email: data.email.trim() });
   form.reset();
   await openTenant(await request("/api/session"), true);
 });
 
 bindForm("provision", async (data, form) => {
-  await request("/api/tenants", data, operatorToken);
+  await request("/api/tenants", data);
   form.reset();
   await refreshOperator();
   notice("Tenant and first administrator created.");
@@ -3859,6 +5033,11 @@ bindForm("operations-user-form", async (data, form) => {
 });
 
 find("operations-scope-form").elements.supervisorId.addEventListener("change", renderOperationsScope);
+bindForm("media-grants", async ({ user, queue, mode, action }) => {
+  find("media-grants-status").textContent = "";
+  await request("/api/admin/media-grants", { user, queue, mode, allow: action === "grant" });
+  find("media-grants-status").textContent = action === "grant" ? "Permission granted." : "Permission revoked.";
+});
 bindForm("operations-scope-form", async ({ supervisorId }, form) => {
   const queueIds = new FormData(form).getAll("queueId");
   await request("/api/admin/operations/scopes", { supervisorId, queueIds });
@@ -3867,12 +5046,63 @@ bindForm("operations-scope-form", async ({ supervisorId }, form) => {
 });
 
 bindForm("report-form", runReport);
+find("report-export").addEventListener("click", async () => {
+  const account = session;
+  const current = reportRequest;
+  const button = find("report-export");
+  button.disabled = true;
+  try {
+    const { id } = await request("/api/reporting/exports", Object.fromEntries(new FormData(find("report-form"))));
+    if (account !== session || current !== reportRequest) return;
+    const response = await fetch("/api/reporting/exports/" + encodeURIComponent(id), { cache: "no-store", redirect: "error" });
+    if (!response.ok || !response.headers.get("content-type")?.startsWith("text/csv")) throw new Error();
+    const blob = await response.blob();
+    if (account !== session || current !== reportRequest) return;
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = "queue-report.csv";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+    find("report-status").textContent = "CSV download started.";
+  } catch {
+    if (account === session && current === reportRequest) find("report-status").textContent = "Download unavailable. Check access and run the report again.";
+  } finally {
+    if (current === reportRequest) button.disabled = false;
+  }
+});
 find("report-form").addEventListener("change", () => {
   reportRequest += 1;
   resetCallbackLifecycle("reporting", true);
   find("report-data").hidden = true;
   find("report-status").textContent = "Run the report to apply these dates.";
 });
+
+function refreshSupervisorCallbacks(to) {
+  const period = find("supervisor-callback-period");
+  const through = find("supervisor-callback-through");
+  callbackLifecycle.supervisor.snapshot = to;
+  through.max = new Date(to).toISOString().slice(0, 10);
+  if (!through.validity.valid) {
+    callbackLifecycle.supervisor.request += 1;
+    callbackLifecycle.supervisor.range = null;
+    clearCallbackLifecycleMetrics(find("supervisor-callback-lifecycle"), "Choose a valid date through today.");
+    return;
+  }
+  if (through.value) to = through.valueAsNumber + dayMillis;
+  find("supervisor-callback-range").textContent = through.value ? "Selected date range" : period.selectedOptions[0].textContent;
+  return refreshCallbackLifecycle("supervisor", true, {
+    from: new Date(to - Number(period.value) * dayMillis).toISOString(), to: new Date(to).toISOString(),
+  });
+}
+
+function changeSupervisorHistory() {
+  const panel = find("supervisor-callback-lifecycle");
+  if (session?.role !== "supervisor" || !Number.isFinite(callbackLifecycle.supervisor.snapshot) || panel.hidden) return;
+  clearCallbackLifecycleMetrics(panel, "Loading callbacks.");
+  void refreshSupervisorCallbacks(callbackLifecycle.supervisor.snapshot);
+}
+find("supervisor-callback-period").addEventListener("change", changeSupervisorHistory);
+find("supervisor-callback-through").addEventListener("change", changeSupervisorHistory);
 
 for (const role of Object.keys(callbackLifecycle)) {
   const select = find(`${role}-callback-queue`);
@@ -4122,23 +5352,36 @@ for (const [id, action] of [
   }],
   ["workflow-preview", async () => {
     const graph = graphInput();
+    if (workflow.role === "callbackAlert") {
+      const result = await workflowRequest(workflowPath + "/preview", {}, { graph });
+      showWorkflowResult(result.status === "alert_validated" ? "Alert graph validated. Execution requires a matching rule and open hours." :
+        "Check the alert graph.", result.issues, result.trace);
+      return;
+    }
     const variables = find("workflow-variables").value;
     parseObject(variables, "Preview variables");
-    const result = await workflowRequest(workflowPath + "/preview", {}, { graph, variables });
-    const message = result.status === "enqueue_planned" && result.enqueueQueueId
+    const booked = workflowHasBooking(graph);
+    const result = await workflowRequest(workflowPath + "/preview", booked ? { bookedCallbacks: true } : {}, { graph, variables });
+    const message = result.status === "callback_booking_previewed" && result.callbackBookedFor
+      ? "Would book a callback for " + result.callbackBookedFor + "."
+      : result.status === "enqueue_planned" && result.enqueueQueueId
       ? "Would enqueue in queue " + result.enqueueQueueId + "."
       : previewLabels.get(result.status) || "Preview finished.";
-    showWorkflowResult(message, result.issues, result.trace);
+    showWorkflowResult(booked ? "Simulation with digit 1 and UTC for times without an offset. " + message : message, result.issues, result.trace);
   }],
   ["workflow-publish", async () => {
     if (graphIsDirty()) return;
-    const data = await request(selectedWorkflowPath() + "/publish", { expectedHead: workflow.head, expectedActive: workflow.active ?? 0 });
+    const input = { expectedHead: workflow.head, expectedActive: workflow.active ?? 0 };
+    if (workflow.role === "callbackAlert") input.callbackAlert = true;
+    const data = await request(selectedWorkflowPath() + "/publish", input);
     displayWorkflow(data);
     notice("Published local revision " + (data.publication?.number ?? data.active) + ".");
   }],
   ["workflow-publish-voice", async () => {
     if (workflow?.channel !== "voice" || workflow.role !== "standard" || graphIsDirty()) return;
-    const data = await request(selectedWorkflowPath() + "/publish-voice", { expectedHead: workflow.head, expectedActive: workflow.active ?? 0 });
+    const input = { expectedHead: workflow.head, expectedActive: workflow.active ?? 0 };
+    if (workflowHasBooking(savedGraphText)) input.bookedCallbacks = true;
+    const data = await request(selectedWorkflowPath() + "/publish-voice", input);
     displayWorkflow(data);
     notice("Published voice revision " + (data.publication?.number ?? data.active) + ".");
   }],
@@ -4154,6 +5397,7 @@ for (const [id, action] of [
 
 for (const [id, action] of [
   ["system-refresh", refreshOperator],
+  ["system-users-refresh", refreshSystemUsers],
   ["admin-refresh", refreshCurrentAdmin],
   ["agent-refresh", refreshAgent],
   ["supervisor-refresh", refreshSupervisor],
@@ -4163,12 +5407,49 @@ for (const [id, action] of [
   button.addEventListener("click", () => void operation(action, button));
 }
 
+find("position-task").addEventListener("input", () => {
+  positionRead++;
+  find("position-result").textContent = "";
+});
+document.addEventListener("visibilitychange", () => { if (document.hidden) resetPosition(); });
+find("queue-position").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const account = session;
+  if (account?.role !== "agent") return;
+  const read = ++positionRead;
+  const current = () => session === account && read === positionRead && !document.hidden;
+  const output = find("position-result");
+  output.textContent = "Checking position…";
+  try {
+    const data = await request("/api/agent/position", { taskId: find("position-task").value.trim() }, undefined, 3000);
+    if (!current()) return;
+    const asOf = Date.parse(data.SnapshotAt);
+    const age = Date.now() - asOf;
+    if (data.State === "not_ready" || !Number.isFinite(age) || age < 0 || age >= 30000) {
+      output.textContent = "Position unavailable. Check again.";
+      return;
+    }
+    const states = { reserved: "Being offered", deferred: "Deferred", not_waiting: "Not currently in line",
+      no_eligible_agents: "No eligible agents online" };
+    if (data.State === "pending" && data.Position > 0) {
+      const wait = data.Wait?.Available ? "Estimated wait " + data.Wait.Seconds + " seconds" : "Wait estimate unavailable";
+      output.textContent = "Estimated position " + data.Position + ". " + wait + ".";
+    } else {
+      output.textContent = (states[data.State] || "Position unavailable") + ".";
+    }
+    output.textContent += " As of " + new Date(asOf).toLocaleTimeString() + ".";
+    setTimeout(() => { if (current()) output.textContent = "Estimate expired. Check again."; }, 30000 - age);
+  } catch {
+    if (current()) output.textContent = "Position unavailable. Check the interaction ID and your queue access.";
+  }
+});
+
 find("signout").addEventListener("click", () => void operation(async () => {
   stopBrowserRecovery();
   stopBrowserVoice();
   renderAgentVoicemail(null);
   resetQualityVoicemails();
-  if (!operatorMode) await request("/api/logout", {});
+  await request(operatorMode ? "/api/system/logout" : "/api/logout", {});
   welcome(true);
   notice("Signed out.");
 }, find("signout")));
@@ -4194,6 +5475,10 @@ find("toggle-availability").addEventListener("click", (event) => {
 
 find("work-completion-retry").addEventListener("click", (event) => {
   if (completionAttempt?.uncertain) void completeInteraction(null, event.currentTarget);
+});
+
+find("work-call-later-retry").addEventListener("click", (event) => {
+  if (callLaterAttempt?.uncertain) void callLater(null, event.currentTarget);
 });
 
 find("work-voice-transfer-confirm").addEventListener("click", (event) => void submitVoiceTransfer(event.currentTarget));
@@ -4238,10 +5523,18 @@ async function pollAgent(demandFresh = false) {
 }
 
 welcome();
-if (!operatorMode) {
+if (operatorMode) {
   void operation(async () => {
     try {
-      await openTenant(await request("/api/session"), false);
+      await openSystem(await request("/api/system/session"), false);
+    } catch (error) {
+      if (error.status !== 401 || operatorAccount) throw error;
+    }
+  });
+} else {
+  void operation(async () => {
+    try {
+      if (!tenantBookmark?.invalid) await openTenant(await request("/api/session"), false);
     } catch (error) {
       if (error.status !== 401 || session) throw error;
     }
@@ -4251,7 +5544,11 @@ if (!operatorMode) {
   window.setInterval(() => void pollQualityVoicemails(), 5000);
   document.addEventListener("visibilitychange", () => {
     void pollAgent();
-    if (document.hidden) maskAgentSMS();
+    if (document.hidden) clearCallbackPauses("agent");
+    if (document.hidden) {
+      maskAgentSMS();
+      clearEmail();
+    }
     if (document.hidden) {
       renderAgentVoicemail(null);
       resetQualityVoicemails();
@@ -4280,5 +5577,6 @@ if (!operatorMode) {
     resetQualityVoicemails();
     clearSMSSigningKey();
     clearAgentSMS();
+    clearEmail();
   });
 }

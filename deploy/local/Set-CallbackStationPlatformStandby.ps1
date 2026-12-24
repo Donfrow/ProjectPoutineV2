@@ -1,7 +1,13 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][ValidatePattern('\A(?-i:[a-f0-9]{10})\z')][string] $ReplacementScope,
-    [switch] $Apply
+    [switch] $Apply,
+    [switch] $RecoveredManual333,
+    [switch] $CompletedManual333,
+    [switch] $CompletedPlatformPreflight333,
+    [switch] $FailedReadyPreflight,
+    [string] $EvidencePath,
+    [switch] $PreviewServer
 )
 
 $ErrorActionPreference = 'Stop'
@@ -15,7 +21,22 @@ $scope = @('--kubeconfig',(Join-Path $root 'bin/projectpoutine-v2/kubeconfig.yam
 $uid = '53183434-8527-418d-b7d5-0410d96e5c8b'
 $pin = 'docker.io/projectpoutine-v2/platform@sha256:4ef6343beb6e2d59b2370c6da97c425a8dc956f3b89388b22ea275a8dde7778c'
 $pgUID = 'e2a52b82-dee8-4499-8cd1-2c998b459b7d'
-$transition = Get-CallbackStationReplacementTransition $ReplacementScope
+if ($Apply -and $PreviewServer) { throw 'Choose server preview or apply.' }
+if (@($RecoveredManual333,$CompletedManual333,$CompletedPlatformPreflight333,$FailedReadyPreflight | Where-Object { $_ }).Count -gt 1 -or
+    [bool]$CompletedPlatformPreflight333 -ne [bool]$EvidencePath -or
+    ($FailedReadyPreflight -and $ReplacementScope -cne '333dec1604')) {
+    throw 'Choose one exact standby with evidence for the completed scope.'
+}
+$platformStandby = $CompletedPlatformPreflight333 -or $FailedReadyPreflight
+$finalStandby = $RecoveredManual333 -or $CompletedManual333 -or $platformStandby
+$transition = if ($RecoveredManual333) { Get-Callback333RecoveredStandbyTransition $ReplacementScope }
+    elseif ($CompletedManual333) { Get-Callback333CompletedStandbyTransition $ReplacementScope }
+    elseif ($platformStandby) { Get-Callback333CompletedPlatformStandbyTransition $ReplacementScope }
+    else { Get-CallbackStationReplacementTransition $ReplacementScope }
+if ($ReplacementScope -cin @('333dec1601','333dec1602') -or $CompletedManual333 -or $platformStandby) {
+    $pgUID = '36740ce8-b923-4849-82e0-903180fd8c94'
+    $pin = 'docker.io/projectpoutine-v2/platform@sha256:27331b14f66a6c6e6defda2678ea718f3e0a54b7647ea59f07eea4c09400940a'
+}
 if ($ReplacementScope -cin @('332dec13f3','332dec13f4','332dec13f5','332dec13f6','332dec13f7','332dec13f8','332dec13f9','332dec13fa','332dec13fb','332dec13fc','332dec13fd','332dec13fe','332dec13ff')) {
     $pin = Get-CallbackStationDiagnosticPlatformImage $transition.priorScope
 }
@@ -27,6 +48,35 @@ $oldCredentialUID = @{$oldBootstrap=$transition.bootstrapSecretUID; $oldDelivery
 $oldRootUID = @{$oldBootstrap=$transition.bootstrapRootUID; $oldDelivery=$transition.deliveryRootUID}
 $scopeChoice = Get-CallbackStationReceiverRoleScope
 $roleSQL = ($scopeChoice.Values | ForEach-Object { "'$_'" }) -join ','
+$retryHistoryPredicate = if ($platformStandby) {
+    $proofArgs = if ($FailedReadyPreflight) { @{FailedReadyPreflight=$true} }
+        else { @{EvidencePath=$EvidencePath;AcceptanceScope=$ReplacementScope} }
+    $proof = & (Join-Path $PSScriptRoot 'Close-Callback333CompletedPlatformRoute.ps1') -ProofOnly @proofArgs
+    if ($proof -isnot [string] -or !$proof.StartsWith('SELECT count(*)=1',[StringComparison]::Ordinal)) {
+        throw 'The selected immutable attempt proof is unavailable.'
+    }
+    $histories = ($transition.historyFiles | ForEach-Object {
+        $history = [IO.File]::ReadAllText((Join-Path $PSScriptRoot $_)).Trim().TrimEnd(';')
+        "AND ($history)"
+    }) -join "`n"
+    @"
+$histories
+AND ($proof)
+AND EXISTS (SELECT FROM v2_voice.bindings WHERE (tenant_id,generation)=('$tenant','$originalBinding')
+    AND NOT enabled AND drained AND disabled_at IS NOT NULL)
+AND (SELECT count(*) FROM pg_authid WHERE rolname IN ('v2_callback_deferral_scan_runtime','v2_callback_deferral_mutate_runtime') AND rolcanlogin)=2
+AND NOT EXISTS (SELECT FROM pg_authid WHERE rolname LIKE 'v2_callback_%' AND rolcanlogin
+    AND rolname NOT IN ($roleSQL,'v2_callback_deferral_scan_runtime','v2_callback_deferral_mutate_runtime'))
+"@
+} elseif ($ReplacementScope -ceq '333dec1602' -or $CompletedManual333) {
+    $files = @('Read-Callback333ManualPredecessor.sql','Read-Callback333ManualFailedPredecessor.sql')
+    if ($RecoveredManual333) { $files += 'Read-Callback333RecoveredPhysicalPair.sql' }
+    if ($CompletedManual333) { $files += @('Read-Callback333RecoveredPhysicalPair.sql','Read-Callback333CompletedManual.sql') }
+    ($files | ForEach-Object {
+        $history = [IO.File]::ReadAllText((Join-Path $PSScriptRoot $_)).Trim().TrimEnd(';')
+        "AND ($history)"
+    }) -join "`n"
+}
 
 function Kube {
     & $kubectl @scope @args
@@ -74,6 +124,7 @@ AND NOT EXISTS (SELECT FROM v2_voice.callback_reservations WHERE state IN ('rese
 AND NOT EXISTS (SELECT FROM v2_voice.callback_station_runtimes WHERE drained_at IS NULL)
 AND NOT EXISTS (SELECT FROM v2_voice.callback_station_claims WHERE settled_at IS NULL)
 AND NOT EXISTS (SELECT FROM v2_voice.bindings WHERE (enabled OR NOT drained) AND generation<>'$originalBinding')
+$retryHistoryPredicate
 "@
 function Read-RoleScope {
     $result = @(SQL @"
@@ -116,11 +167,26 @@ ROLLBACK;
 }
 
 function Assert-Idle([switch] $RequireDrained) {
+    if ($ReplacementScope -cin @('333dec1601','333dec1602') -or $CompletedManual333) {
+        $histories = @($transition.historyFiles | ForEach-Object { [IO.File]::ReadAllText((Join-Path $PSScriptRoot $_)) }) -join "`n"
+        $result = SQL "BEGIN READ ONLY;`n$histories`nROLLBACK;"
+        if (($result -join '|') -cne ((@('t') * $transition.historyFiles.Count) -join '|')) {
+            throw 'The protected predecessor histories or idle acceptance scope changed.'
+        }
+    }
     $predicate = if ($RequireDrained) {
         "$idlePredicate AND NOT EXISTS (SELECT FROM v2_voice.bindings WHERE enabled OR NOT drained)"
     } else { $idlePredicate }
     if ((SQL "BEGIN READ ONLY; SELECT ($predicate); ROLLBACK;") -cne 't') {
         throw 'Original Station evidence or route is outside the required idle state.'
+    }
+    if ($finalStandby) {
+        $route = Kube get configmap voice-route-config -o json | ConvertFrom-Json
+        if ($route.metadata.uid -cne '9e7e9c29-619f-48f3-a621-f4222c0ca1d2' -or $route.metadata.deletionTimestamp -or
+            $route.metadata.labels.'projectpoutine.version' -cne 'v2' -or $route.data.ingressAddress -cne '10.43.44.85' -or
+            ($route.data.PSObject.Properties.Name -join '|') -cne 'ingressAddress') {
+            throw 'The exact completed Station route ConfigMap is not closed.'
+        }
     }
     $native = Kube exec deployment/voice-switch -c voice-switch '--' /opt/freeswitch/bin/fs_cli -n -x 'show channels count' voice-switch
     if (@($native | Where-Object { $_ -cmatch '^\s*0 total\.\s*$' }).Count -ne 1) { throw 'Voice must have zero open native channels.' }
@@ -133,8 +199,25 @@ if ((Kube config current-context) -cne $context -or
 }
 $deployment = Get-Platform
 $pod = Get-PlatformPod
-$backup = Join-Path $root ".cache/platform-station-replacement-$ReplacementScope.json"
-$alreadyStandby = $deployment.spec.template.metadata.annotations.'projectpoutine.station-replacement' -ceq $ReplacementScope
+$backup = if ($RecoveredManual333) { Join-Path $root ".cache/platform-recovered-standby-$ReplacementScope.json" }
+    elseif ($CompletedManual333) { Join-Path $root ".cache/platform-completed-standby-$ReplacementScope.json" }
+    elseif ($CompletedPlatformPreflight333) { Join-Path $root ".cache/platform-completed-fault-standby-$ReplacementScope.json" }
+    elseif ($FailedReadyPreflight) { Join-Path $root ".cache/platform-failed-ready-standby-$ReplacementScope.json" }
+    else { Join-Path $root ".cache/platform-station-replacement-$ReplacementScope.json" }
+$alreadyStandby = if ($RecoveredManual333) {
+    $deployment.spec.template.metadata.annotations.'projectpoutine.station-recovered-standby' -ceq $ReplacementScope
+} elseif ($CompletedManual333) {
+    $deployment.spec.template.metadata.annotations.'projectpoutine.station-completed-standby' -ceq $ReplacementScope
+} elseif ($CompletedPlatformPreflight333) {
+    $deployment.spec.template.metadata.annotations.'projectpoutine.station-completed-platform-standby' -ceq $ReplacementScope
+} elseif ($FailedReadyPreflight) {
+    $deployment.spec.template.metadata.annotations.'projectpoutine.station-failed-ready-standby' -ceq $ReplacementScope
+} else { $deployment.spec.template.metadata.annotations.'projectpoutine.station-replacement' -ceq $ReplacementScope }
+if ($finalStandby -and !$alreadyStandby -and $pod.metadata.uid -cne $transition.platformPod) { throw 'The exact original Platform Pod changed.' }
+if ($platformStandby -and !$alreadyStandby -and
+    @($pod.metadata.ownerReferences | Where-Object { $_.controller -and $_.kind -ceq 'ReplicaSet' -and $_.uid -ceq $transition.platformReplicaSet }).Count -ne 1) {
+    throw 'The exact feature-off Platform ReplicaSet changed.'
+}
 $oldTemplate = if ($alreadyStandby) {
     $saved = Get-Item -LiteralPath $backup -Force
     if ($saved.PSIsContainer -or ($saved.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $saved.Length -gt 100000) {
@@ -142,7 +225,8 @@ $oldTemplate = if ($alreadyStandby) {
     }
     [IO.File]::ReadAllText($saved.FullName) | ConvertFrom-Json
 } else { $deployment.spec.template }
-$standby = New-CallbackStationPlatformStandby $oldTemplate $ReplacementScope
+$standby = New-CallbackStationPlatformStandby $oldTemplate $ReplacementScope -RecoveredManual333:$RecoveredManual333 `
+    -CompletedManual333:$CompletedManual333 -CompletedPlatformPreflight333:$CompletedPlatformPreflight333 -FailedReadyPreflight:$FailedReadyPreflight
 if ($transition) {
     foreach ($name in @($oldBootstrap,$oldDelivery)) {
         $identity = Kube get configmap $name -o 'jsonpath={.metadata.uid}|{.immutable}|{.metadata.labels.projectpoutine\.callback-tenant}|{.metadata.deletionTimestamp}'
@@ -152,27 +236,34 @@ if ($transition) {
 if ($alreadyStandby -and (Get-CallbackStationStandbyTemplateSHA $deployment.spec.template) -cne (Get-CallbackStationStandbyTemplateSHA $standby)) {
     throw 'The replacement standby template drifted since its compare-and-swap.'
 }
-Assert-Idle -RequireDrained:$Apply
+Assert-Idle -RequireDrained:($Apply -or $PreviewServer -or $finalStandby)
 $rolesBefore = Read-RoleScope
 $active = @($rolesBefore.Values | Where-Object login -CEQ 'true')
 if ($active.Count -notin @(0,12) -or (!$alreadyStandby -and $active.Count -ne 12)) { throw 'The old callback roles are partly rotated.' }
-if (!$Apply) {
+if (!$finalStandby -and ($Apply -or $transition.acceptanceSecretUID)) {
+    $new = Kube get secret "callback332-acceptance-login-$ReplacementScope" -o 'jsonpath={.metadata.uid}|{.immutable}|{.metadata.labels.projectpoutine\.callback-replacement}'
+    $login = $new -split '\|'
+    if ($login.Count -ne 3 -or $login[1] -cne 'true' -or $login[2] -cne $ReplacementScope -or
+        ($transition.acceptanceSecretUID -and $login[0] -cne $transition.acceptanceSecretUID)) {
+        throw 'The replacement synthetic login Secret must be commissioned first.'
+    }
+}
+if (!$Apply -and !$PreviewServer) {
     Write-Output "Verified the exact V2 Platform and original role ownership. Current roles with login: $($active.Count)."
     return
 }
-
-$new = Kube get secret "callback332-acceptance-login-$ReplacementScope" -o 'jsonpath={.immutable}|{.metadata.labels.projectpoutine\.callback-replacement}'
-if ($new -cne "true|$ReplacementScope") { throw 'The replacement synthetic login Secret must be commissioned first.' }
 if (!$alreadyStandby) {
-    $raw = ConvertTo-Json -InputObject $oldTemplate -Depth 65 -Compress
-    if (Test-Path -LiteralPath $backup) {
-        if ([IO.File]::ReadAllText($backup) -cne $raw) { throw 'The exact original Platform template backup changed.' }
-    } else {
-        $stream = [IO.File]::Open($backup,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
-        try {
-            $bytes = [Text.Encoding]::UTF8.GetBytes($raw)
-            $stream.Write($bytes,0,$bytes.Length)
-        } finally { $stream.Dispose() }
+    if ($Apply) {
+        $raw = ConvertTo-Json -InputObject $oldTemplate -Depth 65 -Compress
+        if (Test-Path -LiteralPath $backup) {
+            if ([IO.File]::ReadAllText($backup) -cne $raw) { throw 'The exact original Platform template backup changed.' }
+        } else {
+            $stream = [IO.File]::Open($backup,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+            try {
+                $bytes = [Text.Encoding]::UTF8.GetBytes($raw)
+                $stream.Write($bytes,0,$bytes.Length)
+            } finally { $stream.Dispose() }
+        }
     }
     $patch = Join-Path $root ('.cache/platform-station-cas-' + [Guid]::NewGuid().ToString('N') + '.json')
     try {
@@ -185,10 +276,14 @@ if (!$alreadyStandby) {
         [IO.File]::WriteAllText($patch,(ConvertTo-Json -InputObject $changes -Depth 65 -Compress))
         Kube patch deployment/platform-tenant --type=json --patch-file $patch --dry-run=server | Out-Null
         Assert-Idle -RequireDrained
-        Kube patch deployment/platform-tenant --type=json --patch-file $patch | Out-Null
+        if ($Apply) { Kube patch deployment/platform-tenant --type=json --patch-file $patch | Out-Null }
     } finally {
         if (Test-Path -LiteralPath $patch) { Remove-Item -LiteralPath $patch }
     }
+}
+if ($PreviewServer) {
+    Write-Output "Verified the Platform standby server preview and exact receiver role ownership. Current roles with login: $($active.Count)."
+    return
 }
 
 Kube rollout status deployment/platform-tenant --timeout=75s | Out-Null
@@ -213,7 +308,10 @@ $owned = ($rolesBefore.Keys | ForEach-Object {
         else { 'NOT rolcanlogin AND rolpassword IS NULL' }
     "(rolname='$_' AND oid=$($original.oid) AND $condition)"
 }) -join ' OR '
-$sealRoles = ($rolesBefore.Keys | ForEach-Object { "ALTER ROLE $_ NOLOGIN PASSWORD NULL;" }) -join [char]10
+$sealRoles = if (!$platformStandby -or $active.Count) {
+    ($rolesBefore.Keys | ForEach-Object { "ALTER ROLE $_ NOLOGIN PASSWORD NULL;" }) -join [char]10
+}
+$tenantLock = if ($platformStandby) { "SELECT pg_advisory_xact_lock(hashtextextended('$tenant',963634));" }
 $block = '$standby$'
 try {
     $reply = SQL @"
@@ -223,6 +321,7 @@ SET LOCAL statement_timeout='4s';
 SET LOCAL log_statement='none';
 SET LOCAL log_min_error_statement='panic';
 SELECT pg_advisory_xact_lock(963634);
+$tenantLock
 DO $block
 BEGIN
     IF NOT ($idlePredicate) OR EXISTS (SELECT FROM v2_voice.bindings WHERE enabled OR NOT drained)
@@ -238,4 +337,22 @@ SELECT count(*) FROM pg_authid WHERE rolname IN ($roleSQL) AND NOT rolcanlogin A
 "@
     if (@($reply)[-1] -cne '12') { throw 'The exact old callback roles did not seal.' }
 } finally { $owned = $null; $rolesBefore.Clear() }
+if ($platformStandby) {
+    Assert-Idle -RequireDrained
+    $closedPod = Get-PlatformPod
+    $closedDeployment = Get-Platform
+    if ($closedPod.metadata.uid -cne $ready.metadata.uid -or
+        (Get-CallbackStationStandbyTemplateSHA $closedDeployment.spec.template) -cne (Get-CallbackStationStandbyTemplateSHA $standby) -or
+        $closedDeployment.status.observedGeneration -ne $closedDeployment.metadata.generation -or $closedDeployment.status.readyReplicas -ne 1) {
+        throw 'The exact Ready neutral Platform changed after receiver resealing.'
+    }
+    [ordered]@{
+        scope=$ReplacementScope;podUID=$closedPod.metadata.uid
+        replicaSetUID=@($closedPod.metadata.ownerReferences | Where-Object { $_.controller -and $_.kind -ceq 'ReplicaSet' })[0].uid
+        templateSHA256=(Get-CallbackStationTemplateSHA $closedDeployment.spec.template)
+        normalizedTemplateSHA256=(Get-CallbackStationStandbyTemplateSHA $closedDeployment.spec.template)
+        image=$pin;sealedReceiverRoles=12
+    } | ConvertTo-Json -Compress
+    return
+}
 Write-Output 'The disabled V2 Platform standby is Ready with all twelve old receiver logins sealed.'

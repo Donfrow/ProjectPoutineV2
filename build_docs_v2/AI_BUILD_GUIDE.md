@@ -1,5 +1,13 @@
 # AI Agent Build Guide
 
+**Build for production on every task.** Apply the [production implementation standard](SYSTEM_BUILD_SPEC.md#production-implementation-standard) before choosing an approach. Use Docker to exercise the services and deployment procedures that will ship. Reject designs that require rewriting the feature for production. When work is staged, each increment must remain useful in the final system.
+
+For a fresh site, upgrade or recovery, follow the [AI production deployment guide](AI_PRODUCTION_DEPLOYMENT.md). Record site-specific sizing, ownership and release evidence before enabling traffic.
+
+**FreeSWITCH is the native voice infrastructure for ProjectPoutine V2.** Verify the running switch, its station topology and each feature separately. A stale pod identity or missing station launcher calls for requalification. Local voice tests use FreeSWITCH without an external carrier. [FreeSWITCH qualification and station recovery](../deploy/local/FreeSwitch.md).
+
+**Count milestones by independently usable outcomes.** Apply the [milestone completion criteria](SYSTEM_BUILD_SPEC.md#milestone-completion-criteria) when planning and reporting work. For each milestone, name the user and outcome, then provide evidence of implementation, passing automated tests, deployment and successful post-deployment verification. Never split a capability into numbered tasks or checks to meet a requested milestone count.
+
 ProjectPoutine V2 is a multi-tenant Contact Center as a Service (CCaaS) platform. Start with the [V2 handoff](V2_HANDOFF.md) and [implementation plan](V2_IMPLEMENTATION_PLAN.md) for delivered milestones, open work and decisions. Use the build documents and nine appendices for the full product requirements.
 
 | File | What it is | When to read |
@@ -65,6 +73,8 @@ The first deliverable is a deployable tenant-scoped vertical slice in an isolate
 14. **Clean up after live tests.** Remove anything a smoke test left running, retrying or stuck.
 
 ## 2. The loop for each stage
+
+Apply the [standalone infrastructure requirements](INFRASTRUCTURE_REQUIREMENTS.md) to every milestone. Name the engineering owner of each dependency before coding. Include installation, migration, operation, recovery and automated checks in the work estimate. Keep incomplete infrastructure assigned to engineering even when an external account is unavailable.
 
 1. **Load** the sections listed for the stage (§4). Re-read the invariants (spec §2).
 2. **Plan.** List the services, tables, RPCs, events and screens the stage needs. Write them into the contract catalogue
@@ -261,6 +271,9 @@ you need an external account, credential, phone number or provider; an action is
 you; or a security or tenancy invariant cannot be satisfied.
 
 ## 9. Self-check before declaring a stage done
+
+- [ ] Record each required tool or service in the [infrastructure inventory](INFRASTRUCTURE_REQUIREMENTS.md). Link the installer, configuration, diagnostics, recovery steps and test evidence. Assign an owner and next verification step to every gap.
+- [ ] Verify clean startup without paid accounts, then test configured paths using isolated substitutes. Record installed acceptance separately. Keep a feature open for standalone delivery while required infrastructure is missing or only a fixture exists.
 
 - [ ] Each new owner has a tested restore path, readiness criteria, and replay fences. Record the applicable Appendix I gates, observed recovery time and any loss or unresolved external effects.
 

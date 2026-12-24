@@ -132,6 +132,14 @@ if (!$node.State.Running -or $node.Config.Labels.'projectpoutine.version' -ne 'v
     (Invoke-Kube get namespace $namespace -o 'jsonpath={.metadata.labels.projectpoutine\.version}') -ne 'v2') {
     throw 'The Kubernetes node or namespace does not match the V2 deployment.'
 }
+$deployed = Invoke-Kube -n $namespace get deployment voice-switch --ignore-not-found -o json
+if ($deployed -and !$BuildOnly) {
+    $existingPodSpec = ($deployed | ConvertFrom-Json).spec.template.spec
+    if ($existingPodSpec.PSObject.Properties['initContainers'] -or
+        (@($existingPodSpec.containers.name) -join ',') -cne 'voice-switch,voice-observer,voice-browser') {
+        throw 'Commissioned voice topology detected. Bootstrap refused. Use the topology-preserving release procedure in deploy/local/VoiceU1.md.'
+    }
+}
 foreach ($resource in @('deployment/voice-switch', 'configmap/voice-switch', 'networkpolicy/voice-switch',
     'networkpolicy/voice-switch-ingress-client', 'pvc/voice-observations')) {
     $existing = Invoke-Kube -n $namespace get $resource --ignore-not-found -o json
@@ -183,7 +191,7 @@ $copied = $false
 $importedTag = $false
 try {
     New-Item -ItemType Directory -Path $buildContext | Out-Null
-    foreach ($entry in @('Dockerfile', 'modules.conf', 'sources.lock.json')) {
+    foreach ($entry in @('Dockerfile', 'modules.conf', 'sources.lock.json', 'resolved.PCMU')) {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot $entry) -Destination $buildContext
     }
     Build-VoiceBinary $root './cmd/voicewatch' (Join-Path $buildContext 'voicewatch')

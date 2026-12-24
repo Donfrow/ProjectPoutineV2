@@ -1,0 +1,70 @@
+﻿FreeSWITCH 1.11.4, exact module lists, non-root UID, correct/bad ESL auth and IPv4 loopback sockets passed.
+The exact immutable protected SIP configuration binds IPv4 loopback UDP 5072 and 5074 with no TCP exposure.
+The observer has no added TCP listener, runs as UID 65533 and reads its own persistent journal.
+Browser adapter uses its own credential mount and only opens the fixed loopback TCP port when enabled.
+FreeSWITCH 06cbc713-03ac-4388-9f79-44ecc0579977 installed sha256:3c2bade5cdc7de446867d7822e0a9d36528fc284ad46045075acd25c96e73d74 fixture sha256:879d3dff640cdec00ed9527407aac9815f521b5e81586dcb6d17f9df515ad9d4 native test SHA256 6ee012366ae306f19908101868d76bf550f63d04d707fd5a01152c6b3b3543f6
+pod/voice-qa-ced141561ff0-secure-pause condition met
+Callback fixture has one private pod, no matching Service or allow policy, and immutable configuration.
+=== RUN   TestServingRecordingControls
+    native_recorder_service_linux_test.go:120: SERVING_RECORDING_CONTROLS_VERIFIED
+--- PASS: TestServingRecordingControls (4.66s)
+=== RUN   TestNativeServingReturn
+    native_return_service_linux_test.go:150: NATIVE_SERVING_RETURN_VERIFIED
+--- PASS: TestNativeServingReturn (2.84s)
+=== RUN   TestNativeSupervisorQualification
+    native_supervisor_linux_test.go:233: production monitor mode 1 withdrawn after 175.333851ms
+    native_supervisor_linux_test.go:243: mode 1 verified and revoked
+    native_supervisor_linux_test.go:233: production monitor mode 2 withdrawn after 170.748921ms
+    native_supervisor_linux_test.go:243: mode 2 verified and revoked
+    native_supervisor_linux_test.go:233: production monitor mode 3 withdrawn after 148.778998ms
+    native_supervisor_linux_test.go:243: mode 3 verified and revoked
+    native_supervisor_linux_test.go:256: NATIVE_SUPERVISOR_VERIFIED
+    native_supervisor_linux_test.go:258: NATIVE_MONITOR_WORKER_VERIFIED
+--- PASS: TestNativeSupervisorQualification (11.82s)
+=== RUN   TestNativeSurveyQualification
+=== RUN   TestNativeSurveyQualification/complete
+=== RUN   TestNativeSurveyQualification/timeout
+=== NAME  TestNativeSurveyQualification
+    native_survey_linux_test.go:31: NATIVE_SURVEY_VERIFIED
+--- PASS: TestNativeSurveyQualification (7.33s)
+    --- PASS: TestNativeSurveyQualification/complete (3.68s)
+    --- PASS: TestNativeSurveyQualification/timeout (3.65s)
+=== RUN   TestNativePausedTransfer
+    paused_transfer_linux_test.go:49: CHANNEL_HOLD and exact station SIP re-INVITE/ACK confirmed, direction=recvonly
+    paused_transfer_linux_test.go:51: CHANNEL_UNHOLD and exact station SIP re-INVITE/ACK confirmed, direction=sendrecv
+    paused_transfer_linux_test.go:122: PAUSED_TRANSFER_VERIFIED
+--- PASS: TestNativePausedTransfer (6.61s)
+=== RUN   TestResolutionSurveySIP
+=== RUN   TestResolutionSurveySIP/1
+    resolution_survey_linux_test.go:206: caller released after 486.854423ms
+=== RUN   TestResolutionSurveySIP/timeout
+    resolution_survey_linux_test.go:206: caller released after 10.573555471s
+=== NAME  TestResolutionSurveySIP
+    resolution_survey_linux_test.go:211: RESOLUTION_SURVEY_SIP_VERIFIED
+--- PASS: TestResolutionSurveySIP (16.61s)
+    --- PASS: TestResolutionSurveySIP/1 (3.27s)
+    --- PASS: TestResolutionSurveySIP/timeout (13.34s)
+=== RUN   TestNativeSecurePausePCMUQualification
+    native_review_linux_test.go:87: NATIVE_RECORDING_REVIEW_VERIFIED
+    secure_pause_pcmu_qualification_linux_test.go:159: SECURE_PAUSE_PCMU_VERIFIED 821 b229c8560837ace3c6f8bf531be7646d327bfcb81d564712a92c663014ea1264 b903ca2457154fa8e869cb1b6638587a339491fdf627a6c370cccaaf097e6494 2060 2040
+--- PASS: TestNativeSecurePausePCMUQualification (4.83s)
+=== RUN   TestNativeVoicemailReturnQualification
+=== RUN   TestNativeVoicemailReturnQualification/no-answer
+    voicemail_return_qualification_linux_test.go:119: recipient unique INVITE transactions=1 retransmissions=0
+=== RUN   TestNativeVoicemailReturnQualification/late-answer
+    voicemail_return_qualification_linux_test.go:119: recipient unique INVITE transactions=1 retransmissions=0
+=== RUN   TestNativeVoicemailReturnQualification/station-timeout
+    voicemail_return_qualification_linux_test.go:172: recipient unique INVITE transactions=1 retransmissions=0
+=== RUN   TestNativeVoicemailReturnQualification/answered
+    voicemail_return_qualification_linux_test.go:209: recipient unique INVITE transactions=1 retransmissions=0
+=== NAME  TestNativeVoicemailReturnQualification
+    voicemail_return_qualification_linux_test.go:34: VOICEMAIL_RETURN_RECIPIENT_FIRST_VERIFIED
+--- PASS: TestNativeVoicemailReturnQualification (15.33s)
+    --- PASS: TestNativeVoicemailReturnQualification/no-answer (2.43s)
+    --- PASS: TestNativeVoicemailReturnQualification/late-answer (3.26s)
+    --- PASS: TestNativeVoicemailReturnQualification/station-timeout (6.48s)
+    --- PASS: TestNativeVoicemailReturnQualification/answered (3.16s)
+PASS
+Disposable native secure-pause pod, configuration and deny-all policy removed by UID.
+1254 protected V2 resource identities and the idle product voice baseline matched.
+Local FreeSWITCH readiness, runtime isolation and unchanged V1/dependencies passed.

@@ -401,6 +401,10 @@ type qaTransferLeg struct {
 }
 
 func qaOpenTransferLeg(t *testing.T, ctx context.Context, target localsip.Target, code string, mediaIdentity byte) *qaTransferLeg {
+	return qaOpenMediaLeg(t, ctx, target, code, mediaIdentity, (*qaTransferLeg).send)
+}
+
+func qaOpenMediaLeg(t *testing.T, ctx context.Context, target localsip.Target, code string, mediaIdentity byte, send func(*qaTransferLeg, context.Context)) *qaTransferLeg {
 	t.Helper()
 	sip, err := net.ListenUDP("udp4", qaLoopback(0))
 	if err != nil {
@@ -424,7 +428,7 @@ func qaOpenTransferLeg(t *testing.T, ctx context.Context, target localsip.Target
 	mediaCtx, cancel := context.WithCancel(ctx)
 	leg := &qaTransferLeg{sip: dialog, rtp: media, peer: qaLoopback(port), seed: sha256.Sum256([]byte{mediaIdentity}), cancel: cancel}
 	done := make(chan struct{})
-	go func() { defer close(done); leg.send(mediaCtx) }()
+	go func() { defer close(done); send(leg, mediaCtx) }()
 	t.Cleanup(func() { cancel(); <-done })
 	return leg
 }

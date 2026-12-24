@@ -19,10 +19,16 @@ const (
 )
 
 type callbackManualDeferralRequest struct {
-	AttemptID     string `json:"attemptId"`
-	InteractionID string `json:"interactionId"`
-	WrapRevision  int64  `json:"wrapRevision"`
-	RequestID     string `json:"requestId"`
+	PolicyRevision *int64 `json:"policyRevision,omitempty"`
+	ReasonID       string `json:"reasonId,omitempty"`
+	ReasonCode     string `json:"reasonCode,omitempty"`
+	FreeText       string `json:"freeText,omitempty"`
+	Note           string `json:"note,omitempty"`
+	DelayMinutes   *int   `json:"delayMinutes,omitempty"`
+	AttemptID      string `json:"attemptId"`
+	InteractionID  string `json:"interactionId"`
+	WrapRevision   int64  `json:"wrapRevision"`
+	RequestID      string `json:"requestId"`
 }
 
 type callbackManualDeferralResponse struct {
@@ -54,7 +60,7 @@ func (app *application) callbackManualDeferralHandler(db *sql.DB) http.Handler {
 			return
 		}
 		if !voicewire.IsUUID(input.AttemptID) || !voicewire.IsUUID(input.InteractionID) || !voicewire.IsUUID(input.RequestID) ||
-			input.WrapRevision <= 0 || input.WrapRevision == 1<<63-1 {
+			input.WrapRevision <= 0 || input.WrapRevision == 1<<63-1 || input.hasOptions() || input.PolicyRevision != nil {
 			writeError(w, errInput)
 			return
 		}

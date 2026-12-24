@@ -35,6 +35,8 @@
 #define CB_STATION_COMMAND_SIZE 768
 #define CB_STATION_RECEIPT_SIGNATURE_SIZE 64
 #define CB_STATION_END_WINDOW (15 * CB_SECOND)
+#define CB_STATION_PHYSICAL_RING_US (2 * CB_SECOND)
+#define CB_STATION_PHYSICAL_RECEIPT_US 350000
 
 typedef struct {
 	char generation[STATION_UUID_SIZE];
@@ -54,6 +56,7 @@ typedef struct {
 	char channel[STATION_UUID_SIZE];
 	char end_request[STATION_UUID_SIZE];
 	int64_t end_requested_utc, end_cutoff_utc, end_cutoff_mono, end_commit_utc;
+	int64_t ring_ready_utc, ring_ready_mono;
 	ppv2_station_media_lease media;
 	switch_size_t media_station_session, media_recipient_session;
 	char media_id[STATION_UUID_SIZE];
@@ -330,6 +333,72 @@ static bool cb_station_live(switch_channel_t *channel)
 	return channel->state < CS_HANGUP && !channel->hangup_cause && !(channel->opaque_flags & OCF_HANGUP);
 }
 
+/* The Sofia callback supplies actual SIP 180, before any stock normalization. */
+SWITCH_DECLARE(void) switch_poutine_station_recipient_ringing(switch_core_session_t *session, const char *call_id,
+	const char *branch, unsigned int cseq)
+{
+	switch_channel_t *channel = switch_core_session_get_channel(session);
+	cb_permit_t *permit;
+	int64_t utc, mono, drift;
+	if (!call_id || !branch || !cseq || switch_channel_direction(channel) != SWITCH_CALL_DIRECTION_OUTBOUND) return;
+	switch_mutex_lock(channel->state_mutex);
+	pthread_mutex_lock(&cb_lock);
+	permit = cb_find(switch_core_session_get_uuid(session), 1);
+	if (!permit || !permit->ring_ready_utc || permit->ring_progress_utc || permit->revoked ||
+		!permit->station_bridge_physical || !permit->bound || !permit->sent || !permit->recipient_admitted ||
+		!permit->station_recipient_rx_ns || permit->recipient_answer_seen || permit->station_recipient_final ||
+		!cb_station_live(channel) || switch_channel_test_flag(channel, CF_ANSWERED) ||
+		switch_channel_test_flag(channel, CF_EARLY_MEDIA) ||
+		strcmp(permit->recipient, call_id) || strcmp(permit->branch, branch) || permit->cseq != cseq) goto done;
+	utc = cb_time(CLOCK_REALTIME);
+	mono = cb_time(CLOCK_MONOTONIC);
+	if (utc < permit->recipient_utc || mono < permit->armed_mono) goto done;
+	drift = (utc - permit->armed_utc) - (mono - permit->armed_mono);
+	if (drift < -CB_CLOCK_TOLERANCE || drift > CB_CLOCK_TOLERANCE ||
+		utc >= permit->ring_ready_utc - CB_STATION_PHYSICAL_RING_US - CB_STATION_PHYSICAL_RECEIPT_US ||
+		mono >= permit->ring_ready_mono - CB_STATION_PHYSICAL_RING_US - CB_STATION_PHYSICAL_RECEIPT_US ||
+		utc >= permit->station_receipt_original_cutoff - CB_STATION_PHYSICAL_RING_US - CB_STATION_PHYSICAL_RECEIPT_US ||
+		mono >= permit->station_receipt_original_mono_cutoff - CB_STATION_PHYSICAL_RING_US - CB_STATION_PHYSICAL_RECEIPT_US)
+		goto done;
+	permit->ring_progress_utc = utc;
+	permit->ring_progress_mono = mono;
+done:
+	pthread_mutex_unlock(&cb_lock);
+	switch_mutex_unlock(channel->state_mutex);
+}
+
+/* The stock first-hangup critical section has the B state lock. */
+static int cb_station_physical_timeout_first(switch_channel_t *channel, int64_t *commit)
+{
+	cb_permit_t *permit;
+	int64_t utc, mono, drift;
+	if (!channel->session || switch_channel_direction(channel) != SWITCH_CALL_DIRECTION_OUTBOUND ||
+		!cb_station_live(channel) || !switch_channel_test_flag(channel, CF_RING_READY) ||
+		switch_channel_test_flag(channel, CF_ANSWERED) || switch_channel_test_flag(channel, CF_EARLY_MEDIA)) return 0;
+	pthread_mutex_lock(&cb_lock);
+	permit = cb_find(switch_core_session_get_uuid(channel->session), 1);
+	if (!permit || !permit->ring_progress_utc || !permit->station_bridge_physical || permit->revoked ||
+		permit->recipient_answer_seen || permit->station_recipient_final || permit->station_recipient_parked ||
+		permit->bridge_requested || permit->bridge_scheduled || permit->bridge_entered ||
+		permit->station_bridge_indicated || permit->bridge_committed || permit->no_answer_timer_utc ||
+		permit->cancel_utc) goto done;
+	utc = cb_time(CLOCK_REALTIME);
+	mono = cb_time(CLOCK_MONOTONIC);
+	if (utc < permit->ring_progress_utc || mono < permit->ring_progress_mono + CB_STATION_PHYSICAL_RING_US ||
+		utc >= permit->ring_ready_utc || mono >= permit->ring_ready_mono ||
+		utc >= permit->station_receipt_original_cutoff || mono >= permit->station_receipt_original_mono_cutoff)
+		goto done;
+	drift = (utc - permit->ring_progress_utc) - (mono - permit->ring_progress_mono);
+	if (drift < -CB_CLOCK_TOLERANCE || drift > CB_CLOCK_TOLERANCE) goto done;
+	permit->no_answer_timer_utc = *commit = utc;
+	permit->ring_timer_mono = mono;
+	permit->revoked = 1;
+	channel->opaque_flags |= OCF_HANGUP;
+done:
+	pthread_mutex_unlock(&cb_lock);
+	return *commit > 0;
+}
+
 static bool cb_station_receipt_audit_live(const cb_permit_t *admitted);
 
 /* cb_lock and B's state lock serialize the original A/B terminal fences. */
@@ -584,7 +653,12 @@ SWITCH_DECLARE(void) switch_poutine_station_recipient_report(switch_core_session
 		if (cancelled && permit->cancel_utc > 0 && !permit->cancel_sequence) {
 			permit->cancel_sequence = seq;
 			permit->cancel_event_utc = utc;
-		} else if (!cancelled && permit->no_answer_timer_utc > 0 && !permit->no_answer_sequence) {
+		} else if (!cancelled && permit->no_answer_timer_utc > 0 && !permit->no_answer_sequence &&
+			(!permit->ring_timer_mono || (utc >= permit->ring_progress_utc && utc < permit->ring_ready_utc &&
+				utc < permit->station_receipt_original_cutoff && cb_time(CLOCK_REALTIME) < permit->ring_ready_utc &&
+				cb_time(CLOCK_MONOTONIC) < permit->ring_ready_mono &&
+				cb_time(CLOCK_REALTIME) < permit->station_receipt_original_cutoff &&
+				cb_time(CLOCK_MONOTONIC) < permit->station_receipt_original_mono_cutoff))) {
 			permit->no_answer_sequence = seq;
 			permit->no_answer_event_utc = utc;
 		}
@@ -786,6 +860,8 @@ static enum ppv2_station_result cb_station_allocate_recipient(const ppv2_station
 	permit->station_window_send_hold = entry->window_send_hold;
 	permit->station_bridge_hold = entry->window_bridge_hold;
 	permit->station_bridge_physical = entry->window_receipt_park_bridge;
+	permit->ring_ready_utc = entry->ring_ready_utc;
+	permit->ring_ready_mono = entry->ring_ready_mono;
 	if (lease) memcpy(permit->station_bridge_lease, lease, CB_UUID_SIZE);
 	permit->status = "armed";
 	return PPV2_STATION_OK;
@@ -1794,6 +1870,49 @@ done:
 	snprintf(response, response_size, "%s", answer);
 }
 
+static void cb_station_physical_no_answer_control(char *command, char *response, size_t response_size)
+{
+	char *args[CB_STATION_WINDOW_ARGS], signed_text[CB_STATION_COMMAND_SIZE];
+	unsigned char provided[CB_DIGEST_SIZE], generated[EVP_MAX_MD_SIZE], digest[CB_DIGEST_SIZE];
+	unsigned int generated_length;
+	ppv2_station_scope scope;
+	cb_station_control_entry *entry;
+	cb_permit_t *permit;
+	int count;
+	const char *answer = "-ERR station-auth";
+	if (!cb_station_split(command, args, CB_STATION_WINDOW_ARGS) || strcmp(args[0], "physical-no-answer") ||
+		!uuid_valid(args[1]) || strcmp(args[1], switch_core_get_uuid()) || !uuid_valid(args[2]) ||
+		strcmp(args[2], cb_station_runtime) || !uuid_valid(args[3]) || !uuid_valid(args[4]) ||
+		!cb_decode_digest(args[5], digest) || !uuid_valid(args[6]) || !uuid_valid(args[7]) ||
+		!uuid_valid(args[8]) || !cb_decode_digest(args[9], provided)) goto done;
+	count = snprintf(signed_text, sizeof(signed_text), "station-v2 physical-no-answer %s %s %s %s %s %s %s %s",
+		args[1], args[2], args[3], args[4], args[5], args[6], args[7], args[8]);
+	if (count < 0 || (size_t)count >= sizeof(signed_text) ||
+		!HMAC(EVP_sha256(), cb_station_signing_key, sizeof(cb_station_signing_key),
+			(const unsigned char *)signed_text, (size_t)count, generated, &generated_length) ||
+		generated_length != CB_DIGEST_SIZE || CRYPTO_memcmp(generated, provided, CB_DIGEST_SIZE)) goto done;
+	scope = (ppv2_station_scope){args[1], args[3], args[4], args[5]};
+	pthread_mutex_lock(&cb_lock);
+	entry = cb_station_find_control(&scope);
+	permit = cb_find(scope.attempt, 0);
+	if (entry && permit && permit->station_bridge_physical && !strcmp(entry->channel, args[6]) &&
+		!strcmp(permit->agent, args[6]) && !strcmp(permit->recipient, args[7]) &&
+		!strcmp(permit->station_bridge_lease, args[8]) && permit->ring_timer_mono > 0 &&
+		permit->no_answer_sequence > 0 && permit->no_answer_event_utc > 0) {
+		snprintf(response, response_size, "+OK station-physical-no-answer "
+			"%" PRId64 " %" PRId64 " %" PRId64 " %" PRId64 " %" PRId64 " %" PRId64 " %s %u",
+			permit->ring_progress_utc, permit->ring_progress_mono, permit->no_answer_timer_utc,
+			permit->ring_timer_mono, permit->no_answer_sequence, permit->no_answer_event_utc,
+			permit->branch, permit->cseq);
+		pthread_mutex_unlock(&cb_lock);
+		return;
+	}
+	pthread_mutex_unlock(&cb_lock);
+	answer = "-ERR station-physical-no-answer-unconfirmed";
+done:
+	snprintf(response, response_size, "%s", answer);
+}
+
 static void cb_station_cancel_control(char *command, char *response, size_t response_size)
 {
 	char *args[CB_STATION_CANCEL_ARGS], signed_text[CB_STATION_COMMAND_SIZE];
@@ -1865,6 +1984,8 @@ SWITCH_DECLARE(void) switch_poutine_station_control(const char *command, char *r
 	enum ppv2_station_result result = PPV2_STATION_INVALID;
 	int count, join_mode = 0;
 	int64_t cutoff = 0, effective_cutoff = 0;
+	int64_t ring_ready = 0, ring_ready_mono = 0;
+	static const char ring_mode[] = "ready-windowed-receipt-park-bridge-ringing-";
 	bool opening, retiring, arming, releasing, revoking, observing, windowed, physical_join, window_send_hold = false;
 	bool window_bridge = false, window_bridge_hold = false, window_receipt = false, window_receipt_park = false;
 	bool window_receipt_park_bridge = false;
@@ -1912,6 +2033,10 @@ SWITCH_DECLARE(void) switch_poutine_station_control(const char *command, char *r
 		cb_station_no_answer_control(copy, response, response_size);
 		return;
 	}
+	if (!strncmp(copy, "physical-no-answer ", sizeof("physical-no-answer ") - 1)) {
+		cb_station_physical_no_answer_control(copy, response, response_size);
+		return;
+	}
 	if (!strncmp(copy, "cancel-unbridged ", sizeof("cancel-unbridged ") - 1) ||
 		!strncmp(copy, "cancel-unbridged-status ", sizeof("cancel-unbridged-status ") - 1)) {
 		cb_station_cancel_control(copy, response, response_size);
@@ -1943,7 +2068,11 @@ SWITCH_DECLARE(void) switch_poutine_station_control(const char *command, char *r
 		cutoff = cb_positive_decimal(args[6]);
 		window_send_hold = !strcmp(mode, "ready-windowed-hold-send");
 		window_bridge_hold = !strcmp(mode, "ready-windowed-bridge-hold") || !strcmp(mode, "ready-windowed-receipt-park-bridge-hold");
-		window_receipt_park_bridge = !strcmp(mode, "ready-windowed-receipt-park-bridge") || !strcmp(mode, "ready-windowed-receipt-park-bridge-hold");
+		if (!strncmp(mode, ring_mode, sizeof(ring_mode) - 1)) {
+			ring_ready = cb_positive_decimal(mode + sizeof(ring_mode) - 1);
+			if (ring_ready <= 0 || ring_ready >= cutoff) goto done;
+		}
+		window_receipt_park_bridge = ring_ready || !strcmp(mode, "ready-windowed-receipt-park-bridge") || !strcmp(mode, "ready-windowed-receipt-park-bridge-hold");
 		window_bridge = window_receipt_park_bridge || window_bridge_hold || !strcmp(mode, "ready-windowed-bridge");
 		window_receipt_park = window_receipt_park_bridge || !strcmp(mode, "ready-windowed-receipt-park");
 		window_receipt = window_receipt_park || !strcmp(mode, "ready-windowed-receipt");
@@ -1999,6 +2128,15 @@ SWITCH_DECLARE(void) switch_poutine_station_control(const char *command, char *r
 			}
 		}
 	} else if (arming) {
+		if (ring_ready) {
+			int64_t utc = cb_time(CLOCK_REALTIME), mono = cb_time(CLOCK_MONOTONIC);
+			if (utc <= 0 || mono < 0 || ring_ready <= utc || ring_ready - utc > 5 * CB_SECOND ||
+				mono > INT64_MAX - (ring_ready - utc)) {
+				pthread_mutex_unlock(&cb_lock);
+				goto done;
+			}
+			ring_ready_mono = mono + (ring_ready - utc);
+		}
 		result = cb_station_control_count < PPV2_STATION_MAX_PERMITS ?
 			ppv2_station_arm(cb_station_ledger, &scope, cutoff) : PPV2_STATION_CAPACITY;
 		if (result == PPV2_STATION_OK) {
@@ -2014,6 +2152,8 @@ SWITCH_DECLARE(void) switch_poutine_station_control(const char *command, char *r
 			entry->window_receipt = window_receipt;
 			entry->window_receipt_park = window_receipt_park;
 			entry->window_receipt_park_bridge = window_receipt_park_bridge;
+			entry->ring_ready_utc = ring_ready;
+			entry->ring_ready_mono = ring_ready_mono;
 		}
 	} else if (revoking) {
 		result = ppv2_station_revoke(cb_station_ledger, &scope);

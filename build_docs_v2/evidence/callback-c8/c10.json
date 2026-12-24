@@ -1,0 +1,28 @@
+{
+  "at": "2026-12-23T17:49:01.557Z",
+  "image": "postgres@sha256:f1c3376c26f2609ab9f29f71f824103fe2fcd8ee0346485cb6122a4f93df6f94",
+  "binary": "2171e955efb0ca42e361ee262538e023142b16b0a1ae882984d8342330c7811e",
+  "lineage": "a2044a73e414afd76255b76d5e31943a86e90f8cdb8a9ad555103a87a884389e",
+  "event": "f61dda768c27d6c8b2411ed32df1efd2576d7900db88ca99ae0d135e6cce0985",
+  "syntheticPrebridge": true,
+  "witnessReceipts": 2,
+  "customerAttempt": 1,
+  "historyAckLost": true,
+  "replayedAfterProcessExit": true,
+  "originalRank": true,
+  "capacityReleased": true,
+  "supervisorRevoked": true,
+  "roles": [
+    "reporting",
+    "supervisor"
+  ],
+  "counts": {
+    "distinctSources": 1,
+    "deferred": 1,
+    "resumed": 1,
+    "waiting": 1,
+    "verifiedPickups": 0,
+    "verifiedCompletions": 0
+  },
+  "cleaned": true
+}

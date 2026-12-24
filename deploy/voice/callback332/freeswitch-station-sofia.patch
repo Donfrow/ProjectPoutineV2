@@ -28,11 +28,13 @@ diff --git a/src/mod/endpoints/mod_sofia/sofia.c b/src/mod/endpoints/mod_sofia/s
 index 1c320d5..5adaa0f 100644
 --- a/src/mod/endpoints/mod_sofia/sofia.c
 +++ b/src/mod/endpoints/mod_sofia/sofia.c
-@@ -67,6 +67,11 @@ void sofia_handle_sip_i_reinvite(switch_core_session_t *session,
+@@ -67,6 +67,13 @@ void sofia_handle_sip_i_reinvite(switch_core_session_t *session,
  
  static void set_variable_sip_param(switch_channel_t *channel, char *header_type, sip_param_t const *params);
  
 +SWITCH_DECLARE(void) switch_poutine_station_recipient_final(switch_core_session_t *session, const char *call_id,
++	const char *branch, unsigned int cseq);
++SWITCH_DECLARE(void) switch_poutine_station_recipient_ringing(switch_core_session_t *session, const char *call_id,
 +	const char *branch, unsigned int cseq);
 +SWITCH_DECLARE(int) switch_poutine_station_recipient_receipt_mode(switch_core_session_t *session);
 +SWITCH_DECLARE(switch_status_t) switch_poutine_station_perform_recipient_answer(switch_channel_t *channel,
@@ -40,7 +42,7 @@ index 1c320d5..5adaa0f 100644
  
  
  static void sofia_handle_sip_i_state(switch_core_session_t *session, int status,
-@@ -535,7 +540,7 @@ static void sofia_parse_all_invite_headers(sip_t const *sip, switch_core_session
+@@ -535,7 +542,7 @@ static void sofia_parse_all_invite_headers(sip_t const *sip, switch_core_session
  
  	/* Loop through the unknown headers */
  	for (un = sip->sip_unknown; un; un = un->un_next) {
@@ -49,24 +51,28 @@ index 1c320d5..5adaa0f 100644
  			char *parsed_name;
  			if ((parsed_name = switch_mprintf("sip_i_%s", un->un_name))) {
  				char *p, *x = parsed_name;
-@@ -1782,6 +1787,16 @@ static void our_sofia_event_callback(nua_event_t event,
+@@ -1782,6 +1789,20 @@ static void our_sofia_event_callback(nua_event_t event,
  		sofia_handle_sip_r_message(status, profile, nh, sip);
  		break;
  	case nua_r_invite:
-+		if (session && status == 200 && sip && sip->sip_status && sip->sip_status->st_status == 200 &&
++		if (session && (status == 200 || status == 180) && sip && sip->sip_status && sip->sip_status->st_status == status &&
 +			sip->sip_call_id && sip->sip_via && sip->sip_cseq && sip->sip_cseq->cs_method == sip_method_invite &&
 +			profile && !strcmp(profile->name, "voice-callback-guard") && de && de->data && de->data->e_msg &&
 +			switch_poutine_station_recipient_receipt_mode(session)) {
 +			int source_port = 0;
 +			char source_ip[64] = "";
 +			sofia_glue_get_addr(de->data->e_msg, source_ip, sizeof(source_ip), &source_port);
-+			if (source_port == 5078 && !strcmp(source_ip, "127.0.0.1"))
-+				switch_poutine_station_recipient_final(session, sip->sip_call_id->i_id, sip->sip_via->v_branch, sip->sip_cseq->cs_seq);
++			if (source_port == 5078 && !strcmp(source_ip, "127.0.0.1")) {
++				if (status == 200)
++					switch_poutine_station_recipient_final(session, sip->sip_call_id->i_id, sip->sip_via->v_branch, sip->sip_cseq->cs_seq);
++				else if (!sip->sip_payload || !sip->sip_payload->pl_len)
++					switch_poutine_station_recipient_ringing(session, sip->sip_call_id->i_id, sip->sip_via->v_branch, sip->sip_cseq->cs_seq);
++			}
 +		}
  		sofia_handle_sip_r_invite(session, status, phrase, nua, profile, nh, sofia_private, sip, de, tags);
  		break;
  	case nua_r_options:
-@@ -2396,6 +2411,85 @@ void sofia_queue_message(sofia_dispatch_event_t *de)
+@@ -2396,6 +2417,85 @@ void sofia_queue_message(sofia_dispatch_event_t *de)
  	switch_queue_push(mod_sofia_globals.msg_queue, de);
  }
  
@@ -152,7 +158,7 @@ index 1c320d5..5adaa0f 100644
  static void set_call_id(private_object_t *tech_pvt, sip_t const *sip)
  {
  	if (!tech_pvt->call_id && tech_pvt->session && tech_pvt->channel && sip && sip->sip_call_id && sip->sip_call_id->i_id) {
-@@ -2415,6 +2509,25 @@ void sofia_event_callback(nua_event_t event,
+@@ -2415,6 +2515,25 @@ void sofia_event_callback(nua_event_t event,
  	int critical = (((SOFIA_MSG_QUEUE_SIZE * mod_sofia_globals.max_msg_queues) * 900) / 1000);
  	uint32_t sess_count = switch_core_session_count();
  	uint32_t sess_max = switch_core_session_limit(0);
@@ -178,7 +184,7 @@ index 1c320d5..5adaa0f 100644
  
  	switch(event) {
  	case nua_i_terminated:
-@@ -2532,7 +2645,7 @@ void sofia_event_callback(nua_event_t event,
+@@ -2532,7 +2651,7 @@ void sofia_event_callback(nua_event_t event,
  		nua_handle_bind(nh, sofia_private);
  
  
@@ -187,7 +193,7 @@ index 1c320d5..5adaa0f 100644
  			char *uuid = NULL, *tmp;
  
  			switch_mutex_lock(profile->flag_mutex);
-@@ -7461,6 +7574,22 @@ static void sofia_handle_sip_i_state(switch_core_session_t *session, int status,
+@@ -7461,6 +7580,22 @@ static void sofia_handle_sip_i_state(switch_core_session_t *session, int status,
  			goto done;
  		}
  
@@ -210,7 +216,7 @@ index 1c320d5..5adaa0f 100644
  		if (!r_sdp && (status == 100 || status == 200)) {
  			if (ss_state == nua_callstate_completing) {
  				if (tech_pvt->mparams.last_sdp_response) {
-@@ -8730,7 +8859,11 @@ static void sofia_handle_sip_i_state(switch_core_session_t *session, int status,
+@@ -8730,7 +8865,11 @@ static void sofia_handle_sip_i_state(switch_core_session_t *session, int status,
  
  						if (switch_core_media_choose_port(tech_pvt->session, SWITCH_MEDIA_TYPE_AUDIO, 0) == SWITCH_STATUS_SUCCESS) {
  							if (sofia_media_activate_rtp(tech_pvt) == SWITCH_STATUS_SUCCESS) {
@@ -223,7 +229,7 @@ index 1c320d5..5adaa0f 100644
  							} else {
  								switch_log_printf(SWITCH_CHANNEL_SESSION_LOG(session), SWITCH_LOG_ERROR, "RTP Error!\n");
  								switch_channel_hangup(channel, SWITCH_CAUSE_DESTINATION_OUT_OF_ORDER);
-@@ -10423,7 +10556,7 @@ switch_status_t sofia_locate_user(char* user, switch_core_session_t *session, si
+@@ -10423,7 +10562,7 @@ switch_status_t sofia_locate_user(char* user, switch_core_session_t *session, si
  	if (switch_event_create(&v_event, SWITCH_EVENT_REQUEST_PARAMS) == SWITCH_STATUS_SUCCESS) {
  		sip_unknown_t *un;
  		for (un = sip->sip_unknown; un; un = un->un_next) {
@@ -232,7 +238,7 @@ index 1c320d5..5adaa0f 100644
  		};
  		switch_channel_event_set_data(switch_core_session_get_channel(session), v_event);
  	}
-@@ -10540,6 +10673,14 @@ void sofia_handle_sip_i_invite(switch_core_session_t *session, nua_t *nua, sofia
+@@ -10540,6 +10679,14 @@ void sofia_handle_sip_i_invite(switch_core_session_t *session, nua_t *nua, sofia
  
  
  	sofia_glue_get_addr(de->data->e_msg, network_ip, sizeof(network_ip), &network_port);
@@ -247,7 +253,7 @@ index 1c320d5..5adaa0f 100644
  
  	switch_log_printf(SWITCH_CHANNEL_SESSION_LOG(tech_pvt->session), SWITCH_LOG_INFO, "%s receiving invite from %s:%d version: %s call-id: %s\n",
  					  switch_channel_get_name(tech_pvt->channel), network_ip, network_port, switch_version_full_human(), sip->sip_call_id ? switch_str_nil(sip->sip_call_id->i_id) : "");
-@@ -11598,6 +11739,7 @@ void sofia_handle_sip_i_invite(switch_core_session_t *session, nua_t *nua, sofia
+@@ -11598,6 +11745,7 @@ void sofia_handle_sip_i_invite(switch_core_session_t *session, nua_t *nua, sofia
  
  		/* Loop thru unknown Headers Here so we can do something with them */
  		for (un = sip->sip_unknown; un; un = un->un_next) {

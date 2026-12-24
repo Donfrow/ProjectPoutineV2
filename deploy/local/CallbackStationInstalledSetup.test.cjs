@@ -1,15 +1,57 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const { resolve } = require('node:path');
 const { test } = require('node:test');
 const { browserReleaseFrame, exactBrowserTargetPath, qualifyBrowserReady, waitForInstalledBrowserListener,
     releasePreparedParkWitness, waitForPreparedParkWitness, waitForPreparedEligibility, releasePreparedEligibility, readInstalledStationSetupDiagnostic,
-    startInstalledSetup } = require('./CallbackStationInstalledSetup.cjs');
+    startInstalledSetup, noAnswerBrowserCloseFrame } = require('./CallbackStationInstalledSetup.cjs');
 const diagnosticImages = require('./CallbackStationDiagnosticImages.json');
-const { sqlRegistration } = require('./Register-CallbackStationAttempt.cjs');
+const { readPreflight, sqlRegistration } = require('./Register-CallbackStationAttempt.cjs');
 
 const nonce = 'abcdef12-3456-4789-abcd-123456789abc';
 const other = 'abcdef12-3456-4789-abcd-123456789abd';
+
+for (const trial of ['06','07']) test(`only the exact installed ${trial} registration scope accepts its canonical PostgreSQL plan digest`, () => {
+    const key = trial === '06' ? 'installedNoAnswer333' : 'installedNoAnswer333Successor';
+    const previous = diagnosticImages[key];
+    const pins = { replacementScope: '333dec16'+trial, candidateScope: '333dec16'+trial, deliveryCredentialScope: 'def1234567',
+        tenant: nonce, binding: other, queue: nonce, runtime: other,
+        generation: nonce, podUID: other, acceptanceVoiceCore: nonce, postgresPod: other };
+    diagnosticImages[key] = pins;
+    const plan = { tenant: pins.tenant, binding: pins.binding, queue: pins.queue, runtime: pins.runtime,
+        generation: pins.generation, voicePod: pins.podUID, switchCore: pins.acceptanceVoiceCore, adapterBoot: other };
+    const leaves = ['checkpointLeaf', 'eligibilityLeaf', 'custodyWitnessLeaf', 'physicalTransferLeaf', 'parkLeaf', 'bridgeLeaf',
+        'pickupNativeLeaf', 'pickupStationLeaf', 'pickupRecipientLeaf', 'pickupProjectLeaf', 'brokerLeaf', 'endLeaf',
+        'terminalReportLeaf', 'terminalWrapLeaf'];
+    const initial = { plan: JSON.stringify(plan), pins: Object.fromEntries(leaves.map((key, i) => [key, (i + 1).toString(16).repeat(64)])),
+        nativePublicKey: 'a'.repeat(64), postgresUID: pins.postgresPod, system: '7714077369538420775', oid: '16384',
+        kubectl: 'C:/Program Files/Docker/Docker/resources/bin/kubectl.exe',
+        kubeconfig: resolve(__dirname, '../../bin/projectpoutine-v2/kubeconfig.yaml'), context: 'k3d-projectpoutine-v2-dev', namespace: 'projectpoutine-v2' };
+    const line = fields => JSON.stringify(fields) + '\n';
+    try {
+        const planDigest = '1'.repeat(64);
+        assert.equal(readPreflight(line({ ...initial, planDigest })).planDigest, planDigest);
+        assert.throws(() => readPreflight(line(initial)), /commissioned scope/);
+        assert.throws(() => readPreflight(line({ ...initial, planDigest, plan: JSON.stringify({ ...plan, switchCore: other }) })), /commissioned scope/);
+        const legacy = { ...initial, plan: JSON.stringify({ ...plan, tenant: other }) };
+        assert.deepEqual(readPreflight(line(legacy)).scope, { ...plan, tenant: other });
+        assert.throws(() => readPreflight(line({ ...legacy, planDigest })), /commissioned scope/);
+    } finally {
+        diagnosticImages[key] = previous;
+    }
+});
+
+test('the original no-answer Browser A receives one canonical bounded close frame', () => {
+    const deadline = '2026-12-17T10:25:00.000001Z';
+    const scope = { tenant: nonce, runtime: other, attempt: nonce, switchCore: other, adapterBoot: nonce, claimDeadline: deadline };
+    const worker = { nonce: other, attempt: nonce, deadline };
+    const hash = 'a'.repeat(64);
+    assert.equal(noAnswerBrowserCloseFrame(scope, worker, hash), JSON.stringify({ tenant: nonce, runtime: other, attempt: nonce,
+        switchCore: other, adapterBoot: nonce, browserNonce: other, recipientReceiptDigest: hash, closeUntil: deadline }) + '\n');
+    assert.throws(() => noAnswerBrowserCloseFrame(scope, { ...worker, attempt: other }, hash), /original installed Station/);
+    assert.throws(() => noAnswerBrowserCloseFrame(scope, worker, 'not-a-receipt'), /original installed Station/);
+});
 
 test('only the verified f9 delivery transaction sets local join order', () => {
     const savedScope = diagnosticImages.thirteenthReplacement;
@@ -76,6 +118,25 @@ test('prepared eligibility releases only the exact validated Park digest within 
     releasePreparedEligibility(actor, nonce, digest, readyBy);
     assert.deepEqual(frames, [readyBy + ' ' + digest + '\n']);
     assert.throws(() => releasePreparedEligibility(actor, nonce, digest, readyBy));
+});
+
+test('no-answer eligibility prepared before Ready releases once at the shorter forwarding cutoff', async () => {
+    const frames = [];
+    const digest = 'd'.repeat(64);
+    const deadline = Date.now() + 10282;
+    const forwardUntil = deadline - 7632;
+    const actor = { lines: { next: async () => 'STATION_RECIPIENT_ELIGIBILITY_PREPARED ' + nonce }, running: () => true,
+        input: { end: value => frames.push(value) } };
+    await waitForPreparedEligibility(actor, nonce, deadline);
+    for (const [release, original] of [[forwardUntil, undefined], [forwardUntil, deadline + 1],
+        [deadline + 1, deadline], [Date.now() - 1, deadline], [forwardUntil + 0.5, deadline]]) {
+        assert.throws(() => releasePreparedEligibility(actor, nonce, digest, release, original));
+    }
+    assert.throws(() => releasePreparedEligibility(actor, other, digest, forwardUntil, deadline));
+    assert.deepEqual(frames, []);
+    releasePreparedEligibility(actor, nonce, digest, forwardUntil, deadline);
+    assert.deepEqual(frames, [forwardUntil + ' ' + digest + '\n']);
+    assert.throws(() => releasePreparedEligibility(actor, nonce, digest, forwardUntil, deadline));
 });
 
 test('only the exact nonce satisfies the original listener gate', async () => {

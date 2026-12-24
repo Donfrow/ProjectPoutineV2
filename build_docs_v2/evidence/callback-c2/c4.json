@@ -1,0 +1,44 @@
+{
+  "proposal": "C2-C6 v1",
+  "checkedAt": "2026-12-23T16:51:20.1904633Z",
+  "scope": "C4 and C5 independent disposable PostgreSQL fixtures, local Chrome and pinned mTLS",
+  "cases": [
+    {
+      "exit": 0,
+      "seconds": 2.71,
+      "fixture": "deploy/voice/callback332/Test-DisposableCallLaterChrome.ps1",
+      "verified": "Signed-in Agent keyboard Call Later, exact recovery, one durable deferral",
+      "test": "TestInstalledCallLaterDisposableChrome"
+    },
+    {
+      "exit": 0,
+      "seconds": 1.37,
+      "fixture": "deploy/voice/callback332/Test-DisposableCallLaterChrome.ps1 -CustomerNoAnswer",
+      "verified": "Synthetic witness pair, durable customer deferral, exact replay, deferred rank and capacity release",
+      "test": "TestInstalledNoAnswerDisposableMTLS"
+    },
+    {
+      "exit": 0,
+      "seconds": 0.71,
+      "fixture": "deploy/voice/callback332/Test-DisposableCallLaterChrome.ps1 -PlatformPreflight",
+      "verified": "One preflight retry, exact replay, no station claim",
+      "test": "TestInstalledPlatformPreflightDisposableMTLS"
+    },
+    {
+      "exit": 0,
+      "seconds": 4.03,
+      "fixture": "deploy/voice/callback332/test-callback334-clone.cjs",
+      "verified": "Reporting and Supervisor Chrome, two attempts on one source, no-answer and platform-fault projections, duplicate handling, delayed response and grant revocation",
+      "test": "TestCallback334Clone"
+    }
+  ],
+  "limits": "Each case used its own disposable clone. No native evidence supplied to no-answer fixture. No installed station, live redelivery, exhaustion, or end-to-end correlation across fixtures verified.",
+  "independentQA": "All four cases passed. Initial reporting rerun required a workspace temporary directory.",
+  "chromeCleanup": {
+    "test": "TestCallback334Clone",
+    "afterAwaitedShutdown": true,
+    "defaultTemp": true,
+    "exit": 0,
+    "seconds": 3.58
+  }
+}

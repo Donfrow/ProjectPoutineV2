@@ -1,0 +1,134 @@
+.tenant-admin-rail {
+  gap: .85rem;
+  padding: 1.2rem 1rem 1rem;
+  background: linear-gradient(155deg, #1a2946, #10192c 80%);
+}
+.tenant-admin-rail .workspace-name {
+  color: #d6dfef;
+  padding-inline: .65rem;
+}
+.tenant-admin-rail nav {
+  gap: .1rem;
+  align-content: start;
+  min-height: 0;
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #556985 transparent;
+  padding: .2rem;
+  margin: -.2rem;
+}
+.setup-nav-label {
+  font-weight: 700;
+  letter-spacing: .105em;
+  color: #a9bad5;
+  font-size: .68rem;
+  text-transform: uppercase;
+  padding: .9rem .7rem .25rem;
+}
+.setup-nav-label:first-child { padding-top: .1rem; }
+.tenant-admin-rail nav button {
+  min-height: 2.4rem;
+  padding: .43rem .7rem;
+  font-size: .925rem;
+  line-height: 1.3;
+  font-weight: 550;
+}
+.tenant-admin-rail nav button[aria-current="page"] {
+  background: #2c4366;
+  border-color: #475e82;
+  box-shadow: inset .2rem 0 #8cdace;
+  color: white;
+}
+.tenant-admin-rail .rail-signout { flex-shrink: 0; }
+.setup-section,
+.setup-section :is(.stack, .form-stack, .panel, .columns, .table-wrap, fieldset, form) {
+  min-width: 0;
+}
+.setup-section,
+.setup-section :is(.stack, .form-stack) {
+  grid-template-columns: minmax(0, 1fr);
+}
+.setup-section .panel {
+  overflow-wrap: anywhere;
+  box-shadow: 0 2px 5px #17243b07;
+}
+.setup-section .panel > .page-heading { margin: 0; }
+.setup-section h3 { font-size: 1rem; line-height: 1.4; }
+.setup-section .table-wrap {
+  max-height: 60vh;
+  overflow: auto;
+}
+.setup-section th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: #eef3fa;
+}
+.setup-section td { overflow-wrap: anywhere; }
+.setup-section td button { min-height: 2.15rem; padding: .38rem .65rem; }
+.setup-section .actions {
+  flex-wrap: wrap;
+  align-items: center;
+}
+.setup-section .queue-grants {
+  min-inline-size: 0;
+  max-height: 18rem;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: .6rem;
+  padding: .7rem .9rem;
+}
+.setup-section .queue-grants legend { font-weight: 650; }
+.setup-section .queue-option {
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+  min-height: 2.1rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+.setup-section input[type="checkbox"] {
+  flex: none;
+  width: 1.15rem;
+  height: 1.15rem;
+  min-height: 1.15rem;
+  accent-color: var(--accent);
+}
+.setup-section summary { cursor: pointer; font-weight: 650; }
+.setup-section .hint { line-height: 1.55; }
+.setup-section button[type="submit"] { justify-self: start; }
+@media (min-width: 43.01rem) {
+  .tenant-admin-rail {
+    position: sticky;
+    top: 0;
+    align-self: start;
+    height: 100vh;
+    height: 100dvh;
+  }
+}
+@media (max-width: 43rem) {
+  .tenant-admin-rail { gap: .55rem; padding: .8rem 1rem; }
+  .tenant-admin-rail nav {
+    display: flex;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding-block: .4rem;
+    scroll-snap-type: x proximity;
+  }
+  .tenant-admin-rail nav button {
+    white-space: nowrap;
+    flex-shrink: 0;
+    scroll-snap-align: start;
+  }
+  .tenant-admin-rail .setup-nav-label { display: none; }
+  .tenant-admin-rail .workspace-name { padding-inline: 0; }
+  .tenant-admin-rail .rail-signout {
+    width: auto;
+    position: absolute;
+    right: .85rem;
+    top: .8rem;
+    min-height: 2.3rem;
+  }
+  .tenant-admin-rail .brand { padding-right: 5.7rem; }
+  .setup-section td { min-width: 6rem; }
+}

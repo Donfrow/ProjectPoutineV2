@@ -7,6 +7,7 @@
   <title>ProjectPoutine V2</title>
   <link rel="stylesheet" href="/assets/app.css">
   <script src="/assets/app.js" defer></script>
+  <script src="/assets/recording.js" defer></script>
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
@@ -34,10 +35,13 @@
             <p id="welcome-copy"></p>
           </div>
           <form id="operator-login" class="panel form-stack" method="post" hidden>
-            <label>Operator access token
-              <input name="token" type="password" autocomplete="current-password" required>
+            <label>Username
+              <input name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required>
             </label>
-            <button type="submit">Open System Admin</button>
+            <label>Password
+              <input name="password" type="password" autocomplete="current-password" required>
+            </label>
+            <button type="submit">Sign in</button>
           </form>
           <form id="tenant-login" class="panel form-stack" method="post" hidden>
             <label>Tenant
@@ -81,6 +85,56 @@
               <button type="submit">Create tenant</button>
             </form>
           </div>
+        </section>
+
+        <section id="system-users" hidden>
+          <div class="page-heading">
+            <div><h1>Admin users</h1><p>These accounts have full System Admin access across tenants.</p></div>
+            <button class="secondary" type="button" id="system-users-refresh">Refresh</button>
+          </div>
+          <div class="columns">
+            <section class="panel">
+              <h2>System administrators</h2>
+              <div class="table-wrap" role="region" aria-label="Admin users" tabindex="0">
+                <table>
+                  <thead><tr><th scope="col">Username</th><th scope="col">Password status</th></tr></thead>
+                  <tbody id="system-user-rows"></tbody>
+                </table>
+              </div>
+            </section>
+            <form id="system-create-user" class="panel form-stack" method="post">
+              <h2>New admin user</h2>
+              <label>Username
+                <input name="username" autocomplete="off" autocapitalize="none" spellcheck="false" required>
+                <span class="hint">Use 3–64 characters. Start with a letter or number. Periods, underscores and hyphens are also allowed.</span>
+              </label>
+              <label>Temporary password
+                <input name="password" type="password" autocomplete="new-password" required>
+                <span class="hint">Use 12–72 bytes. The user must change this password at first sign-in.</span>
+              </label>
+              <button type="submit">Create admin user</button>
+            </form>
+          </div>
+        </section>
+
+        <section id="system-password" class="welcome" hidden>
+          <div class="intro">
+            <h1>Change password</h1>
+            <p id="system-password-help"></p>
+          </div>
+          <form id="system-change-password" class="panel form-stack" method="post">
+            <label>Current password
+              <input name="currentPassword" type="password" autocomplete="current-password" required>
+            </label>
+            <label>New password
+              <input name="newPassword" type="password" autocomplete="new-password" required>
+              <span class="hint">Use 12–72 bytes. Each English letter or digit counts as one byte.</span>
+            </label>
+            <label>Confirm new password
+              <input name="confirm" type="password" autocomplete="new-password" required>
+            </label>
+            <button type="submit">Change password</button>
+          </form>
         </section>
 
         <section id="admin" hidden>
@@ -129,6 +183,60 @@
                 <button type="submit">Assign to queue</button>
               </form>
             </div>
+          </div>
+          <div id="admin-callbacks" class="stack" hidden>
+          <section class="panel form-stack" aria-labelledby="booking-heading">
+            <h2 id="booking-heading">Booked callbacks</h2>
+            <p class="hint">Choose a queue to inspect scheduled calls. You can cancel a booking before its due time. Call Later deferrals are managed separately.</p>
+            <label>Booking queue <select id="booking-queue" disabled></select></label>
+            <button class="secondary" type="button" id="booking-refresh" disabled>Refresh bookings</button>
+            <p id="booking-status" role="status" tabindex="-1"></p>
+            <ol id="booking-list" class="stack" aria-label="Booked callbacks"></ol>
+            <button class="secondary" type="button" id="booking-next" hidden>Next bookings</button>
+          </section>
+          <form id="callback-policy-form" class="panel form-stack" method="post">
+            <h2>Call Later policy</h2>
+            <p id="callback-policy-status" role="status"></p>
+            <fieldset id="callback-policy-fields" class="form-stack queue-grants" disabled>
+              <legend>Tenant settings</legend>
+              <div id="callback-policy-editor" class="stack"></div>
+              <button type="submit">Save callback policy</button>
+            </fieldset>
+          </form>
+          <form id="callback-alert-form" class="panel form-stack" method="post">
+            <h2>Pre-callback alerts</h2>
+            <p class="hint">Each binding supports one rule per trigger. Alert workflows run locally. No external messages are sent.</p>
+            <p id="callback-alert-status" role="status"></p>
+            <fieldset id="callback-alert-fields" class="queue-grants form-stack" hidden disabled>
+              <legend>Alert rule</legend>
+              <label>Voice binding<select name="binding" required></select></label>
+              <label>Trigger<select name="trigger"><option value="position">Queue position</option><option value="estimated_wait">Estimated wait (minutes)</option></select></label>
+              <p id="callback-alert-version" class="hint" role="status"></p>
+              <label>Published alert workflow<select name="workflowId" required></select></label>
+              <label>Workflow reference variable (optional)<input name="workflowVariable" maxlength="64" pattern="[A-Za-z][A-Za-z0-9_.\-]{0,63}"></label>
+              <label class="queue-option"><input name="standard" type="checkbox">Use the standard threshold</label>
+              <label hidden>Workflow threshold override (optional)<input type="number" name="workflowThreshold" min="1"></label>
+              <label hidden>Campaign threshold override (optional)<input type="number" name="campaignThreshold" min="1"></label>
+              <label>Threshold<input type="number" name="threshold" min="1" required></label>
+              <label>Threshold variable (optional)<input name="variable" maxlength="64" pattern="[A-Za-z][A-Za-z0-9_.\-]{0,63}"></label>
+              <label>Effective from (local time)<input name="opens" type="datetime-local" step="any" required></label>
+              <label>Effective until (local time)<input name="closes" type="datetime-local" step="any" required></label>
+              <label class="queue-option"><input name="weekly" type="checkbox">Limit alerts to weekly hours</label>
+              <fieldset id="callback-weekly" hidden disabled class="form-stack">
+                <legend>Weekly opening hours</legend>
+                <label>Schedule time zone<input name="weeklyZone" maxlength="255" placeholder="America/Toronto" required></label>
+                <p class="hint">Use an IANA time zone or UTC. Add a separate interval for each day. Use 24:00 for midnight at the end of the day. Overlaps are not allowed.</p>
+                <label>Closed dates in the schedule time zone (optional)<textarea name="weeklyHolidays" rows="2" maxlength="4400" placeholder="2026-12-25, 2027-01-01"></textarea></label>
+                <p class="hint">Separate dates with commas or new lines. Overnight hours stop at midnight before a closed date. A closed date cannot start a shift.</p>
+                <div id="callback-weekly-list" class="form-stack"></div>
+                <button type="button" id="callback-weekly-add">Add interval</button>
+              </fieldset>
+              <label>Stop this many minutes before closing<input name="minutesBeforeClose" type="number" min="0" max="1440" required></label>
+              <label class="queue-option"><input name="continueAfterPause" type="checkbox">Continue after pause</label>
+              <label class="queue-option"><input name="enabled" type="checkbox">Enable rule</label>
+              <button type="submit">Save alert rule</button>
+            </fieldset>
+          </form>
           </div>
           <div class="columns" id="admin-interactions" hidden>
             <section class="panel">
@@ -253,6 +361,8 @@
           </div>
           <div class="columns" id="admin-operations" hidden>
             <section class="panel">
+              <h2>Channel connections</h2>
+              <ul id="connector-status" class="hint" aria-live="polite"></ul>
               <h2>Operations staff</h2>
               <div class="table-wrap" role="region" aria-label="Operations staff" tabindex="0">
                 <table>
@@ -285,7 +395,7 @@
                   <p class="hint" id="operations-scope-status">Choose a supervisor to review queue access.</p>
                   <div id="operations-queue-options"></div>
                 </fieldset>
-                <p class="hint">Saving replaces access. Clear every queue to revoke access.</p>
+                <p class="hint">Saving replaces access. Removing a queue also revokes its media permissions.</p>
                 <button type="submit" disabled>Save queue access</button>
               </form>
               <form id="admin-voicemail-grants" class="panel form-stack" method="post">
@@ -294,6 +404,16 @@
                 <label>Queue <select name="queueId" required></select></label>
                 <p id="admin-voicemail-grants-status" class="hint" role="status">Choose a reviewer and a queue.</p>
                 <button type="submit" disabled>Grant access</button>
+              </form>
+              <form id="media-grants" class="panel form-stack" method="post">
+                <h2>Call assistance and surveys</h2>
+                <label>Queue <select name="queue" required></select></label>
+                <label>Permission <select name="mode"><option value="listen">Listen</option><option value="coach">Coach</option><option value="barge">Barge</option><option value="survey">Resolution survey reviewer</option></select></label>
+                <label>Team member <select name="user" required></select></label>
+                <p class="hint">Supervisors need queue access first. Selecting a Quality reviewer enables surveys on the active local voice route and replaces the previous reviewer.</p>
+                <label>Action <select name="action"><option value="grant">Grant</option><option value="revoke">Revoke</option></select></label>
+                <button type="submit">Apply permission</button>
+                <p id="media-grants-status" role="status"></p>
               </form>
             </div>
           </div>
@@ -458,6 +578,16 @@
             <div><h1>My work</h1><p>Manage availability and handle queued synthetic interactions.</p></div>
             <button class="secondary" type="button" id="agent-refresh">Refresh</button>
           </div>
+          <details class="panel">
+            <summary>Check queue position</summary>
+            <form class="form-stack" id="queue-position" method="post">
+              <label>Interaction ID in one of your queues
+                <input id="position-task" autocomplete="off" required maxlength="36" spellcheck="false">
+              </label>
+              <button type="submit">Check current estimate</button>
+              <p id="position-result" role="status" class="hint"></p>
+            </form>
+          </details>
           <div class="agent-grid">
             <section class="panel work-panel" aria-labelledby="work-title">
               <div class="work-heading">
@@ -478,7 +608,35 @@
                 <select id="work-disposition" aria-describedby="work-disposition-notice"><option value="">No disposition</option></select>
               </label>
               <p id="work-disposition-notice" class="hint" role="status" hidden></p>
+              <details id="callback-choices" hidden open>
+                <summary>Call Later options</summary>
+                <fieldset id="callback-inputs" class="form-stack queue-grants">
+                  <legend id="callback-attempt"></legend>
+                  <label>Reason<select id="callback-why" required></select></label>
+                  <label hidden>Other reason<input id="callback-other" maxlength="200" autocomplete="off"></label>
+                  <label hidden>Callback note (optional)<textarea id="callback-note" maxlength="1000" autocomplete="off"></textarea></label>
+                  <label hidden>Call at (local time, optional)<input id="callback-at" type="datetime-local" autocomplete="off"></label>
+                  <p class="hint" id="callback-delay"></p>
+                  <button id="callback-live-later" type="button" hidden>End call and call later</button>
+                </fieldset>
+              </details>
               <div class="actions" id="work-actions"></div>
+              <p id="callback-fault-banner" class="error" role="alert" hidden>Retry after a platform fault. The previous call did not use a customer attempt.</p>
+              <details id="agent-pauses" hidden>
+                <summary>Assigned callback notes</summary>
+                <div class="stack" role="status"></div>
+              </details>
+              <section class="form-stack" id="assigned-tools" hidden aria-label="Interaction tools">
+                <label>Order reference<input id="assigned-reference" maxlength="200" autocomplete="off"></label>
+                <div class="actions">
+                  <button type="button" data-tool="save">Save reference</button>
+                  <button type="button" data-tool="clear">Clear</button>
+                  <button type="button" data-tool="remind">Show reminder</button>
+                  <button type="button" data-tool="read">Reload</button>
+                </div>
+                <p id="assigned-notice" role="status"></p>
+                <p id="assigned-banner" hidden></p>
+              </section>
               <section class="form-stack" id="agent-callback" aria-labelledby="agent-callback-title" hidden>
                 <h3 id="agent-callback-title">Local callback</h3>
                 <p id="agent-callback-status" class="hint" role="status"></p>
@@ -495,6 +653,8 @@
                 <h3 id="agent-voicemail-title">Voicemail recording</h3>
                 <p id="agent-voicemail-status" class="hint" role="status"></p>
                 <button class="secondary" type="button" id="agent-voicemail-open">Open player</button>
+                <button class="secondary" type="button" id="agent-voicemail-return" hidden>Return local voicemail</button>
+                <p id="agent-voicemail-return-status" class="hint" role="status"></p>
                 <audio class="voicemail-player" id="agent-voicemail-audio" aria-label="Voicemail player" controls preload="none" tabindex="0" hidden></audio>
               </section>
               <section id="work-voice-transfer" class="form-stack" aria-labelledby="work-voice-transfer-title" hidden>
@@ -508,6 +668,10 @@
               <div id="work-completion-pending" class="completion-pending" hidden>
                 <p id="work-completion-status" role="status"></p>
                 <button class="secondary" id="work-completion-retry" type="button">Retry completion</button>
+              </div>
+              <div id="work-call-later-pending" class="completion-pending" hidden>
+                <p id="work-call-later-status" role="status"></p>
+                <button class="secondary" id="work-call-later-retry" type="button">Retry Call Later</button>
               </div>
               <section class="chat-panel" id="agent-chat" aria-labelledby="agent-chat-title" hidden>
                 <h3 id="agent-chat-title">Web chat</h3>
@@ -535,6 +699,16 @@
                   <button type="submit">Send local reply</button>
                 </form>
               </section>
+              <section id="agent-email" class="chat-panel" aria-labelledby="agent-email-title" hidden>
+                <h3 id="agent-email-title">Email conversation</h3>
+                <ol id="agent-email-messages" class="chat-messages" tabindex="0" aria-label="Incoming email"></ol>
+                <form id="agent-email-reply-form" class="form-stack" method="post">
+                  <label>Reply to sender<textarea name="text" rows="4" maxlength="16000" required></textarea></label>
+                  <p class="hint">Replies stay in this thread on the local mail server.</p>
+                  <button type="submit">Send reply</button>
+                </form>
+                <p id="agent-email-status" role="status" class="hint"></p>
+              </section>
             </section>
             <section class="panel availability" aria-labelledby="availability-title">
               <h2 id="availability-title">Availability</h2>
@@ -553,6 +727,17 @@
           <p id="supervisor-status" class="hint section-status" role="status" aria-live="polite"></p>
           <p id="supervisor-freshness" class="hint section-status" hidden></p>
           <div class="stack" id="supervisor-data" hidden>
+            <section class="panel stack" id="monitor-panel" hidden>
+              <h2>Live call assistance</h2>
+              <p>Listen hears both sides. Coach speaks to the Agent. Barge speaks to both parties. Local sessions last up to 10 seconds.</p>
+              <div id="monitor-choices"></div>
+              <p id="monitor-message" role="status"></p>
+              <button type="button" id="monitor-stop" hidden>Stop assistance</button>
+            </section>
+            <details class="panel" id="supervisor-pauses">
+              <summary>Deferred callbacks in my queues</summary>
+              <div class="stack" role="status"></div>
+            </details>
             <section class="panel" aria-labelledby="supervisor-queues-heading">
               <h2 id="supervisor-queues-heading">Queues</h2>
               <div class="table-wrap" role="region" aria-labelledby="supervisor-queues-heading" tabindex="0">
@@ -565,6 +750,17 @@
             <section class="panel callback-lifecycle" id="supervisor-callback-lifecycle" aria-labelledby="supervisor-callback-heading" hidden>
               <h2 id="supervisor-callback-heading">Callbacks</h2>
               <label>Queue <select id="supervisor-callback-queue" disabled></select></label>
+              <label>History
+                <select id="supervisor-callback-period">
+                  <option value="1">Last 24 hours</option>
+                  <option value="7">Last 7 days</option>
+                  <option value="31">Last 31 days</option>
+                </select>
+              </label>
+              <label>Through date (UTC, optional)
+                <input id="supervisor-callback-through" type="date" min="0001-02-01" max="9999-12-30">
+              </label>
+              <p class="hint">Leave blank for a rolling window. Current queue counts always use the latest snapshot.</p>
               <p class="hint section-status" data-callback-status role="status"></p>
               <div data-callback-metrics hidden>
                 <h3>Current queue</h3>
@@ -572,14 +768,16 @@
                   <div><span>Waiting</span><strong data-callback-value="waiting"></strong></div>
                   <div><span>Deferred</span><strong data-callback-value="deferredNow"></strong></div>
                 </div>
-                <h3>Last 24 hours</h3>
+                <h3 id="supervisor-callback-range">Last 24 hours</h3>
                 <p class="hint" data-callback-window></p>
                 <div class="report-metrics">
                   <div><span>Deferred</span><strong data-callback-value="deferred"></strong></div>
                   <div><span>Resumed</span><strong data-callback-value="resumed"></strong></div>
                   <div><span>Verified pickups</span><strong data-callback-value="verifiedPickups"></strong></div>
                   <div><span>Verified completions</span><strong data-callback-value="verifiedCompletions"></strong></div>
+                  <div hidden><span>Distinct callbacks</span><strong data-callback-value="distinctSources"></strong></div>
                 </div>
+                <p class="hint">A verified pickup requires a bridge with audio evidence from both sides. Distinct callbacks count each original interaction once across the events above.</p>
                 <p class="hint" data-callback-freshness></p>
               </div>
             </section>
@@ -600,15 +798,19 @@
             <div><h1>Routing report</h1><p>Review interaction volumes, outcomes and measured durations.</p></div>
           </div>
           <form id="report-form" class="panel report-filters" method="post">
-            <label>Start date (UTC, inclusive) <input name="from" type="date" required></label>
-            <label>End date (UTC, exclusive) <input name="to" type="date" required></label>
+            <label>Start date (inclusive) <input name="from" type="date" required></label>
+            <label>End date (exclusive) <input name="to" type="date" required></label>
+            <label>Time zone <input name="zone" required maxlength="80" value="UTC" list="report-zones"></label>
+            <datalist id="report-zones"><option>UTC</option><option>America/New_York</option><option>America/Los_Angeles</option><option>Europe/London</option></datalist>
             <button type="submit">Run report</button>
-            <p class="hint">The report uses midnight UTC boundaries and supports up to 31 days.</p>
+            <p class="hint">Use midnight in the selected time zone, up to 31 calendar days. Times below are UTC.</p>
           </form>
           <p id="report-status" class="hint section-status" role="status" aria-live="polite"></p>
           <div class="stack" id="report-data" hidden>
             <section class="panel" aria-labelledby="report-volume-heading">
               <h2 id="report-volume-heading">Interaction volume</h2>
+              <button id="report-export" type="button">Download fresh summary CSV</button>
+              <p class="hint" id="report-legs"></p>
               <p id="report-window" class="hint"></p>
               <div class="report-metrics">
                 <div><span>Original interactions</span><strong id="report-entered"></strong></div>
@@ -669,7 +871,9 @@
                   <div><span>Resumed</span><strong data-callback-value="resumed"></strong></div>
                   <div><span>Verified pickups</span><strong data-callback-value="verifiedPickups"></strong></div>
                   <div><span>Verified completions</span><strong data-callback-value="verifiedCompletions"></strong></div>
+                  <div hidden><span>Distinct callbacks</span><strong data-callback-value="distinctSources"></strong></div>
                 </div>
+                <p class="hint">A verified pickup requires a bridge with audio evidence from both sides. Distinct callbacks count each original interaction once across the events above.</p>
                 <p class="hint" data-callback-freshness></p>
               </div>
             </section>
@@ -687,6 +891,9 @@
               <p id="quality-review-status" class="hint" role="status"></p>
               <label>Interaction <select name="interactionId" required></select></label>
               <button type="submit" disabled>Open transcript</button>
+              <h2>Call resolution surveys</h2>
+              <p id="survey-status" class="hint" role="status"></p>
+              <ol id="survey-results"></ol>
               <p class="hint">Transcript access is recorded in the audit log.</p>
             </form>
             <div class="stack" id="quality-evidence" hidden>

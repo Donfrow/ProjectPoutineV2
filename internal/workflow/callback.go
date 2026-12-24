@@ -74,6 +74,33 @@ func callbackNodeIssue(node Node, nodes []Node, bookingPreview bool) *Issue {
 		Message: "Connect only Failure to an Enqueue for the same fixed queue."}
 }
 
+// EncodeCallbackVariables enforces the storage boundary even if callers
+// supply richer secure objects than the workflow preview produces.
+func EncodeCallbackVariables(vars map[string]json.RawMessage) ([]byte, error) {
+	if len(vars) > maxVariables {
+		return nil, errAlert
+	}
+	out := make(map[string]json.RawMessage, len(vars))
+	for k, v := range vars {
+		if !writableVariable(k) {
+			return nil, errAlert
+		}
+		if _, ok := primitive(v); ok {
+			out[k] = v
+			continue
+		}
+		var m struct {
+			Kind   string `json:"kind"`
+			Secure bool   `json:"secure"`
+		}
+		if json.Unmarshal(v, &m) != nil || !m.Secure || !identifier.MatchString(m.Kind) {
+			return nil, errAlert
+		}
+		out[k], _ = json.Marshal(m)
+	}
+	return json.Marshal(out)
+}
+
 // The current live runtime accepts primitive values. A trusted caller may
 // identify secure names by kind. Only markers for those names are retained.
 func snapshotCallbackVariables(variables map[string]any, secure map[string]string) map[string]json.RawMessage {

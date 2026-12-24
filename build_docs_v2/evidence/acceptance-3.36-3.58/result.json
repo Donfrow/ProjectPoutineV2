@@ -1,0 +1,241 @@
+{
+  "before": {
+    "deployments": {
+      "count": 7,
+      "sha256": "1436911e52f44d3c3de24654477212fb8b8ffc12f92e60977bd7b14a6ed3d973"
+    },
+    "statefulSets": {
+      "count": 3,
+      "sha256": "47b4db3afdf94e4b6c8d06e32bdf28904d7bfdb6dfd31e74d7f580c3aab57f4b"
+    },
+    "readyPods": 10,
+    "containers": {
+      "count": 42,
+      "sha256": "9e101b6e1a1dfeea5fb0e01783d57d77fe8604feabe2c5868bcaeb18b6843203"
+    },
+    "restarts": 2,
+    "claims": {
+      "count": 226,
+      "sha256": "2db29d856790a6ccc4ba1004b9931ffbba0d10d428592e6db95c4de243fb9ae7"
+    },
+    "otherContainers": {
+      "count": 19,
+      "sha256": "78e2e7d4de26c3d9dcc47d55cf667ca6c2a6fa1aadb0c3fbdc2ddf90d4c853d8"
+    },
+    "voice": {
+      "healthy": true,
+      "enabled": false,
+      "mediaEnabled": false,
+      "observing": false,
+      "pending": 0,
+      "channels": 0
+    }
+  },
+  "preflight": {
+    "backup": "04235147cc7570c388dc109198bbe4c383800e3246a17365497b4b31ffea865a",
+    "migration": "c9f634ff5e9ca3f973957c529a4bb0524f887549da2b8302f3fb6ce609d421ce"
+  },
+  "applied": {
+    "migration": "c9f634ff5e9ca3f973957c529a4bb0524f887549da2b8302f3fb6ce609d421ce",
+    "at": "2026-12-22T18:07:07.637Z"
+  },
+  "passed": [
+    "PASS System and five tenant roles, identity and role isolation",
+    "PASS 3.52 typed rows, normalization, rule and note masking",
+    "PASS 3.54 directory permissions and scoped search",
+    "PASS 3.36 signed-in booking UTC preview",
+    "PASS 3.38 alert validation and invalid schedule refusal, without worker execution",
+    "PASS 3.37 queue position, scoped Supervisor, Agent offer through completion",
+    "PASS 3.45 signed thread, replay, conflict, local delivery and STOP",
+    "PASS 3.44 two completed interactions, queue visits, accepted legs and single-use CSV",
+    "PASS 390px keyboard system /api/tenants and signout",
+    "PASS 390px keyboard agent /api/agent and signout",
+    "PASS 390px keyboard supervisor /api/supervisor and signout",
+    "PASS 390px keyboard reporting /api/reporting and signout",
+    "PASS 390px keyboard quality /api/quality and signout",
+    "PASS 390px keyboard admin /api/admin and signout",
+    "PASS 3.51 six 390px role journeys",
+    "PASS 3.50 workspace removal and stale revision refusal",
+    "PASS 3.50 suspended synthetic tenant and verified session and login denial"
+  ],
+  "final": {
+    "at": "2026-12-22T18:15:20.012Z",
+    "host": {
+      "deployments": {
+        "count": 7,
+        "sha256": "fdc4abd17e01f4e17c4d53d3b7f9416eb25cf98c4c4c88581f76cda526ea4539"
+      },
+      "statefulSets": {
+        "count": 3,
+        "sha256": "47b4db3afdf94e4b6c8d06e32bdf28904d7bfdb6dfd31e74d7f580c3aab57f4b"
+      },
+      "readyPods": 10,
+      "containers": {
+        "count": 42,
+        "sha256": "3ef1ff760dde277fea016d12fdba8f1ab1d8548723c9dcf8a7d126233b039302"
+      },
+      "restarts": 1,
+      "claims": {
+        "count": 226,
+        "sha256": "2db29d856790a6ccc4ba1004b9931ffbba0d10d428592e6db95c4de243fb9ae7"
+      },
+      "otherContainers": {
+        "count": 19,
+        "sha256": "78e2e7d4de26c3d9dcc47d55cf667ca6c2a6fa1aadb0c3fbdc2ddf90d4c853d8"
+      },
+      "voice": {
+        "healthy": true,
+        "enabled": false,
+        "mediaEnabled": false,
+        "observing": false,
+        "pending": 0,
+        "channels": 0
+      }
+    },
+    "endpoints": {
+      "at": "2026-12-22T18:15:14.900Z",
+      "context": "k3d-projectpoutine-v2-dev",
+      "server": "https://127.0.0.1:26472",
+      "namespace": "projectpoutine-v2",
+      "deployments": {
+        "platform-system": {
+          "origin": "https://127.0.0.1:28444",
+          "explicitFeatureNames": [
+            "V2_LIFECYCLE_ENABLED"
+          ],
+          "images": [
+            "docker.io/projectpoutine-v2/platform@sha256:5414fdbac33526ee3160ff6639afc79f9d60c918278e1ae53f92de02cb568dc8"
+          ],
+          "servingPod": "6edfe8b6-9022-45ff-b11e-3904ffa4b7f5",
+          "runningImages": [
+            "docker.io/projectpoutine-v2/platform@sha256:5414fdbac33526ee3160ff6639afc79f9d60c918278e1ae53f92de02cb568dc8"
+          ],
+          "health": 204,
+          "anonymous": {
+            "GET /api/tenants": 401,
+            "POST /api/system/tenants/probe/lifecycle": 401
+          }
+        },
+        "platform-tenant": {
+          "origin": "https://localhost:28443",
+          "explicitFeatureNames": [
+            "V2_LIFECYCLE_ENABLED"
+          ],
+          "images": [
+            "docker.io/projectpoutine-v2/platform@sha256:5414fdbac33526ee3160ff6639afc79f9d60c918278e1ae53f92de02cb568dc8"
+          ],
+          "servingPod": "8c328425-a875-4bc0-8790-bc6a0c115c1d",
+          "runningImages": [
+            "docker.io/projectpoutine-v2/platform@sha256:5414fdbac33526ee3160ff6639afc79f9d60c918278e1ae53f92de02cb568dc8"
+          ],
+          "health": 204,
+          "anonymous": {
+            "GET /api/session": 401,
+            "GET /api/admin": 401,
+            "GET /api/supervisor": 401,
+            "GET /api/agent": 401,
+            "GET /api/reporting": 401,
+            "GET /api/quality": 401,
+            "GET /api/admin/workflows/catalog": 401,
+            "GET /api/admin/sms/bindings": 401,
+            "GET /api/agent/email/probe": 404,
+            "GET /api/quality/voicemails": 401,
+            "GET /api/quality/scorecards": 401,
+            "GET /api/agent/voice/callback/reservation": 401,
+            "POST /api/agent/position": 401,
+            "POST /api/directory/rows": 401,
+            "POST /api/directory/contacts": 401,
+            "POST /api/agent/tools": 404,
+            "POST /api/admin/workflows/preview": 401,
+            "POST /api/reporting/exports": 401,
+            "POST /api/admin/workspaces/probe/remove": 401,
+            "POST /api/agent/email/probe/replies": 404
+          },
+          "jsSHA256": "ac00cc2e2500b735abb9776164042c44c462a6e28bf3ef35ce212c9b4bbcdb77",
+          "markers": [
+            {
+              "milestone": "3.36",
+              "text": "callback_booking_previewed",
+              "present": true
+            },
+            {
+              "milestone": "3.37",
+              "text": "/api/agent/position",
+              "present": true
+            },
+            {
+              "milestone": "3.38",
+              "text": "callbackAlert",
+              "present": true
+            },
+            {
+              "milestone": "3.44",
+              "text": "form.elements.zone.value",
+              "present": true
+            },
+            {
+              "milestone": "3.45",
+              "text": "/api/agent/sms/",
+              "present": true
+            },
+            {
+              "milestone": "3.47",
+              "text": "/api/agent/email/",
+              "present": true
+            },
+            {
+              "milestone": "3.55",
+              "text": "/api/agent/tools",
+              "present": true
+            },
+            {
+              "milestone": "3.57",
+              "text": "Reminder shown.",
+              "present": true
+            }
+          ],
+          "noDirectMarker": [
+            "3.39",
+            "3.40",
+            "3.41",
+            "3.42",
+            "3.43",
+            "3.46",
+            "3.48",
+            "3.49",
+            "3.50",
+            "3.51",
+            "3.52",
+            "3.53",
+            "3.54",
+            "3.56",
+            "3.58"
+          ]
+        }
+      },
+      "catalogPresence": {
+        "v2_identity.position_online": true,
+        "v2_voice.position_due": true,
+        "v2_workflow.alert_rules": true,
+        "v2_voice.callback_requests.booked_for": true,
+        "v2_voice.callback_requests.booking_admitted_at": true,
+        "v2_sms.receipts.thread_root": true,
+        "v2_sms.conflicting_stops": true,
+        "v2_sms.reply_safety": true,
+        "v2_voice.voicemail_assets": true,
+        "v2_history.count_callback_lifecycle": true,
+        "v2_sms.bindings": true,
+        "v2_sms.receipts": true,
+        "v2_identity.lifecycle_deny": true,
+        "v2_identity.lifecycle_events": true,
+        "v2_identity.lifecycle_step": true,
+        "v2_directory.books": true,
+        "v2_directory.data_rows": true,
+        "v2_directory.contacts": true
+      }
+    },
+    "counts": "0|0|0|4|0|0|0",
+    "disabledTenantsWithoutSessions": 3,
+    "archive": "83|1ec9c8ddc2bda81406d046bd8bbff6034ae2759164f68a02a53fbc0480c58d0d"
+  }
+}

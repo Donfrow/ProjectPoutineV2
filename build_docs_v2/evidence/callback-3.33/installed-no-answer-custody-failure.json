@@ -1,0 +1,25 @@
+{
+  "scope": "333dec1609",
+  "classification": "stopped between eligibility and custody transfer",
+  "acceptedAsCustomerNoAnswer": false,
+  "interaction": "ebe82247-05af-4c0d-84fd-84c8db2bf674",
+  "attempt": "ca60efd2-2bae-4d4f-bac8-38b4436449f2",
+  "source": "6d677ee4-d068-4d22-9cfd-db0fec674abb",
+  "originalEnqueuedAt": "2026-12-21T21:46:44.824929Z",
+  "eligibilityIssuedAt": "2026-12-21T21:47:19.326768Z",
+  "recipientAdmitted": false,
+  "receipts": 0,
+  "customerCharges": 0,
+  "platformCharges": 0,
+  "recovery": {
+    "claimStop": "expired",
+    "settledAt": "2026-12-21T21:50:28.835969Z",
+    "revision": 4,
+    "originalRankPreserved": true,
+    "rolesSealed": 10,
+    "receiverLoginsSealed": 12,
+    "routeClosed": true,
+    "proof": "deploy/voice/callback332/recoverpark/closed09.sql"
+  },
+  "fix": "Require both Park and terminal custody subscriptions before ARM. Run the custody peers in recipient proof mode with bridge and pickup disabled."
+}

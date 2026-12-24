@@ -1,0 +1,94 @@
+v2_voice.callback_service_enroll t
+v2_voice.callback_service_recipient f
+legacy fixture reservation passed without dispatch
+count 0
+stored
+v2_voice.private_station_epoch 1
+count 1
+outcome FROM v2_voice.private_station_media stored
+outcome FROM v2_voice.private_station_media stored
+outcome FROM v2_voice.private_station_media stored
+outcome FROM v2_voice.claim_private_station_v2 stored
+v2_voice.observe_private_station t
+count 1
+v2_voice.callback_service_intent t
+v2_voice.callback_service_consume t
+count 1
+v2_voice.observe_private_station f
+v2_voice.observe_private_station t
+v2_voice.observe_private_station f
+count 1
+outcome FROM v2_voice.request_private_end stored
+outcome FROM v2_voice.request_private_end replayed
+count 1
+count 0
+v2_voice.observe_private_station t
+state='callback_active' AND revision=4 FROM v2_routing.interactions WHERE id='53fdfddb-8b8f-4f5b-86d7-ba7cb8ca663d' t
+v2_voice.observe_private_station t
+v2_voice.callback_service_reconcile settled
+count 0
+count 1
+state='callback_completed' AND revision=6 FROM v2_routing.interactions WHERE id='53fdfddb-8b8f-4f5b-86d7-ba7cb8ca663d' t
+count 3
+completed 1
+count 0
+stored
+count 1
+outcome FROM v2_voice.private_station_media stored
+outcome FROM v2_voice.private_station_media stored
+outcome FROM v2_voice.private_station_media stored
+outcome FROM v2_voice.claim_private_station_v2 stored
+v2_voice.observe_private_station t
+count 1
+v2_voice.callback_service_intent t
+v2_voice.callback_service_consume t
+count 1
+v2_voice.observe_private_station f
+v2_voice.observe_private_station t
+v2_voice.observe_private_station f
+count 1
+outcome FROM v2_voice.request_private_end stored
+outcome FROM v2_voice.request_private_end replayed
+count 1
+count 0
+v2_voice.observe_private_station t
+state='callback_active' AND revision=4 FROM v2_routing.interactions WHERE id='79c20cf7-793c-40a1-b4f2-df729a28ce41' t
+v2_voice.observe_private_station t
+v2_voice.callback_service_reconcile settled
+count 0
+count 1
+state='callback_completed' AND revision=6 FROM v2_routing.interactions WHERE id='79c20cf7-793c-40a1-b4f2-df729a28ce41' t
+count 3
+completed 2
+count 0
+stored
+v2_voice.private_station_epoch 2
+count 1
+outcome FROM v2_voice.private_station_media stored
+outcome FROM v2_voice.private_station_media stored
+outcome FROM v2_voice.private_station_media stored
+outcome FROM v2_voice.claim_private_station_v2 stored
+v2_voice.observe_private_station t
+count 1
+v2_voice.callback_service_intent t
+v2_voice.callback_service_consume t
+count 1
+v2_voice.observe_private_station f
+v2_voice.observe_private_station t
+v2_voice.observe_private_station f
+count 1
+outcome FROM v2_voice.request_private_end stored
+outcome FROM v2_voice.request_private_end replayed
+count 1
+count 0
+v2_voice.observe_private_station t
+state='callback_active' AND revision=4 FROM v2_routing.interactions WHERE id='006263db-b570-42e2-86b6-934737f1c7ae' t
+v2_voice.observe_private_station t
+v2_voice.callback_service_reconcile settled
+count 0
+count 1
+state='callback_completed' AND revision=6 FROM v2_routing.interactions WHERE id='006263db-b570-42e2-86b6-934737f1c7ae' t
+count 3
+completed 3
+count 3
+PASS private callback lifecycle

@@ -12,7 +12,19 @@ import (
 	"projectpoutinev2/internal/workflow"
 )
 
+func TestCallbackNextBookingVoicePostgres(t *testing.T) {
+	if os.Getenv("V2_VOICE_TEST_DSN") == "" {
+		t.Setenv("V2_VOICE_TEST_DSN", os.Getenv("V2_CALLBACK_OFFER_TEST_DSN"))
+	}
+	runQueueCallbackPostgres(t, []string{"booked", "past booking", "confirmed"})
+}
+
 func TestQueueCallbackPostgres(t *testing.T) {
+	runQueueCallbackPostgres(t, []string{"confirmed", "invalid", "early hangup", "dormant capacity", "replay at capacity",
+		"native end without release claim", "retired observation", "retrograde terminal", "disabled current observation"})
+}
+
+func runQueueCallbackPostgres(t *testing.T, scenarios []string) {
 	dsn := os.Getenv("V2_VOICE_TEST_DSN")
 	if dsn == "" {
 		t.Skip("requires the isolated V2 database and a disabled voice route")
@@ -23,8 +35,7 @@ func TestQueueCallbackPostgres(t *testing.T) {
 	}
 	defer db.Close()
 
-	for _, scenario := range []string{"confirmed", "invalid", "early hangup", "dormant capacity", "replay at capacity",
-		"native end without release claim", "retired observation", "retrograde terminal", "disabled current observation"} {
+	for _, scenario := range scenarios {
 		t.Run(scenario, func(t *testing.T) {
 			f := newSettlementFixture(t, db, 5*time.Second)
 			f.exec(`UPDATE v2_voice.calls SET interaction_id=NULL WHERE tenant_id=$1 AND id=$2`, f.b.tenant, f.call)
@@ -32,12 +43,23 @@ func TestQueueCallbackPostgres(t *testing.T) {
 			f.exec(`DELETE FROM v2_voice.media_attempts WHERE tenant_id=$1 AND call_id=$2`, f.b.tenant, f.call)
 			f.exec(`DELETE FROM v2_routing.interactions WHERE tenant_id=$1 AND id=$2`, f.b.tenant, f.interaction)
 			target, _ := json.Marshal(map[string]string{"queueId": f.b.queue})
-			pinWorkflowFixture(t, f, workflow.Graph{Revision: "1", Channel: "voice", Role: "standard", Nodes: []workflow.Node{
+			graph := workflow.Graph{Revision: "1", Channel: "voice", Role: "standard", Nodes: []workflow.Node{
 				{ID: "start", Kind: "start", Exits: map[string]string{"next": "menu"}},
 				{ID: "menu", Kind: "menu", Config: json.RawMessage(`{"digit":"1"}`), Exits: map[string]string{"digit:1": "return", "noInput": "wait", "error": "wait"}},
 				{ID: "return", Kind: "callback", Config: target, Exits: map[string]string{"failure": "wait"}},
 				{ID: "wait", Kind: "enqueue", Config: target},
-			}}, true)
+			}}
+			booking := f.clock().Add(time.Hour)
+			if scenario == "booked" || scenario == "past booking" {
+				if scenario == "past booking" {
+					booking = booking.Add(-2 * time.Hour)
+				}
+				graph.Nodes[0].Exits["next"] = "set"
+				graph.Nodes[2].Config, _ = json.Marshal(map[string]string{"queueId": f.b.queue, "callAtVariable": "callTime"})
+				value, _ := json.Marshal(map[string]string{"variable": "callTime", "value": booking.UTC().Format(time.RFC3339Nano)})
+				graph.Nodes = append(graph.Nodes, workflow.Node{ID: "set", Kind: "setVariable", Config: value, Exits: map[string]string{"next": "menu"}})
+			}
+			pinWorkflowFixture(t, f, graph, true)
 			f.exec(`UPDATE v2_voice.workflow_bindings SET callback_enabled=true WHERE tenant_id=$1 AND binding=$2`, f.b.tenant, f.b.id)
 			if scenario == "dormant capacity" || scenario == "replay at capacity" {
 				count := 1000
@@ -88,7 +110,7 @@ func TestQueueCallbackPostgres(t *testing.T) {
 			} else if scenario == "invalid" {
 				fact("workflow_effect", "invalid", f.caller, "accepted", f.clock())
 				f.advance()
-			} else if scenario == "dormant capacity" {
+			} else if scenario == "dormant capacity" || scenario == "past booking" {
 				fact("workflow_effect", "chosen", f.caller, "accepted", f.clock())
 				f.advance()
 			} else {
@@ -151,6 +173,11 @@ func TestQueueCallbackPostgres(t *testing.T) {
 			f.scan(`SELECT count(*) FROM v2_routing.interactions WHERE tenant_id=$1 AND work_kind='callback' AND state='callback_waiting'
 				AND callback_source_id=$2 AND enqueued_at=$3`, []any{f.b.tenant, source, queuedAt}, &callbacks)
 			if converted {
+				var due sql.NullTime
+				f.scan(`SELECT booked_for FROM v2_voice.callback_requests WHERE tenant_id=$1 AND id=$2`, []any{f.b.tenant, operation}, &due)
+				if due.Valid != (scenario == "booked") || (due.Valid && !due.Time.Equal(booking)) {
+					t.Fatalf("wrong booked instant %v", due)
+				}
 				if sourceState != "callback_converted" || attached.Valid || requests != 1 || callbacks != 1 {
 					t.Fatalf("conversion state %s attachment %v requests %d callbacks %d", sourceState, attached, requests, callbacks)
 				}
@@ -182,7 +209,7 @@ func TestQueueCallbackPostgres(t *testing.T) {
 					}
 				}
 			} else if requests != 0 || callbacks != 0 ||
-				((scenario == "invalid" || scenario == "dormant capacity") && (sourceState != "pending" || attached.String != source)) ||
+				((scenario == "invalid" || scenario == "dormant capacity" || scenario == "past booking") && (sourceState != "pending" || attached.String != source)) ||
 				(scenario == "early hangup" && (sourceState != "abandoned" || attached.Valid)) {
 				t.Fatalf("non-conversion state %s attachment %v requests %d callbacks %d", sourceState, attached, requests, callbacks)
 			}

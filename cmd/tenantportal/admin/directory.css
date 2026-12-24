@@ -1,0 +1,38 @@
+.dir-page { min-width:0; overflow-wrap:anywhere; }
+.dir-page :is(button,input,select) { min-height:2.45rem; font-size:.9rem; }
+.dir-row,.dir-actions { display:flex; align-items:center; gap:.5rem; flex-wrap:wrap; }
+.dir-row { justify-content:space-between; }
+.dir-filters { display:grid; grid-template-columns:minmax(0,1.5fr) repeat(3,minmax(0,1fr)); gap:.6rem; }
+.dir-columns { display:grid; grid-template-columns:minmax(0,1.25fr) minmax(18rem,1fr); align-items:start; gap:.9rem; }
+.dir-list,.dir-stack,.dir-detail { display:grid; grid-template-columns:minmax(0,1fr); gap:.7rem; }
+.dir-page .dir-list { padding:.75rem; }
+.dir-list .dir-row { padding:0 .35rem; }
+.dir-list .dir-row button { padding:.3rem .55rem; min-height:2rem; font-size:.8rem; }
+.dir-rows { display:grid; grid-template-columns:minmax(0,1fr); gap:.2rem; }
+.dir-page button.dir-select {
+  width:100%; display:grid; grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);
+  align-items:center; gap:.5rem; text-align:left; padding:.7rem .65rem;
+  background:#fff; color:#182f46; border:1px solid transparent; border-bottom-color:#e4eaf0;
+}
+.dir-page .dir-select:hover { background:#f4f8fc; }
+.dir-page .dir-select[aria-pressed=true] { border-color:#90cfc3; box-shadow:inset 3px 0 #08736e; background:#effaf8; }
+.dir-select > span:last-child { text-align:right; }
+.dir-select small { display:block; font-weight:450; color:#4d637b; font-size:.78rem; margin-top:.2rem; }
+.dir-badge { display:inline-block; font-size:.75rem; font-weight:650; color:#28436a; background:#edf2fa; border-radius:1rem; padding:.15rem .55rem; }
+.dir-info { margin:0; display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.5fr); gap:.6rem; padding-block:.85rem; border-block:1px solid #e4eaf0; font-size:.9rem; }
+.dir-info dt { color:#546682; }
+.dir-info dd { margin:0; font-weight:600; }
+.dir-warning { padding:.75rem; font-size:.86rem; color:#764512; background:#fff7e6; border:1px solid #f2dcaf; border-radius:.55rem; }
+.dir-warning > *+* { margin-top:.5rem; }
+.dir-detail h2 { scroll-margin-top:1.5rem; }
+.dir-stack:empty { display:none; }
+@media (max-width:1080px) {
+  .dir-columns { grid-template-columns:minmax(0,1fr); }
+  .dir-filters { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .dir-rows { max-height:19rem; overflow:auto; padding:.18rem; }
+}
+@media (max-width:470px) {
+  .dir-filters { grid-template-columns:minmax(0,1fr); }
+  .dir-page button.dir-select { grid-template-columns:minmax(0,1fr); gap:.25rem; }
+  .dir-select > span:last-child { display:flex; gap:.5rem; align-items:center; flex-wrap:wrap; text-align:left; }
+}

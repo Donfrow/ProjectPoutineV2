@@ -300,11 +300,22 @@ func (s *deliverySpool) observe(event observationEvent, now time.Time) error {
 	record := *next.Active
 	record.Kind, record.Core, record.Leg, record.At = event.Kind, event.CoreID, event.LegID, event.At
 	record.Peer, record.TokenDigest = event.PeerID, event.TokenDigest
+	record.ReturnIdentity = event.ReturnIdentity
 	if connected.command.Transfer != "" {
 		record.Kind, record.Transfer = "transfer_bridged", connected.command.Transfer
 	}
 	if event.Kind == "hangup" {
 		record.Kind, record.Reason = "end", event.EndReason
+		if event.Survey != "" {
+			for _, end := range next.EndDispatches {
+				c := end.Command
+				if c.Survey && c.Observation == record.Observation && c.Core == record.Core &&
+					c.Caller == record.Leg && !record.At.Before(end.At) {
+					record.Survey = event.Survey
+					break
+				}
+			}
+		}
 	}
 	for _, pending := range next.Pending {
 		if pending.ID() == record.ID() {

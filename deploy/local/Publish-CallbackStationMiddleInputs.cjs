@@ -30,9 +30,30 @@ function requireExact(valid, message) {
 }
 
 function checkedMiddlePod(pods, expectedUID, rolloutScope) {
-    const name = publisherPod(pods, expectedUID, rolloutScope);
+    const noAnswer = require('./Callback333NoAnswerProfile.cjs').profileFor('rollout', rolloutScope);
+    const ringing = noAnswer && noAnswer.podUID === expectedUID;
+    let name;
+    if (ringing) {
+        const current = pods.items?.filter(item => !item.metadata.deletionTimestamp);
+        const pod = current?.[0];
+        requireExact(current?.length === 1 && pod.metadata.uid === expectedUID && pod.metadata.name === noAnswer.pod &&
+            /^voice-switch-[a-z0-9]+-[a-z0-9]+$/.test(noAnswer.pod) && pod.metadata.namespace === namespace &&
+            pod.metadata.labels?.['projectpoutine.version'] === 'v2' && pod.metadata.labels?.['app.kubernetes.io/name'] === 'voice-switch' &&
+            pod.metadata.annotations?.['projectpoutine.station-physical-rollout'] === rolloutScope &&
+            pod.metadata.annotations?.['projectpoutine.station-no-answer-candidate'] === noAnswer.candidateScope &&
+            pod.metadata.ownerReferences?.some(owner => owner.controller && owner.kind === 'ReplicaSet' && owner.uid === noAnswer.replicaSetUID) &&
+            pod.spec.nodeName === `${context}-server-0` && pod.spec.automountServiceAccountToken === false &&
+            pod.spec.enableServiceLinks === false && !pod.spec.hostNetwork && !pod.spec.hostPID && !pod.spec.hostIPC &&
+            !pod.spec.shareProcessNamespace && pod.spec.securityContext?.fsGroup === 65532 && pod.spec.containers.length === 27 &&
+            /^docker\.io\/projectpoutine-v2\/voice@sha256:[a-f0-9]{64}$/.test(noAnswer.image),
+        'The no-answer middle publisher is outside the exact installed boundary.');
+        name = pod.metadata.name;
+    } else name = publisherPod(pods, expectedUID, rolloutScope);
     const pod = pods.items.find(item => item.metadata.name === name && item.metadata.uid === expectedUID && !item.metadata.deletionTimestamp);
-    const image = pod.spec.containers[0].image === diagnosticImages.voice ? diagnosticImages.voice : baselineImage;
+    const manual = [diagnosticImages.manual333, diagnosticImages.manual333Retry, diagnosticImages.manual333Next]
+        .find(profile => profile.rollout === rolloutScope);
+    const image = ringing ? noAnswer.image : manual ? manual.voice :
+        pod.spec.containers[0].image === diagnosticImages.voice ? diagnosticImages.voice : baselineImage;
     const actors = pod.spec.containers.filter(item => item.name === prebridgePublisher);
     const states = pod.status.containerStatuses.filter(item => item.name === prebridgePublisher);
     const actor = actors[0];
@@ -201,7 +222,7 @@ async function readMiddlePublisher(voicePod, rolloutScope) {
     return checkedMiddlePod(JSON.parse(pods), voicePod, rolloutScope);
 }
 
-function boundMiddlePublisher(prepared, pod, warmCustody, warmClaim) {
+function boundMiddlePublisher(prepared, pod, warmCustody, warmClaim, noAnswer = false) {
     const publish = async (stage, wire, cutoff, start) => {
         const input = middleInputScript(stage, wire, cutoff);
         const remaining = Math.min(cutoff - Date.now(), Math.floor(cutoff - start.wall - (performance.now() - start.monotonic)));
@@ -227,7 +248,7 @@ function boundMiddlePublisher(prepared, pod, warmCustody, warmClaim) {
         async prepareClaim() {
             requireExact(warmClaim && !claimPublishers.size && !stopped && !claimed, 'The original claim publisher can prepare only once.');
             try {
-                for (const stage of ['admission', 'bridge']) claimPublishers.set(stage, prepareMiddleLane(pod, prepared, stage));
+                for (const stage of noAnswer ? ['admission'] : ['admission', 'bridge']) claimPublishers.set(stage, prepareMiddleLane(pod, prepared, stage));
                 await Promise.all(Array.from(claimPublishers.values(), actor => actor.ready));
                 requireExact(!stopped, 'The original claim publisher stopped during preparation.');
                 claimPrepared = true;
@@ -249,11 +270,11 @@ function boundMiddlePublisher(prepared, pod, warmCustody, warmClaim) {
             const start = { wall: Date.now(), monotonic: performance.now() };
             const { admission, bridge, cutoff } = buildClaimInputs(prepared, input, start.wall);
             claimed = true;
-            const results = await Promise.allSettled(Object.entries({ admission, bridge }).map(([stage, wire]) =>
+            const results = await Promise.allSettled(Object.entries(noAnswer ? { admission } : { admission, bridge }).map(([stage, wire]) =>
                 warmClaim ? claimPublishers.get(stage).release(wire, cutoff) : publish(stage, wire, cutoff, start)));
             for (const result of results) if (result.status === 'rejected') throw result.reason;
             readinessCutoff = cutoff;
-            return { admission: results[0].value, bridge: results[1].value };
+            return noAnswer ? { admission: results[0].value } : { admission: results[0].value, bridge: results[1].value };
         },
         parkDigest(parkBundle) { return readParkBundle(prepared, parkBundle).digest; },
         async publishCustody(input) {
@@ -274,20 +295,27 @@ async function preflightMiddlePublisher(voicePod, rolloutScope, warmCustody = fa
         pod,
         async bind(input) {
             const prepared = prepareMiddleInputs(input);
-            const exactWarmClaim = (diagnosticImages.fifteenthReplacement === '332dec13fb' &&
+            const candidate = require('./Callback333NoAnswerProfile.cjs').profileFor('rollout', rolloutScope);
+            const noAnswer = Boolean(candidate) &&
+                candidate.podUID === voicePod && candidate.tenant === prepared.custody.tenant && candidate.runtime === prepared.custody.runtime &&
+                candidate.acceptanceVoiceCore === prepared.custody.core && candidate.queue === prepared.queue && candidate.binding === prepared.binding;
+            const exactWarmClaim = noAnswer || [diagnosticImages.manual333, diagnosticImages.manual333Retry, diagnosticImages.manual333Next].some(profile =>
+                profile.rollout === rolloutScope && profile.tenant === prepared.custody.tenant) ||
+                (diagnosticImages.fifteenthReplacement === '332dec13fb' &&
                 prepared.custody.tenant === diagnosticImages.fifteenthTenant) ||
                 (diagnosticImages.sixteenthReplacement === '332dec13fc' && prepared.custody.tenant === diagnosticImages.sixteenthTenant) ||
                 (diagnosticImages.seventeenthReplacement === '332dec13fd' && prepared.custody.tenant === diagnosticImages.seventeenthTenant) ||
                 (diagnosticImages.eighteenthReplacement === '332dec13fe' && prepared.custody.tenant === diagnosticImages.eighteenthTenant) ||
                 (diagnosticImages.nineteenthReplacement === '332dec13ff' && prepared.custody.tenant === diagnosticImages.nineteenthTenant);
-            requireExact(prepared.voicePod === voicePod && input.rolloutScope === rolloutScope && warmClaim === exactWarmClaim,
+            requireExact(prepared.voicePod === voicePod && input.rolloutScope === rolloutScope && warmClaim === exactWarmClaim &&
+                (candidate?.rollout !== rolloutScope || noAnswer),
                 'The Station middle publication target differs from its preflight.');
             const remaining = Date.parse(prepared.custody.deadline) - Date.now();
             requireExact(remaining > 0, 'The original Station middle publication cutoff elapsed.');
             const identity = await command(['--request-timeout=3s', 'get', 'pod', pod, '-o',
                 'jsonpath={.metadata.uid}|{.metadata.deletionTimestamp}'], Math.min(remaining, 3500));
             requireExact(identity === `${voicePod}|`, 'The original Station middle publisher Pod is no longer current.');
-            return boundMiddlePublisher(prepared, pod, warmCustody, warmClaim);
+            return boundMiddlePublisher(prepared, pod, warmCustody, warmClaim, noAnswer);
         },
     };
 }

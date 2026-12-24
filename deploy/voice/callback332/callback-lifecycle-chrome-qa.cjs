@@ -1,7 +1,8 @@
 const assert = require("node:assert/strict");
 const { spawn } = require("node:child_process");
 const { createHash, X509Certificate } = require("node:crypto");
-const { mkdtempSync, readFileSync, realpathSync, rmSync } = require("node:fs");
+const { mkdtempSync, readFileSync, realpathSync } = require("node:fs");
+const { rm } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 const { dirname, isAbsolute, join } = require("node:path");
 const { connect } = require("node:tls");
@@ -13,9 +14,11 @@ const controlPath = "/qa/callback-lifecycle/control";
 const testPassword = "Disposable callback lifecycle reporting login";
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const metricFields = ["waiting", "deferredNow", "deferred", "resumed", "verifiedPickups", "verifiedCompletions"];
+const physical = process.env.V2_CALLBACK334_CLONE === "1";
+if (physical) metricFields.push("distinctSources");
 const keys = { Tab: 9, Space: 32, ArrowDown: 40, ArrowUp: 38 };
 
-function requestOrigin(rawURL) {
+function requestOrigin(rawURL, origin) {
   let url;
   try { url = new URL(rawURL); }
   catch { return { scope: "denied", scheme: "invalid", origin: null }; }
@@ -53,9 +56,9 @@ function readFixture(path) {
   return fixture;
 }
 
-function verifyFixturePin(pin) {
+function verifyFixturePin(pin, port = 29343) {
   return new Promise((resolve, reject) => {
-    const socket = connect({ host: "127.0.0.1", port: 29343, servername: "localhost", rejectUnauthorized: false });
+    const socket = connect({ host: "127.0.0.1", port, servername: "localhost", rejectUnauthorized: false });
     socket.setTimeout(3000, () => socket.destroy(new Error("Lifecycle fixture TLS pin check timed out")));
     socket.once("error", reject);
     socket.once("secureConnect", () => {
@@ -74,6 +77,8 @@ function verifyFixturePin(pin) {
 }
 
 async function openChrome(fixture, role) {
+  const origin = fixture.url;
+  assert.ok(["https://localhost:29343", "https://localhost:28443"].includes(origin));
   const parent = realpathSync(tmpdir());
   const prefix = join(parent, "poutine-v2-callback-lifecycle-");
   const directory = mkdtempSync(prefix);
@@ -93,7 +98,7 @@ async function openChrome(fixture, role) {
   const network = new Map();
   const observedOrigins = new Map();
   const recordOrigin = url => {
-    const observed = requestOrigin(url);
+    const observed = requestOrigin(url, origin);
     observedOrigins.set(JSON.stringify(observed), observed);
   };
   const send = (method, params = {}) => new Promise((resolve, reject) => {
@@ -107,17 +112,21 @@ async function openChrome(fixture, role) {
   });
   const close = async () => {
     if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ id: ++next, method: "Browser.close" }));
-    await pause(200);
+    // Chrome must finish flushing its profile before Windows releases file locks.
+    const running = () => child.pid && child.exitCode === null && child.signalCode === null;
+    for (let i = 0; running() && i < 60; i++) await pause(50);
     socket?.close();
     for (const { reject, timer } of pending.values()) {
       clearTimeout(timer);
       reject(new Error("Lifecycle Chrome closed"));
     }
     pending.clear();
-    if (child.exitCode === null && child.signalCode === null) child.kill();
+    if (running()) child.kill();
+    for (let i = 0; running() && i < 40; i++) await pause(50);
+    assert.ok(!running(), "Lifecycle Chrome still owns its profile");
     const resolved = realpathSync(directory);
     assert.ok(dirname(resolved) === parent && resolved.startsWith(prefix) && resolved.length > prefix.length);
-    rmSync(resolved, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    await rm(resolved, { recursive: true, force: true, maxRetries: 8, retryDelay: 200 });
   };
   try {
     const port = await until(() => {
@@ -189,7 +198,7 @@ async function openChrome(fixture, role) {
     assert.ok(!navigation.errorText, `${role} browser reached the pinned fixture`);
     await until(() => evaluate(`Boolean(typeof busy === "boolean" && !busy && document.querySelector("#tenant-login")?.getClientRects().length)`),
       `${role} initialized tenant sign-in form`);
-    const credentials = { tenant: fixture.tenant, email: fixture[`${role}Email`], password: testPassword };
+    const credentials = { tenant: fixture.tenant, email: fixture[`${role}Email`], password: fixture[`${role}Password`] ?? testPassword };
     assert.ok(await evaluate(`(() => {
       const form = document.getElementById("tenant-login");
       for (const [field, value] of Object.entries(${JSON.stringify(credentials)})) form.elements.namedItem(field).value = value;
@@ -206,7 +215,7 @@ async function openChrome(fixture, role) {
     assert.equal(signedIn.data?.role, role);
     assert.equal(signedIn.data?.tenantSlug, fixture.tenant);
     assert.equal(signedIn.data?.email, fixture[`${role}Email`]);
-    return { close, evaluate, key, tabTo, api, sameCookie, network, observedOrigins, role };
+    return { close, evaluate, key, tabTo, api, sameCookie, network, observedOrigins, role, origin };
   } catch (error) {
     const paths = new Set(["/", "/assets/app.js", "/api/login", "/api/session", "/api/reporting", "/api/supervisor"]);
     const stages = [...network.values()].flatMap(trace => {
@@ -223,6 +232,10 @@ async function openChrome(fixture, role) {
         hasWorkspace: present(page), workspaceVisible: visible(page) };
     })()`).catch(() => undefined);
     console.error(`${role} startup ${JSON.stringify({ requests: stages, selectors })}`);
+    if (origin === "https://localhost:28443" && evaluate) {
+      await evaluate('fetch("/api/logout",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"}).then(r=>r.status)')
+        .catch(() => console.error(role + " could not sign out after startup failure"));
+    }
     await close();
     throw error;
   }
@@ -257,8 +270,8 @@ function panel(browser, role) {
       values: Object.fromEntries([...section.querySelectorAll("[data-callback-value]")].map(element => [element.dataset.callbackValue, element.textContent])),
       width: innerWidth,
       scrollWidth: document.documentElement.scrollWidth,
-      queue: section.querySelector("select").value,
-      options: [...section.querySelectorAll("option")].filter(option => option.value).map(option => option.value),
+      queue: section.querySelector('select[id$="-callback-queue"]').value,
+      options: [...section.querySelectorAll('select[id$="-callback-queue"] option')].filter(option => option.value).map(option => option.value),
       text: section.innerText,
     };
   })()`);
@@ -272,7 +285,7 @@ function assertNarrow(view) {
 function metricsRequests(browser, role, queue) {
   return [...browser.network.values()].filter(trace => {
     const url = new URL(trace.url);
-    return trace.method === "GET" && url.origin === origin && url.pathname === `/api/${role}/callbacks` && url.searchParams.get("queueId") === queue;
+    return trace.method === "GET" && url.origin === browser.origin && url.pathname === `/api/${role}/callbacks` && url.searchParams.get("queueId") === queue;
   });
 }
 
@@ -280,7 +293,8 @@ async function waitForPanel(browser, role, queue, zero) {
   return until(async () => {
     const view = await panel(browser, role);
     if (!view.visible || !view.metricsVisible || view.queue !== queue || !metricFields.every(field => /^\d+$/.test(view.values[field]))) return null;
-    return metricFields.every(field => view.values[field] === (!zero && field === "waiting" ? "1" : "0")) && view;
+    const ones = physical ? ["verifiedPickups", "verifiedCompletions", "distinctSources"] : ["waiting"];
+    return metricFields.every(field => view.values[field] === (!zero && ones.includes(field) ? "1" : "0")) && view;
   }, `${role} ${zero ? "empty" : "original"} queue metrics`);
 }
 
@@ -298,13 +312,31 @@ async function main() {
     const supervisorCookie = await supervisor.sameCookie();
     assert.ok(reportingCookie && supervisorCookie && reportingCookie !== supervisorCookie, "Both normal signed-in cookies are distinct");
     await until(async () => (await panel(reporting, "reporting")).options.includes(fixture.originalQueue), "Reporting queue choices");
+    if (physical) {
+      await supervisor.tabTo("#supervisor-callback-period");
+      await supervisor.key("ArrowDown");
+      await supervisor.key("ArrowDown");
+      await supervisor.evaluate(`(() => {
+        const through = document.querySelector("#supervisor-callback-through");
+        through.value = "2026-12-14";
+        through.dispatchEvent(new Event("change"));
+      })()`);
+      await reporting.evaluate(`(() => {
+        const form = document.querySelector("#report-form");
+        form.elements.from.value = "2026-12-14";
+        form.elements.to.value = "2026-12-15";
+      })()`);
+      await reporting.tabTo('#report-form button[type="submit"]');
+      await reporting.key("Space");
+      await until(() => reporting.evaluate('!busy && !document.querySelector("#reporting-callback-queue").disabled && document.querySelector("#reporting-callback-queue").getClientRects().length'), "Extended range");
+    }
     await chooseQueue(reporting, "reporting", fixture.originalQueue);
     const original = await waitForPanel(reporting, "reporting", fixture.originalQueue, false);
     const permitted = await waitForPanel(supervisor, "supervisor", fixture.originalQueue, false);
     assertNarrow(original);
     assertNarrow(permitted);
     assert.match(original.text, /Selected date range/);
-    assert.match(permitted.text, /Last 24 hours/);
+    assert.match(permitted.text, physical ? /Selected date range/ : /Last 24 hours/);
     for (const view of [original, permitted]) {
       assert.match(view.text, /Current queue/);
       assert.match(view.text, /UTC/);
@@ -374,7 +406,8 @@ async function main() {
   console.log(`CALLBACK_LIFECYCLE_CHROME_VERIFIED ${fixture.nonce}`);
 }
 
-main().catch(error => {
+module.exports = { openChrome, verifyFixturePin, chooseQueue, panel, assertNarrow, metricsRequests, until };
+if (require.main === module) main().catch(error => {
   console.error(error.message);
   process.exitCode = 1;
 });

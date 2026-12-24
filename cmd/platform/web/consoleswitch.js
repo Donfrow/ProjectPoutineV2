@@ -30,9 +30,16 @@ window.consoleSwitchPanel = async function (container, tenantID, ui) {
     refresh.disabled = queue.disabled = true;
     try {
       const data = await ui.api(path, input);
+      if (data.status === "offline") {
+        status.textContent = "Optional switch verification is offline or not installed.";
+        revisions.textContent = "";
+        queue.hidden = true;
+        queue.onclick = null;
+        return;
+      }
       const messages = {
         idle: "No test has run.",
-        queued: "Waiting for the local verification worker.",
+        queued: "Waiting for the verification worker.",
         testing: "Checking FreeSWITCH reload and readback.",
         superseded: "The selected configuration changed. Start a new test.",
         failed: "Verification failed. Check the worker and retry.",

@@ -40,6 +40,20 @@ func (app *application) consoleSwitch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
+	// Only the optional development installation creates this heartbeat.
+	var installed, online bool
+	err = tx.QueryRowContext(ctx, "SELECT to_regclass('v2_identity.console_verifier') IS NOT NULL").Scan(&installed)
+	if err == nil && installed {
+		err = tx.QueryRowContext(ctx, "SELECT EXISTS (SELECT FROM v2_identity.console_verifier WHERE seen > now() - interval '90 seconds')").Scan(&online)
+	}
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	if !online {
+		switchUnavailable(w, mutating)
+		return
+	}
 	if mutating {
 		if _, err = tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1::text,963634))", t); err != nil {
 			writeError(w, err)
@@ -95,4 +109,12 @@ func (app *application) consoleSwitch(w http.ResponseWriter, r *http.Request) {
 		when = verified.Time.UTC().Format(time.RFC3339)
 	}
 	write(w, 200, map[string]any{"digest": digest, "desired": desired, "attempt": attempt, "applied": applied, "status": status, "verified": when, "resources": count, "available": active && !running && !pending})
+}
+
+func switchUnavailable(w http.ResponseWriter, mutating bool) {
+	if mutating {
+		write(w, http.StatusServiceUnavailable, map[string]string{"error": "Optional switch verification is offline."})
+		return
+	}
+	write(w, http.StatusOK, map[string]any{"status": "offline", "available": false})
 }

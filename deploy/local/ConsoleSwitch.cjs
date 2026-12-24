@@ -6,12 +6,6 @@ const {readFileSync} = require('node:fs');
 const {resolve} = require('node:path');
 const assert = require('node:assert/strict');
 const root=resolve(__dirname,'../..');
-const image='projectpoutine-v2/voice:ppv2-333-reviewed-base';
-const run=(cmd,args,input,timeout=30000)=>execFileSync(cmd,args,{input,timeout,windowsHide:true,encoding:'utf8',maxBuffer:4194304,stdio:['pipe','pipe','pipe']}).trim();
-function db(sql) {
- return run('kubectl',['--kubeconfig',resolve(root,'bin/projectpoutine-v2/kubeconfig.yaml'),'--context','k3d-projectpoutine-v2-dev','-n','projectpoutine-v2','exec','-i','postgres-0','--','psql','-XqAt','-U','v2_bootstrap','-d','poutine_v2','-v','ON_ERROR_STOP=1'],
- 'BEGIN; SET LOCAL ROLE v2_operator; SET LOCAL statement_timeout=\'8s\'; '+sql+'; COMMIT;');
-}
 // Compile the dial-plan grammar, never caller-provided regular expressions.
 function expression(pattern) {
  assert.ok(typeof pattern==='string'&&pattern.length<=96);
@@ -91,10 +85,11 @@ function verify(resources,digest,tenant,probes=[]) {
  const password=randomBytes(32).toString('hex');
  const xml=config(resources,digest,password,tenant);
  const entry=[
- 'set -eu','umask 077','cd /tmp','mkdir conf db log run temp cache storage recordings',
- 'cat >conf/freeswitch.xml', 
+ 'set -eu','umask 077','export HOME=$(mktemp -d); cd "$HOME"',
+ 'trap \'if [ -n "${pid:-}" ]; then kill -KILL "$pid" 2>/dev/null || true; wait "$pid" || true; fi; rm -rf "$HOME"\' EXIT', 'trap "exit 1" TERM','mkdir conf db log run temp cache storage recordings',
+ 'cat >conf/freeswitch.xml',
  "printf '[fixture]\\nhost => 127.0.0.1\\nport => 8021\\npassword => "+password+"\\n' >.fs_cli_conf",
- '/opt/freeswitch/bin/freeswitch -nf -nc -nonat -nonatmap -base /tmp -conf /tmp/conf -mod /opt/freeswitch/mod -log /tmp/log -run /tmp/run -db /tmp/db -temp /tmp/temp -cache /tmp/cache -storage /tmp/storage -recordings /tmp/recordings >log/fs.log 2>&1 &',
+ '/opt/freeswitch/bin/freeswitch -nf -nc -nonat -nonatmap -base "$HOME" -conf "$HOME"/conf -mod /opt/freeswitch/mod -log "$HOME"/log -run "$HOME"/run -db "$HOME"/db -temp "$HOME"/temp -cache "$HOME"/cache -storage "$HOME"/storage -recordings "$HOME"/recordings >log/fs.log 2>&1 & pid=$!',
  'cli(){ /opt/freeswitch/bin/fs_cli -n -x "$1" fixture </dev/null; }',
  'for i in $(seq 1 12); do if cli "sofia status" 2>/dev/null | grep -q RUNNING; then break; fi; sleep 1; done',
  'cli "sofia status" | grep RUNNING',
@@ -107,7 +102,8 @@ function verify(resources,digest,tenant,probes=[]) {
   return "printf 'probe-"+i+":'; cli 'regex "+digits+"|"+expression(pattern)+"'; echo";
  })
  ].join('\n');
- const output=run('docker',['--context','desktop-linux','run','-i','--rm','--pull=never','--network','none','--user','65532:65532','--cap-drop=ALL','--security-opt=no-new-privileges','--read-only','--tmpfs','/tmp:rw,nosuid,nodev,noexec,size=64m,mode=1777','--memory','256m','--pids-limit','128','--cpus','1','-e','HOME=/tmp','--entrypoint','/usr/bin/timeout',image,'22','/bin/sh','-ec',entry],xml);
+ assert.doesNotMatch(xml,/signalwire/i);
+ const output=execFileSync('/usr/bin/timeout',['-k','2','22','/bin/sh','-ec',entry],{input:xml,encoding:'utf8',maxBuffer:4194304,stdio:'pipe'});
  assert.ok(output.includes('revision-'+digest),'Missing dialplan revision');
  probes.forEach(({expected},i)=>{
   const result=output.split('probe-'+i+':')[1]?.trim().split(/\s+/)[0];
@@ -129,43 +125,6 @@ function verify(resources,digest,tenant,probes=[]) {
   assert.deepEqual([...context.matchAll(/expression="([^"]+)"/g)].map(m=>m[1]),s.patterns.split('\n').map(expression),'Unexpected FreeSWITCH expressions');
  }
  }
-}
-function once(scope) {
- if(scope!==undefined)assert.match(scope,uuid);
- const row=db(`WITH job AS (
-    SELECT tenant_id FROM v2_identity.console_switch
-    WHERE status='queued' ${scope ? "AND tenant_id='"+scope+"'" : ""}
-    ORDER BY changed_at FOR UPDATE SKIP LOCKED LIMIT 1
-  ), claimed AS (
-    UPDATE v2_identity.console_switch s SET status='testing',changed_at=now()
-    FROM job j WHERE s.tenant_id=j.tenant_id RETURNING s.*
-  ) SELECT json_build_object('tenant',s.tenant_id,'desired',s.desired,'attempt',s.attempt::text,
-    'current',c.active AND s.desired=c.digest,'resources',c.resources)
-    FROM claimed s JOIN v2_identity.console_switch_config c USING(tenant_id)`);
- if(!row)return;
- const {tenant,desired,attempt,current,resources}=JSON.parse(row);
- assert.match(tenant,uuid);
- assert.match(attempt,/^\d+$/);
- assert.match(desired,/^[a-f0-9]{64}$/);
- let result='superseded';
- if(current){
-   try{verify(resources,desired,tenant);result='verified'}catch{result='failed'}
- }
- const outcome=db(`SELECT pg_advisory_xact_lock(hashtextextended('${tenant}',963634));
-  WITH result AS (
-    SELECT CASE WHEN active AND digest='${desired}' THEN '${result}' ELSE 'superseded' END AS state
-      FROM v2_identity.console_switch_config WHERE tenant_id='${tenant}'
-  ), completed AS (
-    UPDATE v2_identity.console_switch s SET status=result.state,changed_at=now(),
-     applied=CASE WHEN result.state='verified' THEN desired ELSE applied END,
-     verified_at=CASE WHEN result.state='verified' THEN now() ELSE verified_at END
-    FROM result WHERE tenant_id='${tenant}' AND attempt=${attempt} AND status='testing' RETURNING status
-  ), audited AS (
-    INSERT INTO v2_identity.console_audit(actor,action,tenant_id,target)
-    SELECT 'isolated-switch-worker','switch.'||status,'${tenant}','${desired}' FROM completed
-  ) SELECT status FROM completed`);
- console.log('Isolated switch:',outcome||'superseded');
- if(outcome==='failed')throw Error('Readback failed');
 }
 function selfTest(){
  const id=n=>String(n).padStart(36,'0');
@@ -191,9 +150,25 @@ function selfTest(){
  verify(resources,randomBytes(32).toString('hex'),tenant,probes);
  console.log('Disposable FreeSWITCH XML readback and',probes.length,'regex checks verified');
 }
-if(process.argv[2]==='--self-test')selfTest();
-else if(process.argv[2]==='--once')once(process.argv[3]);
-else if(process.argv[2]==='--watch'){
- const tick=()=>{try{once()}catch{console.warn('Isolated switch worker unavailable')}setTimeout(tick,30000)};
- tick();
-}else throw Error('Expected --self-test, --once or --watch');
+if(process.argv[2]==='--self-test') selfTest();
+else if(process.argv[2]==='--serve'){
+ const path='/exchange/verify.sock';
+ require('node:fs').rmSync(path,{force:true});
+ require('node:net').createServer({allowHalfOpen:true},socket=>{
+  let body='';
+  socket.on('error',()=>socket.destroy());
+  socket.setTimeout(30000,()=>socket.destroy());
+  socket.setEncoding('utf8');
+  socket.on('data',chunk=>{
+   body+=chunk;
+   if(body.length>4194304) socket.destroy();
+  });
+  socket.on('end',()=>{
+   try{
+    const {ping,resources,desired,tenant}=JSON.parse(body);
+    if(ping!==true) verify(resources,desired,tenant);
+    socket.end('ok');
+   }catch{socket.end('failed')}
+  });
+ }).listen(path);
+}else throw Error('Expected --self-test or --serve');

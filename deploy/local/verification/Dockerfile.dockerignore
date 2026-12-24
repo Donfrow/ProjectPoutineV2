@@ -1,0 +1,5 @@
+**
+!deploy/voice/voice.yaml
+!deploy/local/verification/worker.cjs
+!deploy/local/ConsoleSwitch.cjs
+!cmd/platform/testdata/dialpatterns.json

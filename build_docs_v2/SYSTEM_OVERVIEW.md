@@ -582,7 +582,9 @@ as a managed, declaratively configured component. [System architecture and disas
 
 | Requirement | How it shows up |
 |---|---|
-| **Horizontal scale** | Every service is designed to run as multiple replicas; stateful ones use external coordination (Redis, row locks) or single-owner designs (avoid single-instance designs such as a lone email poller; use distributed ownership). |
+| **Horizontal scale** | Every service must support multiple replicas. Coordinate state externally and distribute ownership so another instance can take over if the current owner fails. |
+| **Capacity changes** | Add replicas or nodes and resize resources under load. New instances catch up before serving work. Retiring instances drain or hand off work. Single-owner resources require a fenced takeover. See [TOP-6](SYSTEM_BUILD_SPEC_APPENDIX_I_ARCHITECTURE_RECOVERY.md#i1-deployment-and-trust-boundaries). |
+| **Service survivability** | Every service must recover from crashes and disconnects without losing acknowledged work when durable storage survives. Task Router preserves queue order, ownership and deadlines across recovery. Verify TOP-5 and TOP-6 with [DR-9 through DR-11](SYSTEM_BUILD_SPEC_APPENDIX_I_ARCHITECTURE_RECOVERY.md#i5-recovery-and-scale-acceptance). |
 | **Noisy-neighbour control** | The tenant limits catalogue (operator console), plus bounded queues and pages throughout (bounded WebSocket writers, bounded IMAP pages, bounded Data Table operations). Edge rate limiting and quota enforcement at the Gateway are requirements (SEC-6). |
 | **Resilience** | Durable offers; event consumers recover from stalls; backoff and dead-letter parking; intake outbox; snapshot restore of routing state; fail-open for optional treatment, fail-closed for security. |
 | **Idempotency** | At-least-once events: purges, rollups and enqueue dedup are designed idempotent; event ids make consumers idempotent (EVT-3). |

@@ -193,6 +193,8 @@ Preserve these logical ownership boundaries. This table follows the current serv
 
 See [Appendix I](SYSTEM_BUILD_SPEC_APPENDIX_I_ARCHITECTURE_RECOVERY.md) for deployable registration, trust boundaries, dependencies and state recovery. Any service that holds per-tenant state MUST subscribe to `tenant.deleted` (§6.6).
 
+Every service and worker MUST meet TOP-5 and TOP-6 for crash recovery, disconnects and changes in resource capacity. Apply the [DR-9 through DR-11 acceptance drills](SYSTEM_BUILD_SPEC_APPENDIX_I_ARCHITECTURE_RECOVERY.md#i5-recovery-and-scale-acceptance) to new services and changes to existing services. Include Task Router queue continuity under DR-1 whenever routing is affected.
+
 ---
 
 ## 5. Foundation libraries (build these first)

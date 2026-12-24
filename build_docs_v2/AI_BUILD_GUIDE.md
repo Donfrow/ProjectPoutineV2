@@ -282,6 +282,7 @@ you; or a security or tenancy invariant cannot be satisfied.
 - [ ] Verify clean startup without paid accounts, then test configured paths using isolated substitutes. Record installed acceptance separately. Keep a feature open for standalone delivery while required infrastructure is missing or only a fixture exists.
 
 - [ ] Each new owner has a tested restore path, readiness criteria, and replay fences. Record the applicable Appendix I gates, observed recovery time and any loss or unresolved external effects.
+- [ ] For every new or changed service and worker, document TOP-5 and TOP-6 behavior and run the applicable [DR-9 through DR-11 drills](SYSTEM_BUILD_SPEC_APPENDIX_I_ARCHITECTURE_RECOVERY.md#i5-recovery-and-scale-acceptance) for crashes, disconnects, expansion and removal under load. Verify DR-1 queue continuity where applicable. Record results against approved DR-2 targets and identify any unverified deployment claims.
 
 - [ ] Every tenant table has RLS, is in the grant list and the purge list, and an isolation test passes **as the runtime role**.
 - [ ] No endpoint takes a tenant id from the request as authority.

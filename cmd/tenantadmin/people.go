@@ -31,6 +31,36 @@ type PermissionGroup struct {
 	Permissions []string `json:"Permissions"`
 }
 
+var delegated = [...]string{"people", "skills", "routing"}
+
+// Enter explicit mode without losing existing access. Once in explicit mode
+// never fall back to broad default grants by deleting the last group.
+func validateGroupTransition(c Catalog, owner string, before, after []PermissionGroup) error {
+	if len(after) == 0 {
+		return errors.New("Keep at least one permission group. Edit it or create a replacement first.")
+	}
+	if len(before) != 0 {
+		return nil
+	}
+	granted := make(map[string]map[string]bool)
+	for _, group := range after {
+		for _, id := range group.Members {
+			if granted[id] == nil {
+				granted[id] = make(map[string]bool)
+			}
+			for _, key := range group.Permissions {
+				granted[id][key] = true
+			}
+		}
+	}
+	for _, u := range c.Users {
+		if u.Role == "admin" && u.ID != owner && len(granted[u.ID]) != len(delegated) {
+			return errors.New("The first groups must preserve every current admin's access. Refresh and create the groups again.")
+		}
+	}
+	return nil
+}
+
 // Group administration cannot be delegated. The caller authenticates the
 // actor as an active tenant admin before resolving these edit grants.
 func permissions(p People, actor, owner string) []string {
@@ -41,7 +71,7 @@ func permissions(p People, actor, owner string) []string {
 		return []string{"people", "skills", "routing", "groups"}
 	}
 	result := []string{}
-	for _, capability := range []string{"people", "skills", "routing"} {
+	for _, capability := range delegated {
 		granted := len(p.Groups) == 0
 		for _, g := range p.Groups {
 			if slices.Contains(g.Members, actor) && slices.Contains(g.Permissions, capability) {
@@ -127,7 +157,10 @@ func validatePeople(c Catalog, p People) error {
 		}
 	}
 	groupNames := map[string]bool{}
-	editable := map[string]bool{"people": true, "skills": true, "routing": true}
+	editable := map[string]bool{}
+	for _, key := range delegated {
+		editable[key] = true
+	}
 	for _, g := range p.Groups {
 		if !uniquePeopleName(groupNames, g.Name) {
 			return errors.New("Give each permission group a unique name of 1 to 80 characters.")

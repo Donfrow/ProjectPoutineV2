@@ -168,7 +168,7 @@ function renderRouting(section, root, ui) {
       if (number.Kind === "did") {
         const details = add(editor,"details");
         add(details,"summary","Operator activation details");
-        add(details,"p","DID ID · "+number.ID+" · Setup revision "+ui.data.Revision);
+        add(details,"p","DID ID · "+number.ID+" · Activation revision "+(ui.data.ActivationRevision ?? ui.data.Revision));
         for (const target of [route?.Open, route?.Closed]) {
           if (target?.Kind) add(details,"p",targetLabel(target)+" · "+target.ID);
         }

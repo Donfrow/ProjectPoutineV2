@@ -20,7 +20,7 @@ For a queue-only route omit the workflow arguments and -EnableIVR. The operator 
 
 ## Changes and recovery
 
-Any tenant setup save changes its revision, including changes to people or skills. A changed DID or active workflow revision also invalidates the pin. New calls then fail admission until the operator disables and drains the old generation and activates the replacement. Existing calls retain their initial decision. A denial closes the platform call without enqueueing. The switch's existing timeout handles the parked leg.
+With TA v2 installed, use the **Activation revision** in operator details for `-TenantSetupRevision`. Permission group changes advance only the edit revision on an existing setup. Before TA v2, group edits also advance the activation revision. Changes to routes, hours, extension assignments or skills still advance the activation revision. A changed DID or active workflow revision also invalidates the pin. New calls then fail admission until the operator disables and drains the old generation and activates the replacement. Existing calls retain their initial decision. A denial closes the platform call without enqueueing. The switch's existing timeout handles the parked leg.
 
 Before rollback, run Set-VoiceRoute.ps1 -Disable for the managed lab generation and verify it has drained completely. Older workers cannot interpret existing managed decisions. Keep the additive schema during rollback.
 

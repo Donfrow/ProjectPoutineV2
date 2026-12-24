@@ -31,6 +31,7 @@ type entry struct {
 	Actor, Section, Revision string
 }
 type snapshot struct {
+	ActivationRevision     string
 	CanRename              bool
 	Catalog                Catalog
 	Config                 Config
@@ -128,8 +129,12 @@ func (s service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		unavailable(err)
 		return
 	}
-	var rev int64
-	err = tx.QueryRowContext(ctx, `SELECT owner_id,revision,config FROM v2_tenantadmin.setup WHERE tenant_id=$1`, tenant).Scan(&out.Owner, &rev, &b)
+	// Voice bindings pin revision. Group edits advance only the edit fence,
+	// stored alongside the config so pruning audit rows cannot rewind it.
+	var rev, activation int64
+	err = tx.QueryRowContext(ctx, `SELECT owner_id,revision,
+ greatest(revision,(config->>'EditRevision')::bigint),config
+ FROM v2_tenantadmin.setup WHERE tenant_id=$1`, tenant).Scan(&out.Owner, &activation, &rev, &b)
 	if err == nil {
 		err = json.Unmarshal(b, &out.Config)
 	}
@@ -185,7 +190,7 @@ func (s service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			fail(403, "You cannot change this section.")
 			return
 		}
-		if err = applyChange(out.Catalog, &out.Config, in); err != nil {
+		if err = applyChange(out.Catalog, &out.Config, out.Owner, in); err != nil {
 			fail(400, err.Error())
 			return
 		}
@@ -195,8 +200,20 @@ func (s service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			unavailable(err)
 			return
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO v2_tenantadmin.setup(tenant_id,owner_id,revision,config) VALUES($1,$2,$3,$4)
+		if in.Section == "groups" && activation > 0 {
+			// Keep every other field (including unknown routing fields) intact
+			// while the active generation still references this row.
+			err = tx.QueryRowContext(ctx, `UPDATE v2_tenantadmin.setup SET owner_id=$2,
+ config=jsonb_set(jsonb_set(config,'{People}',
+   coalesce(nullif(config->'People','null'::jsonb),'{}'::jsonb)
+   || jsonb_build_object('Groups',$3::jsonb#>'{People,Groups}')),
+   '{EditRevision}',to_jsonb($4::bigint))
+ WHERE tenant_id=$1 RETURNING revision`, tenant, out.Owner, b, rev).Scan(&activation)
+		} else {
+			activation = rev
+			_, err = tx.ExecContext(ctx, `INSERT INTO v2_tenantadmin.setup(tenant_id,owner_id,revision,config) VALUES($1,$2,$3,$4)
  ON CONFLICT(tenant_id) DO UPDATE SET owner_id=excluded.owner_id,revision=excluded.revision,config=excluded.config`, tenant, out.Owner, rev, b)
+		}
 		if err != nil {
 			unavailable(err)
 			return
@@ -208,6 +225,7 @@ func (s service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	out.Revision = strconv.FormatInt(rev, 10)
+	out.ActivationRevision = strconv.FormatInt(activation, 10)
 	out.Permissions = permissions(out.Config.People, out.Actor, out.Owner)
 	if out.Owner == "" {
 		out.Permissions = []string{}
@@ -237,7 +255,7 @@ func (s service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(out)
 }
 
-func applyChange(c Catalog, cfg *Config, in change) error {
+func applyChange(c Catalog, cfg *Config, owner string, in change) error {
 	invalid := errors.New("Unrecognized settings.")
 	if in.Section == "routing" {
 		var v Routing
@@ -255,8 +273,16 @@ func applyChange(c Catalog, cfg *Config, in change) error {
 	if e != nil {
 		return e
 	}
+	if err := validatePeople(c, merged); err != nil {
+		return err
+	}
+	if in.Section == "groups" {
+		if err := validateGroupTransition(c, owner, cfg.People.Groups, merged.Groups); err != nil {
+			return err
+		}
+	}
 	cfg.People = merged
-	return validatePeople(c, merged)
+	return nil
 }
 
 func main() {

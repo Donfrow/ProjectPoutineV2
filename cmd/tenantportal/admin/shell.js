@@ -171,16 +171,23 @@
           return updated;
         }
       };
-      if (key==="people") {
-        element(body,"p","Only extension changes affect the setup revision. For an active lab number, an operator must reactivate routing after an assignment changes.","hint");
+      const activation = data.ActivationRevision ?? data.Revision;
+      if (key==="groups") {
+        element(body,"p","Edit revision " + data.Revision, "hint");
+      } else if (key==="people") {
+        element(body,"p","Activation revision " + activation + " · For an active lab number, an operator must reactivate routing after an extension assignment changes.","hint");
         if (!data.Owner) element(body,"p","No unique settings owner is available. Profile and assignment changes are disabled.","panel");
       } else if (!["setup-audit","resources"].includes(key)) {
-        element(body,"p","Setup revision " + data.Revision + " · If a lab number is active, saving any setup change pauses new calls until an operator activates the new revision.","hint");
+        element(body,"p","Activation revision " + activation + " · If a lab number is active, saving changes here pauses new calls until an operator activates the new revision.","hint");
       }
       if (key === "setup-audit") audit(body, data);
       else if (key === "people") renderDirectory(body,ui);
-      else if (["groups", "skills"].includes(key)) await renderPeople(key, body, ui);
-      else await renderRouting(key, body, ui);
+      else {
+        // Editors clear their own root when redrawing. Keep the revision outside it.
+        const editor = element(body, "div", null, "stack");
+        if (["groups", "skills"].includes(key)) await renderPeople(key, editor, ui);
+        else await renderRouting(key, editor, ui);
+      }
       if (current()) host.replaceChildren(body);
     } catch (error) {
       if (!current()) return;

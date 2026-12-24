@@ -48,6 +48,25 @@ Use the [system overview](SYSTEM_OVERVIEW.md), [build specification](SYSTEM_BUIL
 
 ## Workspace experience
 
+**Safe permission group transitions (TA v2, iteration 1, §12.2 People & access).** Approved at 87/100. Security 23/25, scalability 18/20, architecture 20/25, user experience 13/15 and functionality 13/15. This supersedes the TA v1 first and last group warnings. On first save, the portal includes up to two editable groups for remaining grants. The service requires full coverage of all current nonowner admins in that transaction. The owner can explicitly restrict access afterward. The last group must be edited or replaced before removal. A group with no grants allows owner-only editing. Future admins receive only explicit group grants.
+
+Group writes advance the durable edit revision and audit, preserving the existing positive activation revision and unrelated configuration. Other setup edits advance both revisions. No schema migration is required. Large directories and concurrent identity provisioning remain installed test cases.
+
+Local Go tests and builds for both commands and the 390px Chrome test below passed. The [HTTP regression](../cmd/tenantadmin/groups_db_test.go) passed with synthetic tables in a disposable PostgreSQL 16 container. It exercises denied and stale writes, revision sequencing, group persistence and preservation of unknown routing fields. Reproduce in a fresh PowerShell session from the repository root with an unused output path.
+
+```powershell
+$env:GOOS='linux'
+$env:CGO_ENABLED='0'
+go test -c -o bin/ta-v2-groups.test ./cmd/tenantadmin
+if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
+try {
+    docker run --rm --network none --user postgres --mount "type=bind,source=$PWD/bin/ta-v2-groups.test,target=/check,readonly" -e PP_TEST_GROUPS=1 postgres:16-alpine sh -ec 'initdb -D /tmp/data -A trust >/dev/null && pg_ctl -D /tmp/data -w start && createdb group_fixture && /check -test.run TestGroupRevisionHTTP -test.v'
+    if ($LASTEXITCODE -ne 0) { throw 'Fixture failed' }
+} finally { Remove-Item -LiteralPath bin/ta-v2-groups.test }
+```
+
+Before rollout, drain old setup writers, deploy the setup service and then the portal. Never mix writers. The prior backend ignores EditRevision and can collide with audit entries. Keep the new backend during a portal rollback. Require aligned revisions and verified audit continuity before a backend downgrade. Verify access preservation, direct deletion denial, tenant isolation and [inbound activation](../deploy/local/Tenant-Inbound.md) on an isolated installation before marking this complete.
+
 **Tenant Admin setup access review (TA v1, iteration 1, §12.2 People & access).** Approved for implementation at 91/100. Security 24/25, scalability 18/20, architecture 22/25, user experience 14/15 and functionality 13/15. The existing setup snapshot gives admins a per-area explanation of saved grants and lets the owner review the effect of a group change without another request. The browser must track the service's permission rules. Directory membership can change independently of the setup revision. Large-directory performance remains unmeasured.
 
 Local checks passed with `go test -count=1 ./cmd/tenantportal ./cmd/tenantadmin`, `go build ./cmd/tenantportal ./cmd/tenantadmin`, the portal tests in an offline Go 1.27 Docker container and `node cmd/tenantportal/people.test.cjs` (Chrome at 390px, synthetic setup transport, set `CHROME_PATH` for a nonstandard executable). The browser checks include overlapping grants, first and last groups, missing owner, cancellation, reviewed payload, rejected writes, session replacement and skill creation.

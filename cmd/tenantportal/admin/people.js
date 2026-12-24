@@ -7,7 +7,9 @@ function renderPeople(section, root, ui) {
   const people = Config.People || {};
   const skills = people.Skills || [];
   const groups = people.Groups || [];
-  const writable = ui.can(section) && (section !== "groups" || (!!Owner && Owner === Actor));
+  const group = section === "groups";
+  const supportsGroups = typeof ui.data.ActivationRevision === "string" && /^\d+$/.test(ui.data.ActivationRevision);
+  const writable = ui.can(section) && (!group || (supportsGroups && !!Owner && Owner === Actor));
   const assign = (key, values) => ui.run(() => ui.save(section, { ...people, [key]: values }));
 
   function element(tag, parent, text, cls) {
@@ -60,7 +62,6 @@ function renderPeople(section, root, ui) {
   const page = element("div", root, undefined, "stack");
   if (!writable) element("p", page, "You have read-only access to these settings.", "hint");
 
-  const group = section === "groups";
   const label = group ? "permission group" : "skill";
   const key = group ? "Groups" : "Skills";
   const records = group ? groups : skills;
@@ -98,6 +99,28 @@ function renderPeople(section, root, ui) {
     return access;
   }
   const saved = group && accessFor(groups);
+  // The first group replaces implicit grants. Preserve exactly the remaining
+  // grants in the same save, shared by admins who need the same permissions.
+  function preserveDefaults(item) {
+    const selected = accessFor([item]);
+    const extra = new Map();
+    let index = 1;
+    for (const [id, grants] of saved) {
+      const missing = [...grants.keys()].filter(key => !selected.get(id).has(key));
+      if (!missing.length) continue;
+      const signature = missing.join(",");
+      if (!extra.has(signature)) {
+        let name;
+        do {
+          name = "Preserved access" + (index === 1 ? "" : " " + index);
+          index++;
+        } while (name.toLowerCase() === item.Name.toLowerCase());
+        extra.set(signature, {Name: name, Members: [], Permissions: missing});
+      }
+      extra.get(signature).Members.push(id);
+    }
+    return [item, ...extra.values()];
+  }
   const cols = element("div", page, undefined, writable ? "columns" : "stack");
   const panel = element("section", cols, undefined, "panel stack");
   element("h2", panel, group ? "Permission groups" : "Skills");
@@ -106,7 +129,7 @@ function renderPeople(section, root, ui) {
     if (Owner) element("p", panel, "Settings owner: " + userName(Owner));
     if (Owner) element("p", panel, groups.length
       ? "Admins can edit the settings granted by any of their groups. Other settings are read only."
-      : "All tenant admins can currently edit extensions, skills and routes. The first group limits other admins to the edits it grants.");
+      : "All tenant admins can currently edit extensions, skills and routes. Creating the first group keeps their existing access. You can then edit individual grants.");
   } else {
     element("p", panel, "Assign skills to agents and mark which queues require each skill. The preview uses every requirement for a queue. Live matching remains unchanged.", "hint");
     const actions = element("div", panel, undefined, "actions");
@@ -131,14 +154,19 @@ function renderPeople(section, root, ui) {
     heading.tabIndex = -1;
     element("p", panel, item ? (current ? "Update " + current.Name + " to " : "Create ") + item.Name
       : "Delete " + current.Name);
-    if (item) {
-      const selected = new Set(item.Members);
-      element("p", panel, "Admins: " + (candidates.filter(u => selected.has(u.ID)).map(adminLabel).join(", ") || "None"));
-      element("p", panel, "Can edit: " + (item.Permissions.map(key => capabilityLabels.get(key)).join(", ") || "None"));
+    function describe(record) {
+      element("p", panel, "Admins: " + (record.Members.map(userName).join(", ") || "None"));
+      element("p", panel, "Can edit: " + (record.Permissions.map(key => capabilityLabels.get(key)).join(", ") || "None"));
     }
-    if (!groups.length) element("strong", panel, "Creating the first group removes default editing for every other admin. Only the selected grants will apply to them.");
-    if (!next.length) element("strong", panel, "Deleting the last group restores editing of extensions, skills and routes to all tenant admins.");
-    element("p", panel, "Based on active admins at the last refresh. Accounts may have changed since then.", "hint");
+    if (item) describe(item);
+    if (!groups.length && next.length > 1) {
+      element("p", panel, "These additional groups keep existing access in place. You can edit them after saving.");
+      for (const extra of next.slice(1)) {
+        element("h3", panel, extra.Name);
+        describe(extra);
+      }
+    }
+    element("p", panel, "Based on active admins at the last refresh.", "hint");
     const changes = [];
     for (const u of candidates) {
       const before = saved.get(u.ID), after = proposed.get(u.ID);
@@ -152,7 +180,6 @@ function renderPeople(section, root, ui) {
       const add = table(panel, "Access changes", ["Admin", "Gains", "Losses"]);
       changes.forEach(add);
     } else element("p", panel, "No changes to effective setup access.");
-    element("p", panel, "Saving pauses new calls on active lab numbers until an operator activates the new revision.", "hint");
     const actions = element("div", panel, undefined, "actions");
     button(actions, "Back to editor", () => {
       panel.remove();
@@ -183,13 +210,15 @@ function renderPeople(section, root, ui) {
       const item = { Name: name.value.trim(), Members: data.getAll("Members"), [linksKey]: data.getAll(linksKey) };
       const next = records.slice();
       next[current ? index : next.length] = item;
-      if (group) review(form, next, current, item);
+      if (group) review(form, groups.length ? next : preserveDefaults(item), current, item);
       else assign(key, next);
     };
     if (current) {
       const actions = element("div", form, undefined, "actions");
       button(actions, "Cancel", () => editor());
-      button(actions, group ? "Review deletion" : "Delete", () => {
+      if (group && records.length === 1) {
+        element("p", form, "Create another group before deleting this one.", "hint");
+      } else button(actions, group ? "Review deletion" : "Delete", () => {
         const next = records.filter((_, i) => i !== index);
         if (group) review(form, next, current);
         else if (window.confirm("Delete " + current.Name + "? This removes the requirement from every linked queue.")) assign(key, next);

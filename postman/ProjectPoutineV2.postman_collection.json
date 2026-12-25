@@ -218,6 +218,111 @@
       ]
     },
     {
+      "name": "Read queue member capacity",
+      "request": {
+        "method": "GET",
+        "url": "{{origin}}/api/admin/priority/{{queueId}}",
+        "header": [
+          {
+            "key": "Origin",
+            "value": "{{origin}}"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (pm.environment.get(\"verifyChannelLimits\") !== \"true\") pm.execution.skipRequest();"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(pm.info.requestName, () => {",
+              "  try {",
+              "    pm.response.to.have.status(200);",
+              "    const data = pm.response.json();",
+              "    const vars = pm.variables;",
+              "    const member = data.members.find(m => m.agentId === vars.get(\"agentId\"));",
+              "    pm.expect(member.channelLimits).to.have.keys(\"chat\", \"sms\", \"email\", \"whatsapp\", \"customapi\", \"synthetic\");",
+              "    pm.expect(member.channelLimits.synthetic.ready).to.equal(true);",
+              "    member.channelLimits.synthetic.max = 1;",
+              "    vars.set(\"capacityJSON\", JSON.stringify({revision:data.revision, requiredSkill:data.requiredSkill,",
+              "      overflowSeconds:data.overflowSeconds, member}));",
+              "  } catch (err) {",
+              "    pm.execution.setNextRequest(null);",
+              "    throw err;",
+              "  }",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Limit synthetic tasks to one",
+      "request": {
+        "method": "POST",
+        "url": "{{origin}}/api/admin/priority/{{queueId}}",
+        "header": [
+          {
+            "key": "Origin",
+            "value": "{{origin}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{{capacityJSON}}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (pm.environment.get(\"verifyChannelLimits\") !== \"true\") pm.execution.skipRequest();"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(pm.info.requestName, () => {",
+              "  try {",
+              "    pm.response.to.have.status(200);",
+              "    const data = pm.response.json();",
+              "    const vars = pm.variables;",
+              "    const member = data.members.find(m => m.agentId === vars.get(\"agentId\"));",
+              "    pm.expect(member.channelLimits.synthetic).to.deep.equal({ready:true, max:1});",
+              "  } catch (err) {",
+              "    pm.execution.setNextRequest(null);",
+              "    throw err;",
+              "  }",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
       "name": "Enqueue synthetic task",
       "request": {
         "method": "POST",
@@ -682,6 +787,8 @@
               "    ",
               "    pm.expect(data.work.id).to.equal(vars.get(\"taskId\"));",
               "    pm.expect(data.work.state).to.equal(\"offered\");",
+              "    pm.expect(data.channelOccupied.synthetic).to.equal(1);",
+              "    if (pm.environment.get(\"verifyChannelLimits\") === \"true\") pm.expect(data.channelLimits.synthetic.max).to.equal(1);",
               "    pm.expect(data.work.revision).to.be.above(0);",
               "    vars.set(\"revision\", data.work.revision);",
               "  } catch (err) {",
@@ -878,6 +985,8 @@
               "    ",
               "    pm.expect(data.work.id).to.equal(vars.get(\"taskId\"));",
               "    pm.expect(data.work.state).to.equal(\"offered\");",
+              "    pm.expect(data.channelOccupied.synthetic).to.equal(1);",
+              "    if (pm.environment.get(\"verifyChannelLimits\") === \"true\") pm.expect(data.channelLimits.synthetic.max).to.equal(1);",
               "    pm.expect(data.work.revision).to.be.above(0);",
               "    vars.set(\"revision\", data.work.revision);",
               "  } catch (err) {",
@@ -928,6 +1037,8 @@
               "    const vars = pm.variables;",
               "    pm.expect(data.work.id).to.equal(vars.get(\"taskId\"));",
               "    pm.expect(data.work.state).to.equal(\"active\");",
+              "    pm.expect(data.channelOccupied.synthetic).to.equal(1);",
+              "    if (pm.environment.get(\"verifyChannelLimits\") === \"true\") pm.expect(data.channelLimits.synthetic.max).to.equal(1);",
               "    pm.expect(data.work.revision).to.be.above(0);",
               "    vars.set(\"revision\", data.work.revision);",
               "  } catch (err) {",
@@ -978,6 +1089,8 @@
               "    const vars = pm.variables;",
               "    pm.expect(data.work.id).to.equal(vars.get(\"taskId\"));",
               "    pm.expect(data.work.state).to.equal(\"wrap_up\");",
+              "    pm.expect(data.channelOccupied.synthetic).to.equal(1);",
+              "    if (pm.environment.get(\"verifyChannelLimits\") === \"true\") pm.expect(data.channelLimits.synthetic.max).to.equal(1);",
               "    pm.expect(data.work.revision).to.be.above(0);",
               "    vars.set(\"revision\", data.work.revision);",
               "  } catch (err) {",
@@ -1027,6 +1140,7 @@
               "    const data = pm.response.json();",
               "    const vars = pm.variables;",
               "    pm.expect(data.work).to.equal(null);",
+              "    pm.expect(data.channelOccupied.synthetic).to.equal(0);",
               "  } catch (err) {",
               "    pm.execution.setNextRequest(null);",
               "    throw err;",

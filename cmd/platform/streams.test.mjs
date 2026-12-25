@@ -101,16 +101,22 @@ test("GWY-2 handshake and heartbeat deadlines, access loss, account change and o
   assert.equal(p.sockets.length, 0);
 });
 
-test("an Agent switches only among current assignments and can finish work after a reduction", () => {
+function assignmentView() {
   const elements = {};
   const find = id => elements[id] ??= {children:[], options:[], replaceChildren(...children) { this.options = children; }};
   const noop = () => {};
-  const env = { find, Option:class {constructor(text,value){ Object.assign(this, {text,value}); }},
+  const env = { find, document:{createElement:tag=>({tag})}, Option:class {constructor(text,value){ Object.assign(this, {text,value}); }},
     session:{role:"agent"}, agentFresh:true, busy:false, agentChat:null, agentSMS:null,
     completionAttempt:null, callLaterAttempt:null, updateCompletionControls:noop, updateCallLaterControls:noop,
     renderAgentCallback:noop };
-  vm.runInNewContext(app.slice(app.indexOf("function selectedAssignment"), app.indexOf("function renderAgent(data)"))+
+  vm.runInNewContext(readFileSync(new URL("./web/priority.js", import.meta.url), "utf8")+
+    app.slice(app.indexOf("function selectedAssignment"), app.indexOf("function renderAgent(data)"))+
     app.slice(app.indexOf("function updateAgentControls()"), app.indexOf("const dispositionChoicePlaceholder")), env);
+  return env;
+}
+
+test("an Agent switches only among current assignments and can finish work after a reduction", () => {
+  const env = assignmentView(), {find} = env;
   const assignments = [{work:{id:"a", subject:"Chat", state:"offered"}}, {work:{id:"b", subject:"Mail", state:"wrap_up"}, dispositions:["Done"]}];
   const snapshot = {assignmentTools:true, available:true, digitalMax:1, assignments};
   env.agentSnapshot = env.selectedAssignment(snapshot, "b");
@@ -134,4 +140,62 @@ test("an Agent switches only among current assignments and can finish work after
   assert.equal(find("assignment-picker").value, "a");
   assert.equal(next.dispositions.length, 0);
   assert.equal(next.tools, false);
+});
+
+test("CAP-1/2 shows current channel occupancy and preserves exclusive work and existing assignments", () => {
+  const env = assignmentView(), {find} = env;
+  const keys = ["chat","sms","email","whatsapp","customapi","synthetic"];
+  const channelLimits = Object.fromEntries(keys.map(k => [k,{ready:false,max:2}]));
+  const channelOccupied = Object.fromEntries(keys.map(k => [k, k === "sms" ? 2 : 0]));
+  const assignments = [{work:{id:"a", subject:"SMS", state:"offered"}}, {work:{id:"b", subject:"SMS", state:"wrap_up"}}];
+  const snapshot = {assignmentTools:true, available:true, digitalMax:4, channelLimits, channelOccupied, assignments};
+  const next = find("assignment-next");
+  const display = () => {
+    env.agentSnapshot = env.selectedAssignment(snapshot, "b");
+    env.showAssignments(env.agentSnapshot);
+    env.updateAgentControls();
+  };
+  display();
+  assert.equal(find("agent-capacity").hidden, false);
+  assert.match(find("capacity-total").textContent, /2 of 4/);
+  const labels = () => find("capacity-counts").options.map(n => n.textContent).join(" ");
+  assert.match(labels(), /SMS.*2 of 2.*Paused/i);
+  assert.match(find("capacity-note").textContent, /paused/i);
+  assert.ok(next.disabled && !find("assignment-picker").disabled);
+  channelLimits.sms = {ready:true,max:1};
+  display();
+  assert.match(labels(), /SMS.*2 of 1/);
+  assert.ok(next.disabled && env.agentSnapshot.tools);
+  channelLimits.email.ready = true;
+  display();
+  assert.equal(next.disabled, false);
+  channelOccupied.email = "0";
+  display();
+  assert.ok(next.disabled);
+  assert.match(find("capacity-note").textContent, /refresh/i);
+  assert.equal(labels(), "");
+  channelOccupied.email = 0;
+  channelLimits.email.ready = false;
+  channelLimits.sms.ready = false;
+  snapshot.assignments = [];
+  snapshot.work = assignments[0].work;
+  snapshot.digitalMax = 1;
+  channelOccupied.sms = 1;
+  display();
+  assert.equal(find("assignment-list").hidden, true);
+  assert.match(find("capacity-total").textContent, /1 of 1/);
+  snapshot.work = null;
+  channelOccupied.sms = 0;
+  const request = {dataset:{action:"next"}};
+  find("work-actions").children = [request];
+  display();
+  assert.equal(request.disabled, false, "empty workspaces can still take voice");
+  snapshot.work = {channel:"voice", state:"active"};
+  display();
+  assert.match(find("capacity-note").textContent, /finish/i);
+  delete snapshot.channelLimits;
+  delete snapshot.channelOccupied;
+  display();
+  assert.equal(find("agent-capacity").hidden, true);
+  assert.equal(labels(), "");
 });

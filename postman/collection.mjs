@@ -70,6 +70,17 @@ request("Create isolated queue", "admin/queues", {name: "Routing {{runId}}"}, `
 pm.expect(data.id).to.be.a("string");
 vars.set("queueId", data.id);`, 201);
 request("Assign agent", "admin/members", {queueId: "{{queueId}}", agentId: "{{agentId}}"}, 'pm.expect(data.status).to.equal("assigned");');
+const capacity = 'if (pm.environment.get("verifyChannelLimits") !== "true") pm.execution.skipRequest();';
+request("Read queue member capacity", "admin/priority/{{queueId}}", null, `
+const member = data.members.find(m => m.agentId === vars.get("agentId"));
+pm.expect(member.channelLimits).to.have.keys("chat", "sms", "email", "whatsapp", "customapi", "synthetic");
+pm.expect(member.channelLimits.synthetic.ready).to.equal(true);
+member.channelLimits.synthetic.max = 1;
+vars.set("capacityJSON", JSON.stringify({revision:data.revision, requiredSkill:data.requiredSkill,
+  overflowSeconds:data.overflowSeconds, member}));`, 200, capacity);
+request("Limit synthetic tasks to one", "admin/priority/{{queueId}}", "{{capacityJSON}}", `
+const member = data.members.find(m => m.agentId === vars.get("agentId"));
+pm.expect(member.channelLimits.synthetic).to.deep.equal({ready:true, max:1});`, 200, capacity);
 request("Enqueue synthetic task", "admin/interactions", {
   queueId: "{{queueId}}", externalId: "routing-{{runId}}", subject: "Synthetic routing check"
 }, `
@@ -124,6 +135,8 @@ vars.set("generation",data.presence.generation);`);
 const work = state => `
 pm.expect(data.work.id).to.equal(vars.get("taskId"));
 pm.expect(data.work.state).to.equal("${state}");
+pm.expect(data.channelOccupied.synthetic).to.equal(1);
+if (pm.environment.get("verifyChannelLimits") === "true") pm.expect(data.channelLimits.synthetic.max).to.equal(1);
 pm.expect(data.work.revision).to.be.above(0);
 vars.set("revision", data.work.revision);`;
 const transition = (action, checks) => request(action, "agent/" + action, '{"id":"{{taskId}}","revision":{{revision}}}', checks);
@@ -149,23 +162,24 @@ pm.expect(data.work.revision).to.be.above(Number(vars.get("revision")));
 ${work("offered")}`);
 transition("accept", work("active"));
 transition("wrap", work("wrap_up"));
-transition("complete", "pm.expect(data.work).to.equal(null);");
+transition("complete", "pm.expect(data.work).to.equal(null);\npm.expect(data.channelOccupied.synthetic).to.equal(0);");
 request("Become unavailable", "agent/availability", {available: false}, "pm.expect(data.available).to.equal(false);");
 logout("agent");
 
 const serialized = JSON.stringify(collection, null, 2) + "\n";
 if (process.argv.includes("--write")) writeFileSync(file, serialized);
 assert.equal(readFileSync(file, "utf8").replaceAll("\r\n", "\n"), serialized, "Regenerate with --write");
-const routes = ["main.go", "core_routes.go", "dispositions.go"].map(name =>
+const routes = ["main.go", "core_routes.go", "dispositions.go", "priority.go"].map(name =>
   readFileSync(new URL("../cmd/platform/" + name, import.meta.url), "utf8")).join("\n");
 for (const entry of [collection, ...item]) {
   for (const e of entry.event) new Function("pm", e.script.exec.join("\n"));
   if (!entry.request) continue;
   const {method, url, body} = entry.request;
-  const route = method + " " + url.replace("{{origin}}", "").replace("admin/intake/{{taskId}}", "admin/intake/{id}");
+  const route = method + " " + url.replace("{{origin}}", "").replace("admin/intake/{{taskId}}", "admin/intake/{id}")
+    .replace("admin/priority/{{queueId}}", "admin/priority/{id}");
   const action = route.replace("POST /api/agent/", "");
   const transitions = routes.match(/for _, action := range \[\]string\{([^}]+)\}\s*\{\s*mux.HandleFunc\("POST \/api\/agent\/"\+action/);
   assert.ok(routes.includes('"' + route + '"') || transitions?.[1].includes('"' + action + '"'), route);
-  if (body) JSON.parse(body.raw.replace("{{revision}}", "1").replace("{{loginJSON}}", "{}"));
+  if (body) JSON.parse(body.raw.replace("{{revision}}", "1").replace("{{loginJSON}}", "{}").replace("{{capacityJSON}}", "{}"));
 }
 console.log("Validated", item.length, "requests and Postman script syntax.");

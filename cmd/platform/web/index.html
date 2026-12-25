@@ -590,7 +590,7 @@
 
         <section id="agent" hidden>
           <div class="page-heading">
-            <div><h1>My work</h1><p>Manage availability and handle queued synthetic interactions.</p></div>
+            <div><h1>My work</h1><p>Manage availability and handle queued interactions.</p></div>
             <button class="secondary" type="button" id="agent-refresh">Refresh</button>
           </div>
           <details class="panel">
@@ -611,7 +611,7 @@
                 <label>Assigned work
                   <select id="assignment-picker" aria-describedby="assignment-count"></select>
                 </label>
-                <button id="assignment-next" class="secondary" type="button" hidden>Get another interaction</button>
+                <button id="assignment-next" class="secondary" type="button" aria-describedby="capacity-note" hidden>Get another interaction</button>
               </div>
               <div class="work-heading">
                 <h2 id="work-title" tabindex="-1">Current interaction</h2>
@@ -738,6 +738,12 @@
               <p class="state" id="availability-status" role="status">Checking</p>
               <p id="agent-freshness" class="hint"></p>
               <button id="toggle-availability" class="secondary" type="button" disabled>Change availability</button>
+              <section id="agent-capacity" aria-labelledby="capacity-title" hidden>
+                <h3 id="capacity-title">Digital capacity</h3>
+                <p id="capacity-total"></p>
+                <ul id="capacity-counts" aria-label="Assigned work and channel limits"></ul>
+                <p class="hint" id="capacity-note" role="status"></p>
+              </section>
             </section>
           </div>
           <section id="agent-quality" class="panel stack" hidden></section>

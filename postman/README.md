@@ -16,6 +16,7 @@ Create an environment with **local values only**. Mark passwords as sensitive. D
 | adminEmail, adminPassword | Dedicated admin credentials |
 | agentEmail, agentPassword | Dedicated agent credentials |
 | verifyHistory | Optional. Set the string `true` to verify receipt and admission on a site with the [History workers](../deploy/local/task-router.md#intake-history-upgrade) running. |
+| verifyChannelLimits | Optional. Set the string `true` with [private Task Initiator](../deploy/local/core-services.md#shared-digital-capacity) and routing permission. This sets the disposable agent's synthetic limit to one across all queues. |
 
 Use a trusted certificate. Keep the cookie jar enabled and empty for this host before starting. The requests send Origin and use the secure `__Host-poutinev2` session cookie. Disable redirect following. Use a runner supporting `pm.execution.skipRequest` and `pm.execution.setNextRequest`.
 
@@ -31,6 +32,8 @@ token or database credential is needed.
 | Admin | POST /api/admin/interactions | `{"queueId":"<uuid>","externalId":"ticket-42","subject":"Synthetic check"}` |
 | Admin | GET /api/admin/intake/{id} | Use the returned task ID to check delivery |
 | Admin | GET /api/admin/history | Read the latest 50 events in the authenticated tenant |
+| Admin | GET /api/admin?agentIds={ids} | Resolve one to 100 comma-separated active agent IDs in the current tenant |
+| Admin | GET or POST /api/admin/priority/{id} | Read the queue policy or send the current queue revision, required skill, overflow delay and a member with its capacity revision and all six channel settings |
 | Agent | POST /api/agent/availability | `{"available":true}` |
 | Agent | POST /api/agent/presence | `{"generation":"<presence.generation>"}` |
 | Agent | GET /api/agent | Read work.id, work.state, work.revision and work.offerExpiresAt |
@@ -80,7 +83,7 @@ Use the target returned by the first request. Preserve the request ID on
 retry. Query status after an uncertain response before attempting another
 action. A pending transfer still needs media confirmation.
 
-Run the **whole collection in order** once with a 500 ms request delay. IDs and revisions are local to the run. Expect 22 distinct requests, or 23 with `verifyHistory` enabled. Check that all executed tests passed. A skipped run indicates missing configuration.
+Run the **whole collection in order** once with a 500 ms request delay. IDs and revisions are local to the run. Expect 22 distinct requests plus one for `verifyHistory` and two for `verifyChannelLimits` when enabled. Check that all executed tests passed. A skipped run indicates missing configuration.
 
 The admin creates a unique queue, membership and synthetic interaction. The agent must receive HTTP 403 on the admin view. After availability, GET /api/agent polls up to 20 times for this specific offer before Next runs. A timeout stops the run. Check router health, matching dependencies and rescan timing. Decline returns the task to pending and marks the agent unavailable. The agent returns to availability, calls Next, then accepts the newer offer, wraps, completes, becomes unavailable and signs out. Next can observe a new automatic offer or match it directly.
 

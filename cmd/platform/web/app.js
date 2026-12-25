@@ -239,6 +239,7 @@ function welcome(moveFocus = false) {
   find("intake-backlog").textContent = "";
   resetPosition();
   agentSnapshot = null;
+  showCapacity(null);
   find("assignment-list").hidden = true;
   find("assignment-picker").replaceChildren();
   find("assignment-count").textContent = "";
@@ -2738,7 +2739,7 @@ function updateAgentControls() {
   find("assignment-pending").hidden = !pendingReply;
   find("assignment-picker").disabled = disabled || pendingReply || !!completionAttempt || assignments.length < 2;
   find("assignment-next").disabled = disabled || pendingReply || !!completionAttempt || !agentSnapshot?.available ||
-    !assignments.length || assignments.length >= agentSnapshot.digitalMax;
+    !assignments.length || assignments.length >= agentSnapshot.digitalMax || digitalCapacity(agentSnapshot)?.blocked === true;
   find("toggle-availability").disabled = disabled || Boolean(agentSnapshot?.presenceInUse);
   for (const button of find("work-actions").children) {
     button.disabled = disabled || Boolean(completionAttempt) ||
@@ -3281,7 +3282,54 @@ function selectedAssignment(data, preferred) {
   return { ...data, tools, work, dispositions: selected.dispositions ?? [] };
 }
 
+// CAP-1/2. The server counts occupied slots even when the single-assignment
+// response omits the picker. Global presence and channel readiness differ.
+function digitalCapacity(data) {
+  const limits = data?.channelLimits, used = data?.channelOccupied;
+  if (limits === undefined && used === undefined) return null;
+  const unavailable = {blocked:true, note:"Channel limits unavailable. Refresh to check your capacity."};
+  if (typeof validChannelLimits !== "function" || !validChannelLimits(limits) || !used || Object.keys(used).length !== digitalChannels.length ||
+      !Number.isInteger(data.digitalMax) || data.digitalMax < 1 || data.digitalMax > 4 ||
+      !digitalChannels.every(([key]) => Number.isInteger(used[key]) && used[key] >= 0)) return unavailable;
+  const count = Object.values(used).reduce((sum, n) => sum + n, 0);
+  if (count > 4) return unavailable;
+  const ready = digitalChannels.filter(([key]) => limits[key].ready);
+  let note = "";
+  if (data.work?.channel || data.callbackReserved || data.callbackOffer) {
+    note = "Finish the current interaction before taking digital work.";
+  } else if (!ready.length) {
+    note = "All digital channels are paused. Ask your administrator to resume one.";
+  } else if (count >= data.digitalMax) {
+    note = "The shared limit has been reached. Finish work to free a slot.";
+  } else if (!ready.some(([key]) => used[key] < limits[key].max)) {
+    note = "Ready channels are full. Finish work on one of them to free a slot.";
+  }
+  return {blocked:Boolean(note), note:note || "Offers and wrap-up count toward both limits.", count};
+}
+
+function showCapacity(data) {
+  const status = digitalCapacity(data);
+  const total = find("capacity-total"), note = find("capacity-note"), list = find("capacity-counts");
+  find("agent-capacity").hidden = !status;
+  if (note.textContent !== (status?.note ?? "")) note.textContent = status?.note ?? "";
+  if (status?.count === undefined) {
+    total.textContent = "";
+    list.replaceChildren();
+    return;
+  }
+  total.textContent = status.count + " of " + data.digitalMax + " assigned across all queues";
+  list.replaceChildren(...digitalChannels.map(([key, label]) => {
+    const row = document.createElement("li");
+    const limit = data.channelLimits[key];
+    row.textContent = label + " · " + data.channelOccupied[key] + " of " + limit.max +
+      (limit.ready ? " · Ready" : " · Paused");
+    row.className = limit.ready ? "" : "paused";
+    return row;
+  }));
+}
+
 function showAssignments(data) {
+  showCapacity(data);
   const items = data.assignments ?? [];
   const picker = find("assignment-picker");
   find("assignment-list").hidden = !items.length;
@@ -3312,7 +3360,6 @@ function renderAgent(data) {
 
 function renderSelectedAgent(data, preferred) {
   data = selectedAssignment(data, preferred);
-  showAssignments(data);
   const physicalWrap = data.callbackWrap;
   if (!data.work && data.callbackReserved && physicalWrap?.state === "callback_wrap_up" &&
       typeof physicalWrap.attemptId === "string" && typeof physicalWrap.interactionId === "string" &&
@@ -3335,6 +3382,7 @@ function renderSelectedAgent(data, preferred) {
   updateViewedVoiceWork(data.work, data.voiceWithdrawal);
   data = syncPresence(data);
   agentSnapshot = data;
+  showAssignments(data);
   renderCallbackChoices(data.work || livePauseWork(data));
   find("callback-fault-banner").hidden = data.callbackReservation?.platformFault !== true;
   const notes = find("agent-pauses");

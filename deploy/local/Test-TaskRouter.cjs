@@ -78,6 +78,9 @@ try {
       "CREATE ROLE v2_event_relay NOLOGIN; CREATE ROLE v2_event_projector NOLOGIN; SET ROLE v2_schema_owner;\n"+
       ["history/schema","operations/history_grants","identity/system_accounts","identity/console"].map(name=>fs.readFileSync(path.join(root,"internal",name+".sql"),"utf8")).join("\n")+
       "\nRESET ROLE;\n"+grants+"\n"+grants);
+    const health=fs.readFileSync(path.join(__dirname,"ServiceHealth.sql"),"utf8");
+    sql(db,"SET client_min_messages=warning;\n"+health+"\n"+health+"\n"+
+      "ALTER ROLE v2_health_platform_tenant LOGIN; ALTER ROLE v2_health_report_exports LOGIN; ALTER ROLE v2_health_reporting LOGIN;");
     // Race two first installs. Both must commit a complete, reusable schema.
     docker(["exec","-i",pg,"sh","-ec",`
       cat >/tmp/exports.sql

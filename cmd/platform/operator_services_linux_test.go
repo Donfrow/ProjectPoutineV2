@@ -100,8 +100,8 @@ func testOperatorServices(t *testing.T, f coreFixture, operator *sql.DB) {
 			t.Fatalf("%s audit missing or duplicated", action)
 		}
 	}
-	_, err = f.db.ExecContext(ctx, "UPDATE v2_identity.system_accounts SET enabled=false,revision=revision+1 WHERE username='owner'")
-	coreCheck(t, err)
+	testServiceHealth(t, f, srv, owner, auditor, makeLogin("tenants"))
+	// The health fixture revoked this owner mid-request.
 	call(owner, inspect, 401, nil)
 	t.Log("INV-3 BWP-2 owner login, grant revocation, concurrent recovery and atomic audit passed")
 }

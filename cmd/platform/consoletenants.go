@@ -78,7 +78,12 @@ func (app *application) consoleTenantRoutes(mux *http.ServeMux) {
 }
 
 func (app *application) consoleListTenants(w http.ResponseWriter, r *http.Request) {
-	if _, ok := app.consoleAccess(w, r, "read"); !ok {
+	account, ok := app.requireSystemAccount(w, r, false)
+	if !ok {
+		return
+	}
+	if !consoleAllowed(account.Role, "read") {
+		writeError(w, errAccess)
 		return
 	}
 	rows, err := app.systemAccounts.db.QueryContext(r.Context(), `SELECT t.id::text,t.name,t.slug,t.active,
@@ -112,7 +117,8 @@ func (app *application) consoleListTenants(w http.ResponseWriter, r *http.Reques
 		writeError(w, err)
 		return
 	}
-	write(w, 200, map[string]any{"tenants": tenants, "catalogue": tenantLimitCatalogue, "channels": consoleChannels, "lifecycleEnabled": app.lifecycleEnabled, "operatorServices": app.operatorServices})
+	write(w, 200, map[string]any{"tenants": tenants, "catalogue": tenantLimitCatalogue, "channels": consoleChannels,
+		"lifecycleEnabled": app.lifecycleEnabled, "operatorServices": app.operatorServices, "serviceHealth": canInspectHealth(account.Role)})
 }
 
 func (app *application) consoleChangeTenant(w http.ResponseWriter, r *http.Request) {

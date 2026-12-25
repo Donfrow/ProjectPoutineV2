@@ -47,7 +47,7 @@ func consoleAudit(ctx context.Context, tx *sql.Tx, actor, action, tenantID, targ
 
 func (app *application) consoleRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /{$}", serveAsset("console.html", "text/html; charset=utf-8"))
-	for _, name := range []string{"console", "consoletenants", "consoletelecom", "consoleswitch", "consoleusers"} {
+	for _, name := range []string{"console", "consoletenants", "consolehealth", "consoletelecom", "consoleswitch", "consoleusers"} {
 		mux.HandleFunc("GET /assets/"+name+".js", serveAsset(name+".js", "text/javascript; charset=utf-8"))
 	}
 	mux.HandleFunc("GET /assets/console.css", serveAsset("console.css", "text/css; charset=utf-8"))
@@ -55,6 +55,7 @@ func (app *application) consoleRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/console/activity/{kind}", app.consoleActivity)
 	mux.HandleFunc("GET /api/console/summary", app.consoleSummary)
 	app.consoleTenantRoutes(mux)
+	mux.HandleFunc("POST /api/console/tenants/{id}/health", app.consoleHealth)
 	app.consoleTelecomRoutes(mux)
 	app.consoleSwitchRoutes(mux)
 }
@@ -128,7 +129,12 @@ func (app *application) consoleSummary(w http.ResponseWriter, r *http.Request) {
 }
 
 func (app *application) consoleActivity(w http.ResponseWriter, r *http.Request) {
-	if _, ok := app.consoleAccess(w, r, "read"); !ok {
+	account, ok := app.requireSystemAccount(w, r, false)
+	if !ok {
+		return
+	}
+	if !consoleAllowed(account.Role, "read") {
+		writeError(w, errAccess)
 		return
 	}
 	db := app.systemAccounts.db
@@ -142,7 +148,10 @@ func (app *application) consoleActivity(w http.ResponseWriter, r *http.Request) 
 	var err error
 	switch kind {
 	case "audit":
-		rows, err = db.QueryContext(r.Context(), `SELECT a.occurred_at,coalesce(t.slug,''),a.actor,a.action,a.target FROM v2_identity.console_audit a LEFT JOIN v2_identity.tenants t ON t.id=a.tenant_id WHERE ($1='' OR a.tenant_id=nullif($1,'')::uuid) ORDER BY a.id DESC LIMIT 200`, tenant)
+		rows, err = db.QueryContext(r.Context(), `SELECT a.occurred_at,coalesce(t.slug,''),a.actor,a.action,a.target
+ FROM v2_identity.console_audit a LEFT JOIN v2_identity.tenants t ON t.id=a.tenant_id
+ WHERE ($1='' OR a.tenant_id=nullif($1,'')::uuid) AND ($2 OR a.action NOT LIKE 'health.%')
+ ORDER BY a.id DESC LIMIT 200`, tenant, canInspectHealth(account.Role))
 	case "calls", "events", "failures":
 		rows, err = db.QueryContext(r.Context(), `SELECT at_time,tenant,item,status,'' FROM v2_identity.console_activity($1,nullif($2,'')::uuid) ORDER BY at_time DESC LIMIT 200`, kind, tenant)
 	default:

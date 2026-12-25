@@ -100,7 +100,7 @@ func benchQuality(app *application, r *http.Request, s identity.Session, t labTe
 		}
 		facts.QueueGrant = rec.QueueGrant{TenantID: t.ID, UserID: s.UserID, QueueID: t.Queue, Role: rec.Quality, Window: window, Observation: obs}
 		facts.Listen = rec.ListenGrant{TenantID: t.ID, UserID: s.UserID, Allowed: true, Window: window, Observation: obs}
-		rights = quality.ReviewRights{Publish: true, Score: true, Share: true, Resolve: true}
+		rights = quality.ReviewRights{Publish: true, Score: true, Share: true, Resolve: true, Coach: true}
 	}
 	owner.SetAccess(facts)
 	if action == "listen" && len(args) == 2 {
@@ -136,12 +136,12 @@ func benchQuality(app *application, r *http.Request, s identity.Session, t labTe
 		if len(args) != 2 {
 			return nil, denied
 		}
-	case "share", "withdraw":
+	case "share", "withdraw", "acknowledge":
 		if len(args) != 3 {
 			return nil, denied
 		}
 		cmd.Expected = rev
-	case "dispute", "uphold", "accept":
+	case "dispute", "uphold", "accept", "coach", "follow-up":
 		if len(args) != 4 {
 			return nil, denied
 		}
@@ -160,7 +160,7 @@ func benchQuality(app *application, r *http.Request, s identity.Session, t labTe
 	if err != nil {
 		return nil, denied
 	}
-	return map[string]any{"version": out.Form.Number, "revision": out.Revision, "score": out.Score, "shared": out.Shared, "submitted": out.Submitted, "appeal": out.Dispute}, nil
+	return map[string]any{"version": out.Form.Number, "revision": out.Revision, "score": out.Score, "shared": out.Shared, "submitted": out.Submitted, "appeal": out.Dispute, "coaching": out.Coaching.State, "plan": out.Coaching.Plan, "followUp": out.Coaching.FollowUp}, nil
 }
 
 // Restrict the operator projection to counts, scope and actor verification.
@@ -195,7 +195,7 @@ func benchQualityAudit(root string, scope rec.Scope, t labTenant) (any, error) {
 	}
 	for _, e := range history.Events {
 		expected := t.Quality
-		if e.Action == "dispute" || e.Action == "withdraw" {
+		if e.Action == "dispute" || e.Action == "withdraw" || e.Action == "acknowledge" {
 			expected = t.Agent
 		}
 		if e.Scope != scope || e.ActorID != expected || e.SessionID == "" || e.At.IsZero() {

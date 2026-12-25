@@ -105,6 +105,9 @@ node $w quality quality submit $id 1 yes
 node $w quality quality share $id 2
 node $w agent quality dispute $id 3 review_tone
 node $w quality quality uphold $id 4 verified
+node $w quality quality coach $id 5 verify_greeting
+node $w agent quality acknowledge $id 6
+node $w quality quality follow-up $id 7 completed
 node $w agent quality view $id
 node $w admin quality revoke $id
 node $w admin quality withdraw-consent $id
@@ -113,6 +116,14 @@ node $w admin quality audit $id
 ~~~
 
 The first word selects the role and the second selects the module. Listen checks access to 8,000 synthetic samples and returns the count. Purge permanently removes this case's sample data. Feedback and audit remain. If login throttling occurs, wait one minute before retrying.
+
+Coaching requires a shared submission with no unresolved or accepted dispute.
+The original agent acknowledges the plan before the evaluator can follow up.
+The score remains unchanged. These commands require the updated candidate.
+Use `node deploy/local/Install-Workbench.cjs --test quality` for a disposable
+run. Calibration compares submitted reviews from two or more reviewers on
+the same segment and form version with current media access. Its Go tests
+use multiple reviewers. This single-reviewer workbench cannot run calibration.
 
 ## Release and recovery
 

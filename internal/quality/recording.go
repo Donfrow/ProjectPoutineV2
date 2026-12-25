@@ -21,7 +21,7 @@ type RecordingReviews struct {
 	dir         string
 	permissions map[rec.Request]ReviewRights
 }
-type ReviewRights struct{ Publish, Score, Share, Resolve, Reopen, ViewOwn, Dispute bool }
+type ReviewRights struct{ Publish, Score, Share, Resolve, Reopen, ViewOwn, Dispute, Coach, Calibrate bool }
 
 func NewRecordingReviews(owner *rec.Owner, dir string) (*RecordingReviews, error) {
 	if owner == nil || dir == "" {
@@ -59,6 +59,7 @@ type RecordingReview struct {
 	Answers                               map[string]bool
 	Score                                 float64
 	Dispute, Reason, Reply                string
+	Coaching                              Coaching
 }
 
 type reviewEvent struct {
@@ -72,6 +73,9 @@ type reviewState struct {
 	Cards   map[string][]Revision
 	Reviews []RecordingReview
 	Events  []reviewEvent
+	// Preserve the original scored revision, dispute and feedback when a
+	// resolution explicitly starts another scoring pass.
+	Previous []RecordingReview
 }
 
 func (r *RecordingReviews) load(tenant string) (reviewState, error) {
@@ -133,7 +137,7 @@ func (r *RecordingReviews) apply(req rec.Request, c ReviewCommand, projection *r
 	transaction := r.owner.WithReview
 	switch c.Action {
 	// Reopening starts another scoring pass, which needs playable evidence.
-	case "view", "dispute", "withdraw", "uphold", "accept":
+	case "view", "dispute", "withdraw", "uphold", "accept", "coach", "acknowledge", "follow-up":
 		transaction = r.owner.WithFeedback
 	}
 	err := transaction(req, func(actor rec.Session, seg rec.Segment, now time.Time) error {
@@ -190,7 +194,7 @@ func (r *RecordingReviews) apply(req rec.Request, c ReviewCommand, projection *r
 				if actor.Role == rec.Agent && (!rights.ViewOwn || !target.Shared || !target.Submitted) {
 					return ErrNotFound
 				}
-				if actor.Role == rec.Quality && !(rights.Resolve || rights.Score && target.EvaluatorID == actor.UserID) {
+				if actor.Role == rec.Quality && !(rights.Resolve || (rights.Score || rights.Coach && target.Submitted && target.Shared) && target.EvaluatorID == actor.UserID) {
 					return ErrNotFound
 				}
 				if c.Action == "view" {
@@ -205,6 +209,11 @@ func (r *RecordingReviews) apply(req rec.Request, c ReviewCommand, projection *r
 				}
 				if c.Expected != target.Revision {
 					return ErrConflict
+				}
+				if c.Action == "accept-reopen" {
+					prior := *target
+					prior.Dispute, prior.Reply = "accepted", c.Note
+					state.Previous = append(state.Previous, prior)
 				}
 				if err := target.change(actor, rights, c, now); err != nil {
 					return err
@@ -232,6 +241,8 @@ func (r *RecordingReviews) apply(req rec.Request, c ReviewCommand, projection *r
 func (v *RecordingReview) change(actor rec.Session, p ReviewRights, c ReviewCommand, now time.Time) error {
 	own := actor.Role == rec.Quality && actor.UserID == v.EvaluatorID && p.Score
 	switch c.Action {
+	case "coach", "acknowledge", "follow-up":
+		return v.coach(actor, p, c, now)
 	case "save", "submit":
 		if !own {
 			return ErrNotFound
@@ -245,6 +256,10 @@ func (v *RecordingReview) change(actor rec.Session, p ReviewRights, c ReviewComm
 		}
 		v.Answers = maps.Clone(c.Answers)
 		if c.Action == "submit" {
+			if v.Dispute == "accepted" {
+				// The withdrawn submission and resolution remain in Previous.
+				v.Dispute, v.Reason, v.Reply = "", "", ""
+			}
 			v.Submitted = true
 			v.SubmittedAt = now.UTC()
 			v.Score = displayScore(earned, possible)
@@ -293,6 +308,7 @@ func (v *RecordingReview) change(actor rec.Session, p ReviewRights, c ReviewComm
 			v.Dispute = "upheld"
 		}
 		if c.Action == "accept-reopen" {
+			v.Coaching = Coaching{}
 			v.Submitted = false
 			v.SubmittedAt = time.Time{}
 			v.Shared = false

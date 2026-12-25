@@ -127,29 +127,38 @@ func TestDRJourney(t *testing.T) {
 	check(json.Unmarshal(call("POST", "/api/admin/queues", `{"name":"After restore"}`, admin, 201).Body.Bytes(), &queue))
 	payload := fmt.Sprintf(`{"queueId":"%s","externalId":"dr-fresh","subject":"After restore"}`, queue.ID)
 	call("POST", "/api/admin/interactions", payload, reporter, 403)
-	var item routing.Interaction
+	var item routing.IntakeReceipt
 	check(json.Unmarshal(call("POST", "/api/admin/interactions", payload, admin, 201).Body.Bytes(), &item))
 	if item.ID == "" || item.State != "pending" || item.QueueID != queue.ID {
 		t.Fatal("unexpected intake state")
 	}
 	var who identity.Session
 	check(json.Unmarshal(call("GET", "/api/session", "", admin, 200).Body.Bytes(), &who))
-	projector := role("v2_event_projector")
+	relay, projector := role("v2_event_relay"), role("v2_event_projector")
 	var admitted time.Time
-	ok, e := history.RelayOne(ctx, role("v2_event_relay"), who.TenantID, func(ctx context.Context, event history.Event) (int64, error) {
-		if event.InteractionID != item.ID || event.Kind != "interaction.enqueued" {
-			return 0, fmt.Errorf("unexpected admission")
+	for revision, kind := range []string{"task.received", "interaction.enqueued"} {
+		ok, e := history.RelayOne(ctx, relay, who.TenantID, func(ctx context.Context, event history.Event) (int64, error) {
+			if event.InteractionID != item.ID || event.Kind != kind || event.Revision != int64(revision) {
+				return 0, fmt.Errorf("expected %s after restore", kind)
+			}
+			if revision == 0 {
+				if event.EventID != item.EventID || !event.OccurredAt.Equal(item.ReceivedAt) {
+					return 0, fmt.Errorf("receipt changed after restore")
+				}
+			} else {
+				admitted = event.OccurredAt.UTC()
+			}
+			body, err := json.Marshal(event)
+			if err != nil {
+				return 0, err
+			}
+			seq := int64(21 + revision)
+			return seq, history.Project(ctx, projector, event.Subject(), body, seq)
+		})
+		check(e)
+		if !ok {
+			t.Fatalf("%s did not reach the relay", kind)
 		}
-		admitted = event.OccurredAt.UTC()
-		body, err := json.Marshal(event)
-		if err != nil {
-			return 0, err
-		}
-		return 21, history.Project(ctx, projector, event.Subject(), body, 21)
-	})
-	check(e)
-	if !ok {
-		t.Fatal("admission did not reach the relay")
 	}
 	var report operations.Report
 	day := admitted.Format(time.DateOnly)

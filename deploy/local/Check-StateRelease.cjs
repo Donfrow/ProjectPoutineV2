@@ -70,6 +70,7 @@ function checkReset(sql){
   assert.equal(json("acceptance-358/verified.json").archive,priorArchive);
   assert.equal(json("acceptance-358/baseline.json").archive,priorArchive);
   return resetProof(sql(`SET TRANSACTION ISOLATION LEVEL REPEATABLE READ;
+    ${fs.readFileSync(path.join(__dirname,"Require-IntakeDrained.sql"),"utf8")}
     SELECT count(*),encode(sha256(convert_to(string_agg(to_jsonb(i)::text,',' ORDER BY tenant_id,id),'UTF8')),'hex') FROM v2_routing.interactions i WHERE state IN ('offered','active','wrap_up','connecting');
     SELECT
     (SELECT count(*) FROM v2_identity.tenants WHERE id='${store.tenant}'),

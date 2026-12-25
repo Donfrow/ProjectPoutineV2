@@ -173,6 +173,13 @@ The final browser test signed in to System Admin, Admin and Agent and checked de
 
 ## Routing history
 
+For a site upgrading to synthetic Admin receipt history, follow the
+[intake upgrade sequence](task-router.md#intake-history-upgrade) first.
+The History relay publishes `tenant.<tenantId>.routing.task.received` using
+the original receipt event ID. Revision 0 records receipt. Revision 1
+records queue admission and starts queue wait. Only new Admin receipts
+have the extra event. The Router's dispatch path stays independent of this stream.
+
 The V2 relay delivers the existing PostgreSQL routing outbox to the file-backed `V2_ROUTING_HISTORY` JetStream stream. The `V2_HISTORY` durable consumer projects events into PostgreSQL and acknowledges after commit. The relay and projector use separate scoped broker and database identities. Existing outbox events are picked up on first install.
 
 Install after the [signed-in platform](#signed-in-platform). The installer validates the broker configuration, reloads V2 authorization, and creates or verifies the dedicated stream and consumer. It preserves the foundation credentials and PVC.

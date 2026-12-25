@@ -268,6 +268,20 @@ foreach ($resource in @('deployment/history-relay', 'deployment/history-projecto
     }
 }
 
+$intakeReady = Invoke-Kube -n $namespace exec postgres-0 '--' psql -XqAtw -U v2_bootstrap -d poutine_v2 -v ON_ERROR_STOP=1 -c @'
+SELECT CASE WHEN count(*)=2 THEN
+    NOT has_column_privilege('v2_routing','v2_routing.outbox','id','INSERT')
+    AND NOT has_column_privilege('v2_routing','v2_routing.intake_outbox','event_id','INSERT')
+    AND NOT has_column_privilege('v2_routing','v2_routing.intake_outbox','history_sequence','INSERT,UPDATE')
+    ELSE false END
+FROM pg_attribute
+ WHERE attrelid=to_regclass('v2_routing.intake_outbox') AND NOT attisdropped
+   AND ((attname='history_required' AND atttypid='boolean'::regtype AND attnotnull)
+        OR (attname='history_sequence' AND atttypid='bigint'::regtype AND NOT attnotnull));
+'@
+if ($intakeReady -ne 't') {
+    throw 'Apply the compatible routing intake migration before upgrading History. See task-router.md.'
+}
 $before = Get-OtherDockerMetadata
 $stagingName = "_history-build-$buildId"
 $resolvedRuntime = (Resolve-Path -LiteralPath $runtime).Path
@@ -335,12 +349,19 @@ ENTRYPOINT ["/history"]
     } finally {
         Invoke-Kube -n $namespace delete "job/$job" --ignore-not-found --wait=true --timeout=30s | Out-Null
     }
-    Apply-HistoryManifest (($documents | Where-Object { $_ -match '(?m)^kind: Deployment\r?$' }) -join "`n---`n")
-    foreach ($mode in @('relay', 'projector')) {
+    # INT-5. An old projector would quarantine and acknowledge receipt events.
+    foreach ($mode in @('projector', 'relay')) {
+        $worker = @($documents | Where-Object {
+            $_ -match '(?m)^kind: Deployment\r?$' -and $_ -match "(?m)^  name: history-$mode\r?$"
+        })
+        if ($worker.Count -ne 1 -or $worker[0] -notmatch '(?m)^  strategy: \{type: Recreate\}\r?$') {
+            throw "Expected one Recreate deployment for history-$mode."
+        }
+        Apply-HistoryManifest $worker[0]
         Invoke-Kube -n $namespace rollout status "deployment/history-$mode" --timeout=100s
         $pods = Invoke-Kube -n $namespace get pods -l "app.kubernetes.io/name=history-$mode" -o json | ConvertFrom-Json
         $current = @($pods.items | Where-Object { !$_.metadata.deletionTimestamp })
-        if ($current.Count -ne 1 -or $current[0].spec.containers[0].image -ne $image -or
+        if (@($pods.items).Count -ne 1 -or $current.Count -ne 1 -or $current[0].spec.containers[0].image -ne $image -or
             !$current[0].status.containerStatuses[0].ready -or
             ($current[0].status.containerStatuses[0].imageID -notlike "*@$manifestDigest" -and
             $current[0].status.containerStatuses[0].imageID -ne $imageConfigId)) {

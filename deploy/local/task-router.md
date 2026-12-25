@@ -66,6 +66,54 @@ Keep accepted IDs and retry deadlines. Never restart an older matcher
 against a partially migrated schema. Rehearse a coordinated restore or
 forward fix in isolation before reopening traffic.
 
+### Intake history upgrade
+
+For INT-4, INT-5 and EVT-3, the tenant platform commits the synthetic Admin
+receipt before attempting enqueue. The History relay can publish it while
+the Router is unavailable. It never publishes subject text or the external
+ID. Delivery to History and handoff to the Router have separate markers.
+An older receipt or a retry that adopts a legacy interaction keeps its ID
+and creates no new history observation.
+
+On a fresh site, install the base platform and then [History](README.md#routing-history)
+before admitting traffic. For an upgrade, pause intake and drain existing
+writers and relays. Preserve the database, stream and durable consumer.
+
+1. Apply the compatible [routing migration](../../internal/routing/schema.sql)
+   under the schema owner in a transaction. Check the callback catalog first.
+   Sites with guarded extensions need a qualified migration that preserves
+   their interaction and reservation constraints. The same prerequisite
+   applies to restored databases and installed-schema callback clones.
+2. Run [Start-History](Start-History.ps1) to apply the [History migration](../../internal/history/schema.sql).
+   It checks both intake columns, replaces the projector and verifies its
+   running image before starting the new relay. Older projectors would
+   quarantine receipt events and older relays could publish enqueue first.
+3. Replace the tenant platform and workspace. [Start-Platform](Start-Platform.ps1)
+   checks existing History deployments and pods for receipt support.
+   Confirm one test intake produces one receipt and one admission with the
+   same interaction ID. Verify the receipt event ID against the POST result.
+   Reporting should count one entry. Check for new quarantines before opening traffic.
+
+Monitor publishing lag as well as pending handoffs. Use an authorized
+maintenance connection with visibility across the tenants being checked.
+
+~~~sql
+SELECT count(*) AS pending_publications,
+       clock_timestamp() - min(received_at) AS oldest_age
+FROM v2_routing.intake_outbox
+WHERE history_required AND history_sequence IS NULL;
+~~~
+
+If only **Task received** appears, check the receipt status API for handoff
+and inspect the relay backlog and consumer lag. Check stream capacity before
+retrying. A broker outage leaves the receipt pending for automatic replay.
+Retain the event ID and original source time. After the broker deduplication
+window, replays can have a different sequence while projecting the same event.
+Never clear a marker to force progress. Keep the compatible workers while
+draining. [The release check](Require-IntakeDrained.sql) blocks a rollback
+over unpublished receipts or incomplete handoffs. Keep the new projector
+for any stream containing receipt events, including after restore.
+
 ## Isolated acceptance
 
 Use Node, Go 1.26+ and the desktop-linux Docker context with postgres:16
@@ -77,7 +125,16 @@ $env:GOMODCACHE = Join-Path (Get-Location) 'bin/projectpoutine-v2/go-module-cach
 go mod download
 node deploy/local/Test-TaskRouter.cjs
 node deploy/local/Test-TaskRouter.cjs --callback-service
+node deploy/local/Test-TaskRouter.cjs --history
+& ./deploy/local/Test-HistoryUpgrade.ps1
 ~~~
+
+The History suite also needs the cached `nats:2-alpine` image pinned by
+digest in [Test-TaskRouter.cjs](Test-TaskRouter.cjs). It runs the actual
+bootstrap, relay and projector binaries under the installer's broker ACLs
+with isolated PostgreSQL, Redis and JetStream. Each worker can override
+the default health listener `:8080` with `EVENT_HEALTH_ADDR` when sharing
+the test network. The PowerShell check uses mocked Kubernetes operations.
 
 The suite compiles Linux binaries, starts disposable PostgreSQL and Redis
 on isolated loopback and tests two Router processes, crash recovery, Redis

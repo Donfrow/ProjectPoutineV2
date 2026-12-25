@@ -38,10 +38,12 @@ func (event Event) Subject() string { return "tenant." + event.TenantID + ".rout
 
 func (event Event) valid() bool {
 	if event.Version != 1 || !uuid.MatchString(event.EventID) || !uuid.MatchString(event.TenantID) ||
-		!uuid.MatchString(event.InteractionID) || event.Revision < 1 || event.OccurredAt.IsZero() {
+		!uuid.MatchString(event.InteractionID) || event.OccurredAt.IsZero() {
 		return false
 	}
 	switch event.Kind {
+	case "task.received":
+		return event.Revision == 0
 	case "interaction.enqueued", "interaction.voice_transfer_arrived", "interaction.callback_queued":
 		return event.Revision == 1
 	case "interaction.callback_resumed", "interaction.callback_deferred_cancelled", "interaction.callback_cancelled",
@@ -82,6 +84,29 @@ func Tenants(ctx context.Context, db *sql.DB, after string) ([]string, error) {
 	return ids, rows.Err()
 }
 
+// INT-4, INT-5: select both heads in one snapshot. Even if the database clock
+// moves backwards, no lifecycle event can pass an unpublished receipt. Never
+// lock an intake row while waiting for the broker, as Router needs that row.
+const nextEvent = `
+	(SELECT true AS receipt, r.event_id, r.id AS interaction_id, 0::bigint AS revision,
+	        r.event_kind, r.received_at AS occurred_at
+	 FROM v2_routing.intake_outbox r
+	 WHERE r.tenant_id=$1 AND r.history_required AND r.history_sequence IS NULL
+	 ORDER BY r.received_at,r.event_id LIMIT 1)
+	UNION ALL
+	(SELECT false, o.id, o.interaction_id, o.revision, o.event_kind, o.occurred_at
+	 FROM v2_routing.outbox o
+	 WHERE o.tenant_id=$1
+	   AND NOT EXISTS (SELECT FROM v2_history.delivery d WHERE (d.tenant_id,d.event_id)=(o.tenant_id,o.id))
+	   AND NOT EXISTS (SELECT FROM v2_routing.intake_outbox r
+	     WHERE r.tenant_id=o.tenant_id AND r.id=o.interaction_id
+	       AND r.history_required AND r.history_sequence IS NULL)
+	   AND NOT EXISTS (SELECT FROM v2_routing.outbox earlier
+	     WHERE earlier.tenant_id=o.tenant_id AND earlier.interaction_id=o.interaction_id AND earlier.revision<o.revision
+	       AND NOT EXISTS (SELECT FROM v2_history.delivery d WHERE (d.tenant_id,d.event_id)=(earlier.tenant_id,earlier.id)))
+	 ORDER BY o.occurred_at,o.id LIMIT 1)
+	ORDER BY occurred_at,event_id LIMIT 1`
+
 // RelayOne holds the tenant's relay fence until the publish acknowledgment and
 // delivery marker commit. Ambiguous publishes retry the same durable event ID.
 func RelayOne(ctx context.Context, db *sql.DB, tenant string, publish func(context.Context, Event) (int64, error)) (bool, error) {
@@ -99,14 +124,9 @@ func RelayOne(ctx context.Context, db *sql.DB, tenant string, publish func(conte
 		return false, err
 	}
 	event := Event{Version: 1, TenantID: tenant}
-	err = tx.QueryRowContext(ctx, `SELECT o.id::text,o.interaction_id::text,o.revision,o.event_kind,o.occurred_at
-		FROM v2_routing.outbox o WHERE o.tenant_id=$1 AND NOT EXISTS
-		    (SELECT FROM v2_history.delivery d WHERE (d.tenant_id,d.event_id)=(o.tenant_id,o.id))
-		  AND NOT EXISTS (SELECT FROM v2_routing.outbox earlier
-		    WHERE earlier.tenant_id=o.tenant_id AND earlier.interaction_id=o.interaction_id AND earlier.revision<o.revision
-		      AND NOT EXISTS (SELECT FROM v2_history.delivery d WHERE (d.tenant_id,d.event_id)=(earlier.tenant_id,earlier.id)))
-		ORDER BY o.occurred_at,o.id LIMIT 1`, tenant).
-		Scan(&event.EventID, &event.InteractionID, &event.Revision, &event.Kind, &event.OccurredAt)
+	var receipt bool
+	err = tx.QueryRowContext(ctx, nextEvent, tenant).
+		Scan(&receipt, &event.EventID, &event.InteractionID, &event.Revision, &event.Kind, &event.OccurredAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -114,17 +134,27 @@ func RelayOne(ctx context.Context, db *sql.DB, tenant string, publish func(conte
 		return false, err
 	}
 	event.OccurredAt = event.OccurredAt.UTC()
-	if !event.valid() {
+	if !event.valid() || receipt != (event.Kind == "task.received") {
 		return false, errors.New("unsupported routing outbox record")
 	}
 	sequence, err := publish(ctx, event)
 	if err != nil {
 		return false, err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO v2_history.delivery (tenant_id,event_id,stream_sequence) VALUES ($1,$2,$3)`,
-		tenant, event.EventID, sequence)
+	if sequence <= 0 {
+		return false, errors.New("invalid history stream sequence")
+	}
+	mark := `INSERT INTO v2_history.delivery (tenant_id,event_id,stream_sequence) VALUES ($1,$2,$3)`
+	if receipt {
+		mark = `UPDATE v2_routing.intake_outbox SET history_sequence=$3
+			WHERE tenant_id=$1 AND event_id=$2 AND history_required AND history_sequence IS NULL`
+	}
+	result, err := tx.ExecContext(ctx, mark, tenant, event.EventID, sequence)
 	if err != nil {
 		return false, err
+	}
+	if count, err := result.RowsAffected(); err != nil || count != 1 {
+		return false, errors.New("history delivery marker was not recorded")
 	}
 	if err := tx.Commit(); err != nil {
 		return false, err
@@ -135,7 +165,8 @@ func RelayOne(ctx context.Context, db *sql.DB, tenant string, publish func(conte
 // Project commits either an immutable history event, a matching duplicate, or
 // a bounded quarantine record. The caller acknowledges only after it returns nil.
 func Project(ctx context.Context, db *sql.DB, subject string, data []byte, sequence int64) error {
-	var event Event
+	// Revision zero must be explicit. Missing and null fields leave this sentinel unchanged.
+	event := Event{Revision: -1}
 	if len(data) > MaxPayload || !wirejson.Decode(data, &event) || !event.valid() || subject != event.Subject() {
 		return quarantine(ctx, db, sequence, "invalid_envelope")
 	}

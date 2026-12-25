@@ -119,7 +119,10 @@ async function replaceTenant(action){
     // Let the current assignment reach history before the restart guard.
     for(let n=0;n<40;n++){
       const backlog=kube(["exec","-i","postgres-0","--","psql","-XqAtw","-U","v2_bootstrap","-d","poutine_v2","-v","ON_ERROR_STOP=1"],
-        "SELECT count(*) FROM v2_routing.outbox o WHERE NOT EXISTS (SELECT FROM v2_history.delivery d WHERE (d.tenant_id,d.event_id)=(o.tenant_id,o.id))");
+        `SELECT (SELECT count(*) FROM v2_routing.outbox o WHERE NOT EXISTS
+          (SELECT FROM v2_history.delivery d WHERE (d.tenant_id,d.event_id)=(o.tenant_id,o.id)))
+          + (SELECT count(*) FROM v2_routing.intake_outbox WHERE delivered_at IS NULL OR
+            (history_required AND history_sequence IS NULL))`);
       if(backlog==="0")break;
       requireOK(n<39);
       await sleep(500);

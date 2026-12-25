@@ -450,9 +450,22 @@ foreach ($resource in @('deployment/platform-system', 'deployment/platform-tenan
     }
 }
 
-$baseCompatible = Invoke-Kube -n $namespace exec postgres-0 -- psql -XqAtw -U v2_bootstrap -d poutine_v2 -v ON_ERROR_STOP=1 -c "SELECT to_regclass('v2_voice.callback_local_deferral_due') IS NULL"
+$baseCompatible = Invoke-Kube -n $namespace exec postgres-0 '--' psql -XqAtw -U v2_bootstrap -d poutine_v2 -v ON_ERROR_STOP=1 -c "SELECT to_regclass('v2_voice.callback_local_deferral_due') IS NULL"
 if ($baseCompatible -ne 't') {
     throw 'This base installer cannot replace an upgraded deferral catalog. Use a separately qualified upgrade.'
+}
+# INT-5. A fresh site may accumulate receipts before installing History. An
+# existing relay or projector must understand the new predecessor contract.
+foreach ($mode in @('projector', 'relay')) {
+    $existing = Invoke-Kube -n $namespace get "deployment/history-$mode" --ignore-not-found -o json
+    $pods = Invoke-Kube -n $namespace get pods -l "app.kubernetes.io/name=history-$mode" -o json | ConvertFrom-Json
+    $metadata = @($pods.items | ForEach-Object { $_.metadata })
+    if ($existing) { $metadata += ($existing | ConvertFrom-Json).spec.template.metadata }
+    foreach ($item in $metadata) {
+        if ($item.labels.'projectpoutine.version' -ne 'v2' -or $item.annotations.'projectpoutine.intake-history' -ne 'v1') {
+            throw "Upgrade history-$mode for intake receipts before replacing the tenant platform. See task-router.md."
+        }
+    }
 }
 $before = Get-OtherDockerMetadata
 $stagingName = "_platform-build-$buildId"

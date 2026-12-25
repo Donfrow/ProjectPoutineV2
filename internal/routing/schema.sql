@@ -148,6 +148,16 @@ CREATE TABLE IF NOT EXISTS v2_routing.outbox (
     FOREIGN KEY (tenant_id, interaction_id) REFERENCES v2_routing.interactions(tenant_id, id),
     FOREIGN KEY (tenant_id, agent_id) REFERENCES v2_identity.users(tenant_id, id)
 );
+-- INT-5: only the intake receipt can publish the revision-zero observation.
+DO $lifecycle_event$
+BEGIN
+    IF NOT EXISTS (SELECT FROM pg_constraint WHERE conrelid='v2_routing.outbox'::regclass
+        AND conname='outbox_lifecycle_event') THEN
+        ALTER TABLE v2_routing.outbox ADD CONSTRAINT outbox_lifecycle_event
+            CHECK (revision > 0 AND event_kind <> 'task.received');
+    END IF;
+END;
+$lifecycle_event$;
 
 CREATE TABLE IF NOT EXISTS v2_routing.dispositions (
     tenant_id uuid NOT NULL REFERENCES v2_identity.tenants(id),
@@ -221,7 +231,12 @@ $routing_rls$;
 REVOKE ALL ON SCHEMA v2_routing FROM PUBLIC;
 REVOKE ALL ON ALL TABLES IN SCHEMA v2_routing FROM PUBLIC;
 GRANT USAGE ON SCHEMA v2_routing TO v2_routing;
-GRANT SELECT, INSERT ON v2_routing.queues, v2_routing.queue_members, v2_routing.outbox TO v2_routing;
+GRANT SELECT, INSERT ON v2_routing.queues, v2_routing.queue_members TO v2_routing;
+-- EVT-3: both sources share a broker message-ID namespace. Keep lifecycle
+-- IDs database-generated so an ordinary writer cannot reuse a receipt ID.
+REVOKE INSERT ON v2_routing.outbox FROM v2_routing;
+GRANT SELECT, INSERT(tenant_id,interaction_id,revision,event_kind,agent_id,occurred_at)
+    ON v2_routing.outbox TO v2_routing;
 GRANT SELECT, INSERT ON v2_routing.dispositions, v2_routing.completion_receipts TO v2_routing;
 GRANT SELECT, INSERT ON v2_routing.disposition_groups, v2_routing.disposition_group_members TO v2_routing;
 GRANT SELECT, INSERT, DELETE ON v2_routing.queue_disposition_groups TO v2_routing;
@@ -316,6 +331,13 @@ CREATE TABLE IF NOT EXISTS v2_routing.intake_outbox (
     UNIQUE (tenant_id,external_id),
     FOREIGN KEY (tenant_id,pending_queue) REFERENCES v2_routing.queues(tenant_id,id)
 );
+-- INT-4, EVT-3: routing handoff and history publication are independent.
+-- Old receipts and adopted legacy interactions have no new event to publish.
+ALTER TABLE v2_routing.intake_outbox ADD COLUMN IF NOT EXISTS history_required boolean NOT NULL DEFAULT false;
+ALTER TABLE v2_routing.intake_outbox ADD COLUMN IF NOT EXISTS history_sequence bigint
+    CHECK (history_sequence IS NULL OR (history_required AND history_sequence > 0));
+CREATE INDEX IF NOT EXISTS intake_history_pending ON v2_routing.intake_outbox(tenant_id,received_at,event_id)
+    WHERE history_required AND history_sequence IS NULL;
 CREATE INDEX IF NOT EXISTS intake_pending ON v2_routing.intake_outbox(tenant_id,queue_id,received_at,id)
     WHERE delivered_at IS NULL;
 ALTER TABLE v2_routing.intake_outbox ENABLE ROW LEVEL SECURITY;
@@ -324,7 +346,11 @@ DROP POLICY IF EXISTS tenant_scope ON v2_routing.intake_outbox;
 CREATE POLICY tenant_scope ON v2_routing.intake_outbox TO v2_routing
     USING (tenant_id=nullif(current_setting('app.current_tenant',true),'')::uuid)
     WITH CHECK (tenant_id=nullif(current_setting('app.current_tenant',true),'')::uuid);
-GRANT SELECT, INSERT, UPDATE(dispatch_after,delivered_at) ON v2_routing.intake_outbox TO v2_routing;
+-- Replace the old table-wide INSERT grant. The database generates the event
+-- identity and only the history relay may set its broker sequence.
+REVOKE INSERT ON v2_routing.intake_outbox FROM v2_routing;
+GRANT SELECT, INSERT(tenant_id,id,queue_id,external_id,subject,received_at,dispatch_after,delivered_at,history_required),
+    UPDATE(dispatch_after,delivered_at) ON v2_routing.intake_outbox TO v2_routing;
 
 DROP POLICY IF EXISTS intake_discovery ON v2_routing.intake_outbox;
 CREATE POLICY intake_discovery ON v2_routing.intake_outbox FOR SELECT TO v2_schema_owner

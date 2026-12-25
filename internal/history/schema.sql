@@ -16,7 +16,7 @@ CREATE TABLE IF NOT EXISTS v2_history.events (
     tenant_id uuid NOT NULL,
     event_id uuid NOT NULL,
     interaction_id uuid NOT NULL,
-    revision bigint NOT NULL CHECK (revision > 0),
+    revision bigint NOT NULL,
     kind text NOT NULL,
     occurred_at timestamptz NOT NULL,
     digest bytea NOT NULL CHECK (octet_length(digest) = 32),
@@ -25,6 +25,17 @@ CREATE TABLE IF NOT EXISTS v2_history.events (
     PRIMARY KEY (tenant_id, event_id),
     UNIQUE (tenant_id, interaction_id, revision)
 );
+
+-- INT-5: reserve zero for the receipt observation without renumbering any
+-- Router revisions. Validate once, before relaxing the pre-upgrade check.
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT FROM pg_constraint WHERE conrelid='v2_history.events'::regclass
+                    AND conname='events_kind_revision_check') THEN
+        ALTER TABLE v2_history.events ADD CONSTRAINT events_kind_revision_check
+            CHECK ((kind='task.received' AND revision=0) OR (kind<>'task.received' AND revision>0));
+    END IF;
+    ALTER TABLE v2_history.events DROP CONSTRAINT IF EXISTS events_revision_check;
+END $$;
 
 CREATE INDEX IF NOT EXISTS history_recent
     ON v2_history.events (tenant_id, occurred_at DESC, revision DESC, event_id DESC);
@@ -54,6 +65,20 @@ REVOKE ALL ON ALL TABLES IN SCHEMA v2_history FROM PUBLIC;
 GRANT USAGE ON SCHEMA v2_identity, v2_routing TO v2_event_relay;
 GRANT SELECT (id) ON v2_identity.tenants TO v2_event_relay;
 GRANT SELECT (tenant_id, id, interaction_id, revision, event_kind, occurred_at) ON v2_routing.outbox TO v2_event_relay;
+-- The publisher can acknowledge a required receipt once. Router handoff and
+-- customer fields are outside its contract, even when tenant scope is set.
+DROP POLICY IF EXISTS receipt_relay_read ON v2_routing.intake_outbox;
+CREATE POLICY receipt_relay_read ON v2_routing.intake_outbox FOR SELECT TO v2_event_relay
+    USING (tenant_id = nullif(current_setting('app.current_tenant', true), '')::uuid AND history_required);
+DROP POLICY IF EXISTS receipt_relay_mark ON v2_routing.intake_outbox;
+CREATE POLICY receipt_relay_mark ON v2_routing.intake_outbox FOR UPDATE TO v2_event_relay
+    USING (tenant_id = nullif(current_setting('app.current_tenant', true), '')::uuid
+           AND history_required AND history_sequence IS NULL)
+    WITH CHECK (tenant_id = nullif(current_setting('app.current_tenant', true), '')::uuid
+                AND history_required AND history_sequence > 0);
+REVOKE ALL ON v2_routing.intake_outbox FROM v2_event_relay;
+GRANT SELECT (tenant_id, id, event_id, event_kind, received_at, history_required, history_sequence),
+      UPDATE (history_sequence) ON v2_routing.intake_outbox TO v2_event_relay;
 GRANT USAGE ON SCHEMA v2_history TO v2_event_relay, v2_event_projector, v2_routing;
 GRANT SELECT, INSERT ON v2_history.delivery TO v2_event_relay;
 GRANT INSERT, SELECT (tenant_id, event_id, digest) ON v2_history.events TO v2_event_projector;

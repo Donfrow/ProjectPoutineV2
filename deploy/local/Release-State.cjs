@@ -39,7 +39,8 @@ function guard(){
 }
 function idle(tenant){
   const filter=tenant?" AND tenant_id <> '"+tenant+"'":"";
-  assert.equal(sql("SELECT (SELECT count(*) FROM v2_identity.sessions WHERE expires_at>now()"+filter+"),"+
+  const drained=fs.readFileSync(path.join(__dirname,"Require-IntakeDrained.sql"),"utf8");
+  assert.equal(sql(drained+"\nSELECT (SELECT count(*) FROM v2_identity.sessions WHERE expires_at>now()"+filter+"),"+
     "(SELECT count(*) FROM v2_voice.bindings WHERE enabled OR NOT drained),"+
     "(SELECT count(*) FROM v2_voice.callback_local_deferral_due),(SELECT count(*) FROM v2_history.quarantine),"+
     "(SELECT count(*) FROM v2_sms.reply_intents WHERE status='queued'),"+

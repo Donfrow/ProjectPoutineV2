@@ -282,7 +282,9 @@ SELECT i.tenant_id,'$event',i.id,2,'interaction.completed',clock_timestamp(),sha
 FROM v2_routing.interactions AS i JOIN v2_identity.tenants AS t ON t.id=i.tenant_id
 WHERE i.tenant_id='$($Tenant.Id)' AND i.id='$($Work.id)' AND t.slug='$($Tenant.Slug)'
   AND i.external_id='$run-foreign' AND i.state='pending'
-  AND (SELECT count(*)=1 FROM v2_history.events e WHERE (e.tenant_id,e.interaction_id)=(i.tenant_id,i.id))
+  AND (SELECT count(*)=2 AND count(*) FILTER (WHERE kind='task.received' AND revision=0)=1
+          AND count(*) FILTER (WHERE kind='interaction.enqueued' AND revision=1)=1
+       FROM v2_history.events e WHERE (e.tenant_id,e.interaction_id)=(i.tenant_id,i.id))
 RETURNING event_id;
 "@
     if ((Invoke-Database $sql) -cne $event) { throw 'Exact synthetic missing-evidence fixture was not inserted.' }
@@ -471,9 +473,15 @@ try {
     Assert-SupervisorQueue $sup1 $q2 1 | Out-Null
     Write-Output 'Admin scope replacement, disjoint queue/agent grants, live lifecycle counts and immediate revocation passed.'
 
-    $history = Read-ProjectedTimeline $a $work1.id 5
-    $historySecond = Read-ProjectedTimeline $a $work2.id 1
-    $historyB = Read-ProjectedTimeline $b $foreignWork.id 1
+    $history = Read-ProjectedTimeline $a $work1.id 6
+    $historySecond = Read-ProjectedTimeline $a $work2.id 2
+    $historyB = Read-ProjectedTimeline $b $foreignWork.id 2
+    foreach ($timeline in @($history,$historySecond,$historyB)) {
+        if (!$timeline['task.received'] -or !$timeline['interaction.enqueued'] -or $timeline['task.received'] -gt $timeline['interaction.enqueued']) {
+            throw 'Missing or out-of-order synthetic intake and queue admission.'
+        }
+    }
+    $received = $history['task.received']
     $entered = $history['interaction.enqueued']
     $accepted = $history['offer.accepted']
     $wrap = $history['interaction.wrap_up']
@@ -482,6 +490,11 @@ try {
         throw 'Fixture awaits a valid chronological sequence for independent metric checks.'
     }
     $end = $completed.AddSeconds(1)
+    if ($received -lt $entered) {
+        $intakeOnly = Get-Report $reportA $received $entered
+        if ($intakeOnly.entered -ne 0 -or $intakeOnly.completed -ne 0) { throw 'Intake was counted as a routing event.' }
+        Assert-Measure $intakeOnly.wait 0 0 'No queue wait before admission'
+    }
     $inclusive = Get-Report $reportA $entered $end
     if ($inclusive.entered -ne 2 -or $inclusive.completed -ne 1 -or !$inclusive.asOf -or !$inclusive.latestReceivedAt) {
         throw 'Full period mix or metric freshness did not match exact tenant fixture events.'
@@ -503,7 +516,7 @@ try {
     Expect-Http (Invoke-Http "$genericReport&tenantId=$($b.Id)" -Cookie $reportA.Cookie) @(422) 'Reject caller-supplied tenant scope' | Out-Null
 
     Add-SyntheticMissingDurations $b $foreignWork
-    $partial = Read-ProjectedTimeline $b $foreignWork.id 2
+    $partial = Read-ProjectedTimeline $b $foreignWork.id 3
     $bComplete = $partial['interaction.completed']
     $missing = Get-Report $reportB $bComplete $bComplete.AddSeconds(1)
     if ($missing.entered -ne 0 -or $missing.completed -ne 1) { throw 'Incomplete history did not retain its completion count.' }

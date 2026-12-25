@@ -1,6 +1,6 @@
 "use strict";
 // Run with node deploy/local/Test-TaskRouter.cjs from a warmed Go checkout.
-// Both servers share a loopback-only namespace. Nothing connects to the installed stack.
+// All servers share a loopback-only namespace. Nothing connects to the installed stack.
 const {execFileSync} = require("node:child_process");
 const {randomBytes, randomUUID} = require("node:crypto");
 const fs = require("node:fs");
@@ -8,7 +8,8 @@ const path = require("node:path");
 const {schema} = require("./Build-RecoveryKit.cjs");
 const root = path.resolve(__dirname, "../..");
 const withCallbacks = process.argv[2] === "--callback-service";
-if (process.argv.length !== (withCallbacks ? 3 : 2)) throw Error("Expected no arguments or --callback-service");
+const withHistory = process.argv[2] === "--history";
+if (process.argv.length !== (withCallbacks || withHistory ? 3 : 2)) throw Error("Expected no arguments, --history or --callback-service");
 const cache = path.join(root, "bin/projectpoutine-v2");
 fs.mkdirSync(cache, {recursive:true});
 const dir = fs.mkdtempSync(path.join(cache, "router-qa-"));
@@ -29,7 +30,9 @@ function start(name, ...args) {
   containers.unshift(id);
 }
 try {
-  for (const [name,flags,pkg] of [["taskrouter",["build"],"./cmd/taskrouter"],["qa",["test","-c"],"./internal/routing"],["api",["test","-c"],"./cmd/platform"]]) {
+  const builds = [["taskrouter",["build"],"./cmd/taskrouter"],["qa",["test","-c"],"./internal/routing"],["api",["test","-c"],"./cmd/platform"]];
+  if (withHistory) builds.push(["events",["build"],"./cmd/events"],["history",["test","-c"],"./internal/history"]);
+  for (const [name,flags,pkg] of builds) {
     execFileSync("go",[...flags,"-mod=readonly","-trimpath","-o",path.join(dir,name),pkg],
       {cwd:root,env,windowsHide:true,stdio:"inherit"});
   }
@@ -55,10 +58,43 @@ try {
       fs.readFileSync(path.join(root,"internal/voice/callback_service.sql"),"utf8")+"\nCOMMIT;");
     sql("postgres","ALTER DATABASE poutine_v2 RENAME TO "+db+";");
   }
-  for (const name of ["taskrouter","qa","api"]) docker(["cp",path.join(dir,name),pg+":/tmp/"+name]);
-  docker(["exec",pg,"chmod","755","/tmp/taskrouter","/tmp/qa","/tmp/api"]);
-  for (const [binary,test] of [["qa","TestTaskRouterRecovery"],["qa","TestIntakeRecovery"],["api","TestRouterJSON"],["qa","TestCoreScale"]]) {
-    const result = docker(["exec","-u","postgres","-e","V2_TASKROUTER_QA="+password,pg,
+  const binaries = builds.map(([name])=>name);
+  if (withHistory) {
+    const guard = path.join(__dirname,"Require-IntakeDrained.sql");
+    docker(["cp",guard,pg+":/tmp/Require-IntakeDrained.sql"]);
+    sql("postgres","BEGIN READ ONLY;\n"+fs.readFileSync(guard,"utf8")+"\nROLLBACK;");
+    // Rehearse an upgrade over the old positive-only check and table-wide INSERT.
+    const read = name=>fs.readFileSync(path.join(root,"internal",name+".sql"),"utf8");
+    sql(db,"SET client_min_messages=warning; CREATE ROLE v2_ops_reporting NOLOGIN; "+
+      "CREATE ROLE v2_event_relay LOGIN NOINHERIT; CREATE ROLE v2_event_projector LOGIN NOINHERIT; SET ROLE v2_schema_owner;\n"+
+      read("history/schema")+"\nGRANT INSERT ON v2_routing.intake_outbox, v2_routing.outbox TO v2_routing;\n"+
+      "ALTER TABLE v2_history.events DROP CONSTRAINT IF EXISTS events_kind_revision_check, DROP CONSTRAINT IF EXISTS events_revision_check, ADD CONSTRAINT events_revision_check CHECK (revision > 0);\n"+
+      "BEGIN;\n"+read("routing/schema")+"\n"+read("history/schema")+"\n"+read("operations/history_grants")+"\nCOMMIT;");
+    // Run the pinned broker as a child of the test so a real disconnect and
+    // restart reuse its file store without exposing a Docker socket or port.
+    const source = docker(["create","--pull=never","--network","none",
+      "nats@sha256:ad7a43eb7e3337c3c38ce5d784d1461791f95f730f252d2b25eee699752a0ca3"]);
+    if (!/^[a-f0-9]{64}$/.test(source)) throw Error("Missing broker image container");
+    containers.unshift(source);
+    docker(["cp",source+":/usr/local/bin/nats-server",path.join(dir,"nats-server")]);
+    binaries.push("nats-server");
+    const installer = fs.readFileSync(path.join(__dirname,"Start-History.ps1"),"utf8").replaceAll("\r\n","\n");
+    const probe = installer.match(/\$intakeReady = [^\n]+-c @'\n([\s\S]*?)\n'@/);
+    if (!probe || sql(db,probe[1]) !== "t" ||
+        sql(db,"BEGIN; GRANT INSERT(id) ON v2_routing.outbox TO v2_routing;\n"+probe[1]+"\nROLLBACK;") !== "f") {
+      throw Error("History installer failed to check receipt prerequisites");
+    }
+    const auth = installer.match(/\$replacement = @'\n(authorization \{[\s\S]*?\n\})\n'@/);
+    if (!auth || !["FOUNDATION","RELAY","PROJECTOR"].every(k=>auth[1].includes(k+"_SECRET"))) throw Error("Missing history ACLs");
+    docker(["exec","-i","-u","postgres",pg,"sh","-ec","umask 077; cat >/tmp/nats.conf"],
+      auth[1].replace(/(FOUNDATION|RELAY|PROJECTOR)_SECRET/g,(_,user)=>user+password)+"\n");
+  }
+  for (const name of binaries) docker(["cp",path.join(dir,name),pg+":/tmp/"+name]);
+  docker(["exec",pg,"chmod","755",...binaries.map(name=>"/tmp/"+name)]);
+  const tests = withHistory ? [["api","TestRouterJSON"],["qa","TestIntakeHistoryGrants"],["history","TestIntakeHistoryRelay"]]
+    : [["qa","TestTaskRouterRecovery"],["qa","TestIntakeRecovery"],["api","TestRouterJSON"],["qa","TestCoreScale"]];
+  for (const [binary,test] of tests) {
+    const result = docker(["exec","-u","postgres","-e","V2_TASKROUTER_QA="+password,"-e","V2_HISTORY_QA="+withHistory,pg,
       "/tmp/"+binary,"-test.v","-test.timeout=80s","-test.run=^"+test+"$"]);
     console.log(result);
     if (!result.includes("--- PASS: "+test+" ")) throw Error("Missing successful "+test);

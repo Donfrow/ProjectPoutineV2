@@ -143,12 +143,32 @@ function New-Tenant([string] $Suffix) {
 
 function New-Interaction($Tenant, [string] $Name) {
     $queue = Expect-Http (Invoke-Http /api/admin/queues @{name="History QA $Name"} $Tenant.Cookie) @(201) 'Create QA queue'
-    $interaction = Expect-Http (Invoke-Http /api/admin/interactions @{queueId=$queue.id;externalId="$run-$Name";subject="History QA $Name"} $Tenant.Cookie) @(201) 'Admit QA interaction'
-    return @{Id=$interaction.id;Queue=$queue.id}
+    $interaction = Expect-Http (Invoke-Http /api/admin/interactions @{queueId=$queue.id;externalId="$run-$Name";subject="History QA $Name"} $Tenant.Cookie) @(201,202) 'Receive QA interaction'
+    Assert-UUID $interaction.id
+    Assert-UUID $interaction.eventId
+    return @{Id=$interaction.id;Queue=$queue.id;EventId=$interaction.eventId;ReceivedAt=$interaction.receivedAt}
 }
 
 function Get-Chronology($Tenant) {
     return Expect-Http (Invoke-Http /api/admin/history -Cookie $Tenant.Cookie) @(200) 'Read signed-in QA chronology'
+}
+
+# INT-4, EVT-3. History is newest first. Only admission starts routing revision 1.
+function Assert-AdmissionHistory($Interaction, $Events) {
+    if ($Events.Count -ne 2) { throw 'Expected exactly one receipt and one admission.' }
+    foreach ($event in $Events) {
+        Assert-UUID $event.eventId
+        if ($event.interactionId -ne $Interaction.Id -or !$event.occurredAt -or
+            @($event.PSObject.Properties.Name | Where-Object { $_ -notin @('eventId','interactionId','revision','kind','occurredAt') }).Count) {
+            throw 'Unexpected interaction or fields in Admin history.'
+        }
+    }
+    $queued, $receipt = $Events
+    if ($receipt.kind -cne 'task.received' -or $receipt.revision -ne 0 -or $receipt.eventId -ne $Interaction.EventId -or
+        [DateTimeOffset] $receipt.occurredAt -ne [DateTimeOffset] $Interaction.ReceivedAt -or
+        $queued.kind -cne 'interaction.enqueued' -or $queued.revision -ne 1 -or $queued.eventId -eq $Interaction.EventId) {
+        throw 'Admin history failed to distinguish the original intake receipt from admission.'
+    }
 }
 
 function Invoke-Database([string] $SQL) {
@@ -207,7 +227,19 @@ function Assert-DatabaseRoles {
 SELECT (SELECT count(*)=2 FROM pg_roles WHERE rolname IN ('v2_event_relay','v2_event_projector') AND NOT rolsuper AND NOT rolbypassrls)
    AND (SELECT count(*)=2 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='v2_history' AND c.relname IN ('delivery','events') AND c.relrowsecurity AND c.relforcerowsecurity)
    AND NOT has_table_privilege('v2_event_relay','v2_routing.outbox','UPDATE')
+   AND NOT has_column_privilege('v2_routing','v2_routing.outbox','id','INSERT')
+   AND NOT has_column_privilege('v2_routing','v2_routing.intake_outbox','event_id','INSERT')
    AND NOT has_column_privilege('v2_event_relay','v2_routing.outbox','agent_id','SELECT')
+   AND (SELECT relrowsecurity AND relforcerowsecurity FROM pg_class WHERE oid='v2_routing.intake_outbox'::regclass)
+   AND has_column_privilege('v2_event_relay','v2_routing.intake_outbox','history_sequence','UPDATE')
+   AND NOT has_any_column_privilege('v2_event_relay','v2_routing.intake_outbox','INSERT')
+   AND NOT has_table_privilege('v2_event_relay','v2_routing.intake_outbox','DELETE')
+   AND NOT EXISTS (SELECT FROM pg_attribute WHERE attrelid='v2_routing.intake_outbox'::regclass AND attnum>0 AND NOT attisdropped
+      AND ((attname NOT IN ('tenant_id','id','event_id','event_kind','received_at','history_required','history_sequence')
+            AND has_column_privilege('v2_event_relay',attrelid,attnum,'SELECT'))
+        OR (attname <> 'history_sequence' AND has_column_privilege('v2_event_relay',attrelid,attnum,'UPDATE'))))
+   AND NOT has_column_privilege('v2_routing','v2_routing.intake_outbox','history_sequence','INSERT')
+   AND NOT has_column_privilege('v2_routing','v2_routing.intake_outbox','history_sequence','UPDATE')
    AND NOT has_table_privilege('v2_event_projector','v2_history.delivery','INSERT')
    AND NOT has_table_privilege('v2_event_projector','v2_history.events','UPDATE')
    AND NOT has_table_privilege('v2_routing','v2_history.events','INSERT')
@@ -240,7 +272,8 @@ RETURNING d.stream_sequence;
     $restored = Wait-Condition { Get-Delivery $Tenant.Id $Event.eventId } 'relay restores its marker after publish-before-marker simulation'
     if ($restored -lt $PreviousSequence) { throw 'Relay restored the marker to an invalid sequence.' }
     $sameEvent = Get-Chronology $Tenant
-    if ($sameEvent.events.Count -ne 1 -or $sameEvent.events[0].eventId -ne $Event.eventId) {
+    Assert-AdmissionHistory $Interaction $sameEvent.events
+    if ($sameEvent.events[0].eventId -ne $Event.eventId) {
         throw 'Replayed relay marker changed the immutable projection.'
     }
     Write-Output 'Exact synthetic publish-before-marker crash simulation passed.'
@@ -319,9 +352,12 @@ async function verify() {
     await wait(() => evaluate('!!document.querySelector("[data-section=history]")'), 'Signed-in Admin History navigation did not render.')
     await evaluate('document.querySelector("[data-section=history]").click()')
     await wait(() => evaluate('document.querySelector("#history-rows")?.innerText.includes(' + JSON.stringify(input.interaction) + ')'), 'Known synthetic chronology did not render.')
-    const rows = await evaluate('document.querySelector("#history-rows").children.length')
-    if (rows !== 5) throw new Error('Expected five synthetic routing revisions in the History table.')
-    console.log('Signed-in Admin History navigation and five rendered revisions passed in Chrome.')
+    const rows = await evaluate('[...document.querySelectorAll("#history-rows tr")].map(row => [...row.cells].map(cell => cell.textContent))')
+    if (rows.length !== 6 || rows[5][0] !== 'Task received' || rows[5][2] !== '0' ||
+        rows[4][0] !== 'Interaction queued' || rows[4][2] !== '1' || rows.some(row => row[1] !== input.interaction)) {
+        throw new Error('Expected the intake receipt and five routing revisions in History.')
+    }
+    console.log('Signed-in Admin History showed a receipt and five routing revisions in Chrome.')
     await rpc('Browser.close').catch(() => {})
 }
 verify().catch(error => {
@@ -377,13 +413,12 @@ try {
     $b = New-Tenant b
     $first = New-Interaction $a 'before-restart'
 
-    $eventA = Wait-Condition {
+    $initial = Wait-Condition {
         $history = Get-Chronology $a
-        if ($history.events.Count -eq 1) { $history.events[0] }
-    } 'first routing event in signed-in Admin chronology'
-    if ($eventA.interactionId -ne $first.Id -or $eventA.revision -ne 1 -or $eventA.kind -ne 'interaction.enqueued' -or $eventA.subject) {
-        throw 'Projected Admin chronology exposes unexpected fields or state.'
-    }
+        if ($history.events.Count -ge 2) { $history.events }
+    } 'receipt and admission in signed-in Admin chronology'
+    Assert-AdmissionHistory $first $initial
+    $eventA = $initial[0]
     $foreign = Expect-Http (Invoke-Http "/api/admin/history?interactionId=$($first.Id)" -Cookie $b.Cookie) @(200) 'Foreign chronology query'
     if ($foreign.events.Count -ne 0) { throw 'A caller-provided interaction ID widened tenant scope.' }
     Expect-Http (Invoke-Http "/api/admin/history/$($first.Id)" -Cookie $b.Cookie) @(404) 'Foreign direct history path' | Out-Null
@@ -427,7 +462,22 @@ try {
 
     $initialSequence = Wait-Condition {
         Get-Delivery $a.Id $eventA.eventId
-    } 'relay marker for the first event'
+    } 'relay marker for queue admission'
+    Assert-UUID $a.Id
+    $receiptSequence = [long] (Invoke-Database "SELECT history_sequence FROM v2_routing.intake_outbox WHERE tenant_id='$($a.Id)' AND id='$($first.Id)' AND event_id='$($first.EventId)' AND history_required;")
+    if ($receiptSequence -lt 1 -or $receiptSequence -ge $initialSequence) {
+        throw 'Receipt publication must precede queue admission in the stream.'
+    }
+    $storedReceipt = Invoke-Broker "`$JS.API.STREAM.MSG.GET.$stream" ('{"seq":' + $receiptSequence + '}')
+    if ($storedReceipt.message.seq -ne $receiptSequence -or $storedReceipt.message.subject -cne "tenant.$($a.Id).routing.task.received") {
+        throw 'Receipt marker does not identify the expected tenant history subject.'
+    }
+    $envelope = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($storedReceipt.message.data)) | ConvertFrom-Json
+    if ($envelope.version -ne 1 -or $envelope.kind -cne 'task.received' -or $envelope.revision -ne 0 -or
+        $envelope.tenantId -ne $a.Id -or $envelope.eventId -ne $first.EventId -or $envelope.interactionId -ne $first.Id -or
+        [DateTimeOffset] $envelope.occurredAt -ne [DateTimeOffset] $first.ReceivedAt -or @($envelope.PSObject.Properties).Count -ne 7) {
+        throw 'Expected a content-free history event with the original receipt identity.'
+    }
     $stored = Invoke-Broker "`$JS.API.STREAM.MSG.GET.$stream" ('{"seq":' + $initialSequence + '}')
     if ($stored.message.seq -ne $initialSequence -or !$stored.message.subject -or !$stored.message.data) {
         throw 'The relay marker does not identify a persisted broker message.'
@@ -452,7 +502,8 @@ try {
         if ($info.ack_floor.stream_seq -ge $malformed.seq) { $info }
     } 'consumer acknowledges malformed and conflicting records after committing quarantine'
     $stable = Get-Chronology $a
-    if ($stable.events.Count -ne 1 -or $stable.events[0].eventId -ne $eventA.eventId) {
+    Assert-AdmissionHistory $first $stable.events
+    if ($stable.events[0].eventId -ne $eventA.eventId) {
         throw 'Duplicate, conflicting or malformed delivery changed the immutable projection.'
     }
     if ([int] (Invoke-Database "SELECT count(*) FROM v2_history.quarantine WHERE stream_sequence=$($duplicate.seq);") -ne 0) {
@@ -491,12 +542,12 @@ deny history_projector "$PROJECTOR_PASSWORD"
     }
     $ordered = Wait-Condition {
         $chronology = Get-Chronology $a
-        if ($chronology.events.Count -eq 5) { $chronology.events }
-    } 'all five routing revisions reach the Admin chronology'
-    $expectedEvents = @('interaction.enqueued','offer.created','offer.accepted','interaction.wrap_up','interaction.completed')
-    for ($revision=1; $revision -le 5; $revision++) {
+        if ($chronology.events.Count -eq 6) { $chronology.events }
+    } 'receipt and all five routing revisions reach the Admin chronology'
+    $expectedEvents = @('task.received','interaction.enqueued','offer.created','offer.accepted','interaction.wrap_up','interaction.completed')
+    for ($revision=0; $revision -le 5; $revision++) {
         $row = @($ordered | Where-Object { $_.revision -eq $revision -and $_.interactionId -eq $first.Id })
-        if ($row.Count -ne 1 -or $row[0].kind -ne $expectedEvents[$revision-1]) {
+        if ($row.Count -ne 1 -or $row[0].kind -ne $expectedEvents[$revision]) {
             throw "Unexpected ordered history revision $revision."
         }
     }
@@ -524,14 +575,15 @@ deny history_projector "$PROJECTOR_PASSWORD"
     Invoke-Kube -n $namespace scale deployment/history-projector --replicas=1
     Invoke-Kube -n $namespace rollout status deployment/history-projector --timeout=75s
     $paused = $false
-    $afterRestart = Wait-Condition {
+    $resumed = Wait-Condition {
         $result = Get-Chronology $b
-        if ($result.events.Count -eq 1) { $result.events[0] }
+        if ($result.events.Count -ge 2) { $result.events }
     } 'projector resumes the durable consumer after restart'
-    if ($afterRestart.interactionId -ne $second.Id -or (Get-Chronology $a).events.interactionId -contains $second.Id) {
+    Assert-AdmissionHistory $second $resumed
+    if ((Get-Chronology $a).events.interactionId -contains $second.Id) {
         throw 'A resumed event was exposed in the wrong tenant.'
     }
-    $resumeSequence = Get-Delivery $b.Id $afterRestart.eventId
+    $resumeSequence = Get-Delivery $b.Id $resumed[0].eventId
     $consumerAfter = Wait-Condition {
         $info = Invoke-Broker $infoSubject '{}' projector
         if ($info.ack_floor.stream_seq -ge $resumeSequence) { $info }

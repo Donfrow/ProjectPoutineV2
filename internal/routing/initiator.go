@@ -90,8 +90,9 @@ func (s *Store) CreateTask(ctx context.Context, tenant, queue, externalID, subje
 		if pending >= maxLiveWork {
 			return IntakeReceipt{}, ErrIntakeFull
 		}
-		if err = tx.QueryRowContext(ctx, `INSERT INTO v2_routing.intake_outbox(tenant_id,queue_id,external_id,subject)
- VALUES ($1,$2,$3,$4) RETURNING id`, tenant, queue, externalID, subject).Scan(&id); err != nil {
+		// INT-4: only a new intake creates a history publication obligation.
+		if err = tx.QueryRowContext(ctx, `INSERT INTO v2_routing.intake_outbox(tenant_id,queue_id,external_id,subject,history_required)
+ VALUES ($1,$2,$3,$4,true) RETURNING id`, tenant, queue, externalID, subject).Scan(&id); err != nil {
 			return IntakeReceipt{}, err
 		}
 		return readReceipt(ctx, tx, tenant, id)

@@ -93,7 +93,11 @@ func main() {
 			log.Fatal("history durable consumer could not be opened")
 		}
 	}
-	server := &http.Server{Addr: ":8080", Handler: healthHandler(nc, db), ReadHeaderTimeout: 2 * time.Second}
+	addr := os.Getenv("EVENT_HEALTH_ADDR")
+	if addr == "" {
+		addr = ":8080"
+	}
+	server := &http.Server{Addr: addr, Handler: healthHandler(nc, db), ReadHeaderTimeout: 2 * time.Second}
 	go func() {
 		if err := server.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 			log.Print("event health listener failed")

@@ -12,7 +12,7 @@ const adminSections = {
   dispositions: ["Dispositions", "Create optional completion codes for tenant agents."],
   operations: ["Operations", "Manage Supervisor, Reporting and Quality accounts and queue access."],
   workflows: ["Workflows", "Author, preview and publish a local workflow revision."],
-  history: ["History", "Review the latest 50 routing events. New events can take a moment to appear."],
+  history: ["History", "Review the latest 50 events. “Task received” confirms intake. Queue wait starts at “Interaction queued”. New events may take a moment to appear."],
 };
 const stateLabels = {
   pending: "Waiting",
@@ -27,6 +27,7 @@ const stateLabels = {
   transferred: "Transferred",
 };
 const eventLabels = new Map([
+  ["task.received", "Task received"],
   ["interaction.enqueued", "Interaction queued"],
   ["offer.created", "Offer made"],
   ["offer.accepted", "Offer accepted"],
@@ -279,9 +280,7 @@ function welcome(moveFocus = false) {
   find("disposition-form").reset();
   find("disposition-rows").replaceChildren();
   resetDispositionGroups();
-  find("history-rows").replaceChildren();
-  find("history-table").hidden = true;
-  find("history-status").textContent = "Refresh to load history.";
+  resetHistory();
   operations = null;
   voicemailGrants = null;
   find("admin-voicemail-grants").reset();
@@ -562,13 +561,28 @@ async function trackReceipt(account, receipt, row) {
   setTimeout(() => void trackReceipt(account, receipt, row), delay);
 }
 
+let historyRead = 0;
+function resetHistory() {
+  historyRead++;
+  find("history-rows").replaceChildren();
+  const table = find("history-table");
+  table.hidden = true;
+  table.removeAttribute("aria-busy");
+  find("history-status").textContent = "Refresh to load history.";
+}
+
 async function refreshHistory() {
+  const account = session;
+  if (account?.role !== "admin") return;
+  const read = ++historyRead;
+  const current = () => read === historyRead && account === session && account.role === "admin";
   const status = find("history-status");
   const table = find("history-table");
   status.textContent = "Loading routing history.";
   table.setAttribute("aria-busy", "true");
   try {
     const data = await request("/api/admin/history");
+    if (!current()) return;
     const events = data?.events ?? [];
     setRows("history-rows", events, (event) => {
       const interaction = document.createElement("code");
@@ -586,12 +600,13 @@ async function refreshHistory() {
       ? "No routing events have arrived yet."
       : events.length + (events.length === 1 ? " event shown." : " events shown.") + " Times use your local time zone.";
   } catch (error) {
+    if (!current()) return;
     status.textContent = table.hidden
       ? "Could not load routing history. Refresh to try again."
       : "Displayed events may be stale. Refresh to try again.";
     throw error;
   } finally {
-    table.removeAttribute("aria-busy");
+    if (current()) table.removeAttribute("aria-busy");
   }
 }
 

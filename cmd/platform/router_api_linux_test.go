@@ -56,7 +56,8 @@ func TestRouterJSON(t *testing.T) {
 	check(err)
 	matcher := redismatch.New("127.0.0.1:6379", password)
 	defer matcher.Close()
-	app := &application{identity: auth, router: routing.NewSessionRouter(role("v2_routing"), matcher), hashSlots: make(chan struct{}, 2)}
+	routingDB := role("v2_routing")
+	app := &application{identity: auth, routingDB: routingDB, router: routing.NewSessionRouter(routingDB, matcher), hashSlots: make(chan struct{}, 2)}
 	server := httptest.NewUnstartedServer(app.routes())
 	app.host = server.Listener.Addr().String()
 	app.origin = "https://" + app.host
@@ -133,7 +134,7 @@ func TestRouterJSON(t *testing.T) {
 	_, err = owner.Exec("REVOKE INSERT ON v2_routing.outbox FROM v2_routing")
 	check(err)
 	call("admin/interactions", body, 202, &first)
-	_, err = owner.Exec("GRANT INSERT ON v2_routing.outbox TO v2_routing")
+	_, err = owner.Exec("GRANT INSERT(tenant_id,interaction_id,revision,event_kind,agent_id,occurred_at) ON v2_routing.outbox TO v2_routing")
 	check(err)
 	if first.State != "received" || first.EventID == "" {
 		t.Fatal("missing durable acknowledgement")
@@ -143,6 +144,23 @@ func TestRouterJSON(t *testing.T) {
 	call("admin", "", 200, &backlog)
 	if backlog.WaitingIntake != 1 || backlog.OldestIntakeID != first.ID || len(backlog.Interactions) != 0 {
 		t.Fatal("admin cannot distinguish pending intake from routed work")
+	}
+	var verifyHistory func()
+	if os.Getenv("V2_HISTORY_QA") == "true" {
+		verifyHistory = testReceiptHistory(t, password, role, call, tenant.ID, first, func() routing.IntakeReceipt {
+			call("logout", "{}", 200, nil)
+			call("login", fmt.Sprintf(`{"tenant":"router-other","email":"other@router.invalid","password":"%s"}`, password), 200, nil)
+			var history struct{ Events []any }
+			call("admin/history", "", 200, &history)
+			if len(history.Events) != 0 {
+				t.Fatal("another tenant could read the receipt")
+			}
+			var second routing.IntakeReceipt
+			call("admin/interactions", strings.Replace(body, q.ID, foreign.ID, 1), 201, &second)
+			call("logout", "{}", 200, nil)
+			login("admin")
+			return second
+		})
 	}
 	_, err = owner.Exec("UPDATE v2_routing.intake_outbox SET dispatch_after=clock_timestamp() WHERE tenant_id=$1 AND id=$2", tenant.ID, first.ID)
 	check(err)
@@ -165,6 +183,9 @@ func TestRouterJSON(t *testing.T) {
 	}
 	stopRelay()
 	<-drained
+	if verifyHistory != nil {
+		verifyHistory()
+	}
 	call("admin/interactions", body, 201, &replay)
 	if first.ID == "" || first.ID != replay.ID || first.EventID == "" || first.EventID != replay.EventID {
 		t.Fatal("unstable intake identity")
@@ -182,6 +203,7 @@ func TestRouterJSON(t *testing.T) {
 	call("logout", "{}", 200, nil)
 	login("agent")
 	call("admin", "", 403, nil)
+	call("admin/history", "", 403, nil)
 	call(receiptPath, "", 403, nil)
 	call("admin/interactions", body, 403, nil)
 	var available routing.AgentSnapshot

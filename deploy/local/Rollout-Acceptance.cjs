@@ -34,7 +34,8 @@ const sql=(q,hidden)=>kube(["exec","-i","postgres-0","--",...psql],q,hidden).toS
 const migration=()=>fs.readFileSync("deploy/local/AcceptanceMigration.sql","utf8");
 const wrap=(action,extra="")=>"BEGIN;\n"+migration()+"\n"+extra+"\n"+action+";";
 const fingerprint=`SELECT count(*),encode(sha256(convert_to(string_agg(to_jsonb(i)::text,',' ORDER BY tenant_id,id),'UTF8')),'hex') FROM v2_routing.interactions i WHERE state IN ('offered','active','wrap_up','connecting')`;
-const idleSQL=`SELECT (SELECT count(*) FROM v2_identity.sessions WHERE expires_at>now()),
+const idleSQL=fs.readFileSync(path.join(__dirname,"Require-IntakeDrained.sql"),"utf8")+`
+ SELECT (SELECT count(*) FROM v2_identity.sessions WHERE expires_at>now()),
  (SELECT count(*) FROM v2_voice.bindings WHERE enabled OR NOT drained),
  (SELECT count(*) FROM v2_voice.callback_local_deferral_due),
  (SELECT count(*) FROM v2_history.quarantine),

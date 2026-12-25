@@ -123,6 +123,108 @@ test("receipt stays received until a routing state exists", async () => {
   assert.equal(ui.renders, 1);
 });
 
+function historyWorkspace(request) {
+  const rows = [];
+  const table = {
+    hidden: true,
+    setAttribute(name, value) { this[name] = value; },
+    removeAttribute(name) { delete this[name]; },
+  };
+  const status = {};
+  const elements = { "history-table": table, "history-status": status, "history-rows": { replaceChildren() { rows.length = 0; } } };
+  const ui = {
+    session: { role: "admin" }, request, rows, table, status,
+    find: id => elements[id],
+    document: { createElement: () => ({}) },
+    callbackHistoryLabels: new Map(),
+    setRows(id, records, columns) {
+      assert.equal(id, "history-rows");
+      rows.splice(0, rows.length, ...records.map(columns));
+    },
+  };
+  runInNewContext(section("const eventLabels =", "const utcTime =") +
+    section("let adminRead =", "const callbackPolicyPath ="), ui);
+  return ui;
+}
+
+const receipt = { kind: "task.received", interactionId: "abc", revision: 0, occurredAt: "2026-12-25T12:00:00Z" };
+
+test("INT-4 Admin History distinguishes receipt from queue admission", async () => {
+  const events = [receipt];
+  const ui = historyWorkspace(async path => {
+    assert.equal(path, "/api/admin/history");
+    return { events };
+  });
+  const { rows, table, status } = ui;
+  await ui.refreshHistory();
+  assert.equal(table.hidden, false);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0][0], "Task received");
+  assert.equal(rows[0][1].textContent, receipt.interactionId);
+  assert.equal(rows[0][2], 0);
+  assert.equal(rows[0][3].dateTime, receipt.occurredAt);
+  assert.match(status.textContent, /1 event shown.*local time zone/);
+
+  events.unshift({ ...receipt, kind: "interaction.enqueued", revision: 1, occurredAt: "2026-12-25T12:01:00Z" });
+  await ui.refreshHistory();
+  assert.deepEqual(rows.map(row => [row[0], row[2]]), [["Interaction queued", 1], ["Task received", 0]]);
+  ui.request = async () => { throw new Error("offline"); };
+  await assert.rejects(ui.refreshHistory(), /offline/);
+  assert.match(status.textContent, /stale/);
+  assert.equal(table.hidden, false);
+});
+
+for (const result of ["success", "failure"]) {
+  const settle = delayed => result === "success" ? delayed.resolve({ events: [receipt] }) : delayed.reject({ status: 401 });
+
+  test("Admin History ignores late " + result + " after account replacement", async () => {
+    const delayed = Promise.withResolvers();
+    const ui = historyWorkspace(() => delayed.promise);
+    const pending = ui.refreshHistory();
+    ui.session = { role: "admin" };
+    ui.status.textContent = "New account";
+    settle(delayed);
+    await pending;
+    assert.equal(ui.rows.length, 0);
+    assert.equal(ui.table.hidden, true);
+    assert.equal(ui.status.textContent, "New account");
+  });
+
+  test("Admin History ignores older " + result + " during a newer refresh", async () => {
+    const delayed = Promise.withResolvers();
+    const newer = Promise.withResolvers();
+    const ui = historyWorkspace(() => delayed.promise);
+    const first = ui.refreshHistory();
+    ui.request = () => newer.promise;
+    const second = ui.refreshHistory();
+    settle(delayed);
+    await first;
+    assert.equal(ui.rows.length, 0);
+    assert.equal(ui.table["aria-busy"], "true");
+    assert.match(ui.status.textContent, /Loading/);
+    newer.resolve({ events: [{ ...receipt, interactionId: "new" }] });
+    await second;
+    assert.equal(ui.rows[0][1].textContent, "new");
+    assert.equal(ui.table["aria-busy"], undefined);
+  });
+}
+
+test("sign-out clears Admin History and its busy state even with a pending read", async () => {
+  const ui = historyWorkspace(async () => ({ events: [receipt] }));
+  await ui.refreshHistory();
+  const delayed = Promise.withResolvers();
+  ui.request = () => delayed.promise;
+  const pending = ui.refreshHistory();
+  ui.session = null;
+  ui.resetHistory();
+  assert.equal(ui.table["aria-busy"], undefined);
+  delayed.resolve({ events: [receipt] });
+  await pending;
+  assert.equal(ui.rows.length, 0);
+  assert.equal(ui.table.hidden, true);
+  assert.match(ui.status.textContent, /Refresh to load/);
+});
+
 test("stale admin receipt response is ignored after sign-out", async () => {
   let finish;
   const ui = workspace(() => new Promise(resolve => { finish = resolve; }));

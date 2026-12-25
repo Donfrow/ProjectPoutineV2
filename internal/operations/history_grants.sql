@@ -1,9 +1,14 @@
 DO $operations_history$
+DECLARE previous_timeout text := current_setting('lock_timeout');
 BEGIN
     IF to_regclass('v2_history.events') IS NULL OR NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'v2_ops_reporting') THEN
         RETURN;
     END IF;
 
+    -- D-19. A concurrent export installer depends on the complete set of grants.
+    PERFORM set_config('lock_timeout','5s',true);
+    PERFORM pg_advisory_xact_lock(38210,6145);
+    PERFORM set_config('lock_timeout',previous_timeout,true);
     DROP POLICY IF EXISTS operations_history_read ON v2_history.events;
     CREATE POLICY operations_history_read ON v2_history.events FOR SELECT TO v2_ops_reporting
         USING (tenant_id = nullif(current_setting('app.current_tenant', true), '')::uuid);
@@ -56,6 +61,9 @@ BEGIN
     );
     ALTER TABLE v2_history.review_facts ENABLE ROW LEVEL SECURITY;
     ALTER TABLE v2_history.review_facts FORCE ROW LEVEL SECURITY;
+    CREATE INDEX IF NOT EXISTS review_recorded_window ON v2_history.review_facts (tenant_id,recorded_at);
+    CREATE INDEX IF NOT EXISTS review_submitted_window ON v2_history.review_facts (tenant_id,submitted_at)
+        WHERE submitted_at IS NOT NULL;
     DROP POLICY IF EXISTS scoped_reviews ON v2_history.review_facts;
     CREATE POLICY scoped_reviews ON v2_history.review_facts TO v2_event_projector,v2_ops_reporting
         USING(tenant_id=nullif(current_setting('app.current_tenant',true),'')::uuid);

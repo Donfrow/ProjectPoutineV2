@@ -158,7 +158,14 @@ func TestDigitalReportingHTTP(t *testing.T) {
 	app.tenantRoutes(mux)
 	call := func(method, path, cookie string, status int) string {
 		t.Helper()
-		r := httptest.NewRequest(method, path, strings.NewReader(`{"from":"2026-11-01","to":"2026-11-02","zone":"America/New_York"}`))
+		body := ""
+		if method == http.MethodPost {
+			body = `{"from":"2026-11-01","to":"2026-11-02","zone":"America/New_York"}`
+		}
+		r := httptest.NewRequest(method, path, strings.NewReader(body))
+		r.Header.Set("Origin", "https://tenant")
+		r.Header.Set("X-Report-Tenant", tenant)
+		r.Header.Set("X-Report-User", user)
 		r.Header.Set("Content-Type", "application/json")
 		r.AddCookie(&http.Cookie{Name: sessionCookie, Value: cookie})
 		w := httptest.NewRecorder()
@@ -186,6 +193,24 @@ func TestDigitalReportingHTTP(t *testing.T) {
 		t.Fatal(csv)
 	}
 	call("GET", url, token, 404)
+	// The segment ended on an earlier local day. Include its later submission
+	// only until a higher revision reopens that card. The reopen has neither
+	// a recorded nor a submitted timestamp inside the requested window.
+	// A second card was submitted exactly at the start of November 2.
+	const laterDay = "/api/reporting?from=2026-11-03&to=2026-11-04&zone=America%2FNew_York"
+	for i, want := range []int64{1, 0} {
+		exec(`INSERT INTO v2_history.review_facts
+		 (tenant_id,task_id,leg_id,segment_id,evaluator_id,card_id,revision,recorded_at,submitted_at,score)
+		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,CASE WHEN $9 THEN $10::timestamptz END,CASE WHEN $9 THEN 75 END)`,
+			tenant, task, leg, segment, evaluator, card, 10+i, seg.EndedAt, i == 0, to.Add(25*time.Hour))
+		var nextReport operations.Report
+		check(json.Unmarshal([]byte(call("GET", laterDay, token, 200)), &nextReport))
+		reviews := nextReport.Reviews
+		if reviews == nil || reviews.Segments != 0 || reviews.Submitted != want ||
+			want == 0 && reviews.Average != nil || want == 1 && (reviews.Average == nil || *reviews.Average != 75) {
+			t.Fatal("wrong submission window across review revisions")
+		}
+	}
 	url = issue()
 	exec("UPDATE v2_identity.users SET active=false WHERE tenant_id=$1 AND id=$2", tenant, user)
 	call("GET", url, token, 401)

@@ -77,6 +77,8 @@ pm.expect(data.queueId).to.equal(vars.get("queueId"));
 pm.expect(data.state).to.equal(pm.response.code === 202 ? "received" : "pending");
 pm.expect(data.id).to.be.a("string");
 pm.expect(data.eventId).to.be.a("string");
+pm.expect(Date.parse(data.receivedAt)).to.be.above(0);
+vars.set("receivedAt", data.receivedAt);
 vars.set("eventId", data.eventId);
 vars.set("taskId", data.id);`, [201,202]);
 request("Confirm durable intake and queue handoff", "admin/intake/{{taskId}}", null, `
@@ -90,9 +92,31 @@ if (data.state === "received") {
   return;
 }
 pm.expect(data.state).to.equal("pending");`);
+request("Verify receipt and admission in History", "admin/history", null, `
+const events = data.events.filter(e => e.interactionId === vars.get("taskId"));
+if (events.length < 2) {
+  const count = Number(vars.get("historyPolls") || 0) + 1;
+  pm.expect(count, "Receipt or admission has not reached History").to.be.below(30);
+  vars.set("historyPolls", count);
+  pm.execution.setNextRequest(pm.info.requestName);
+  return;
+}
+pm.expect(events).to.have.lengthOf(2);
+for (const e of events) {
+  pm.expect(e).to.have.keys("eventId", "interactionId", "revision", "kind", "occurredAt");
+}
+const receipt = events.find(e => e.kind === "task.received");
+const admission = events.find(e => e.kind === "interaction.enqueued");
+pm.expect(receipt.revision).to.equal(0);
+pm.expect(receipt.eventId).to.equal(vars.get("eventId"));
+pm.expect(Date.parse(receipt.occurredAt)).to.equal(Date.parse(vars.get("receivedAt")));
+pm.expect(admission.revision).to.equal(1);
+pm.expect(admission.eventId).not.to.equal(receipt.eventId);`, 200,
+  'if (pm.environment.get("verifyHistory") !== "true") pm.execution.skipRequest();');
 logout("admin");
 login("agent");
 request("Block agent access to admin data", "admin", null, "", 403);
+request("Block agent access to History", "admin/history", null, "", 403);
 const available = name => request(name, "agent/availability", {available: true}, `
 pm.expect(data.available).to.equal(true);
 pm.expect(data.presence.generation).to.be.a("string");

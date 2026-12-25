@@ -74,12 +74,21 @@ test("explicit independent public /32 mail pins, stable order and removal",()=>{
   assert.deepEqual(disabled,split(base));
 });
 
-test("unreviewed templates and nonpublic, malformed or unbounded mail pins refused",()=>{
+test("WhatsApp adds only explicit HTTPS /32 pins and removal revokes them",()=>{
+  const [policy]=split(render(base,["--enable","--whatsapp","8.8.8.8","--imaps","1.1.1.1"]));
+  assert.match(policy,/cidr: 1\.1\.1\.1\/32}\n      ports:\n        - {protocol: TCP, port: 993}/);
+  assert.match(policy,/cidr: 8\.8\.8\.8\/32}\n      ports:\n        - {protocol: TCP, port: 443}/);
+  assert.doesNotMatch(split(render(base,["--enable"]))[0],/port: 443|cidr:/);
+  assert.throws(()=>render(base,["--disable","--whatsapp","8.8.8.8"]));
+});
+
+test("unreviewed templates and nonpublic, malformed or unbounded connector pins refused",()=>{
   for(const value of ["","127.0.0.1","localhost","10.0.0.1","100.64.0.1","169.254.169.254","172.31.1.2",
       "192.168.1.1","192.0.2.1","192.0.0.9","192.88.99.1","198.18.0.1","198.51.100.1","203.0.113.1",
       "224.0.0.1","240.0.0.1","255.255.255.255","0.0.0.0","::1","::ffff:8.8.8.8",
       "008.8.8.8","8.8.8.8/32","8.8.8.8:993","8.8.8.8\n---"]){
     assert.throws(()=>render(base,["--enable","--imaps",value]));
+    assert.throws(()=>render(base,["--enable","--whatsapp",value]));
   }
   assert.throws(()=>render(base,["--enable",...Array.from({length:17},(_,i)=>["--smtps","8.8.8."+i]).flat()]));
   assert.throws(()=>render(base.replaceAll("fsGroup: 65532","fsGroup: 0"),["--enable"]));

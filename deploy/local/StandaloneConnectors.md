@@ -28,7 +28,7 @@ node deploy/local/StandaloneConnectors.cjs --enable
 node deploy/local/StandaloneConnectors.cjs --disable
 ```
 
-The generator reads [platform.yaml](platform.yaml) and writes YAML to standard output. It accepts repeated `--imaps IPv4` and `--smtps IPv4` flags with `--enable`. It verifies the reviewed tenant template before adding mounts and preserves image and TLS placeholders for [Start-Platform.ps1](Start-Platform.ps1). Review the pod security settings, mounts and labels again if the template changes. Do not apply the unresolved output directly.
+The generator reads [platform.yaml](platform.yaml) and writes YAML to standard output. It accepts repeated `--imaps IPv4`, `--smtps IPv4` and `--whatsapp IPv4` flags with `--enable`. It verifies the reviewed tenant template before adding mounts and preserves image and TLS placeholders for [Start-Platform.ps1](Start-Platform.ps1). Review the pod security settings, mounts and labels again if the template changes. Do not apply the unresolved output directly.
 
 ## Configuration without accounts
 
@@ -135,13 +135,38 @@ The existing tenant HTTPS service listens on port 8443. No public listener, DNS 
 - `/webhooks/whatsapp/{tenant}/{id}` accepts GET subscription verification and POST delivery. Supply numeric business and phone IDs and separate app secret and verification token, each at least 32 bytes. The callback checks `X-Hub-Signature-256` against raw bytes and the signed account metadata. GET verification uses `hub.mode=subscribe`, `hub.verify_token` and `hub.challenge`.
 - `/webhooks/custom-api/{tenant}/{id}` accepts POST only. The [fixed v1 profile](../../internal/customapi/fixture.go) checks `X-Custom-Signature` with the prefix `sha256=` followed by lowercase hexadecimal HMAC-SHA256. The input is the UTF-8 prefix `v1\nPOST\n{path}\n{account}\n{taskType}\n` with actual newline bytes, followed by the exact body. See [request examples](../../internal/customapi/fixture_test.go) for envelope construction.
 
-Both webhooks provide incoming delivery and local task routing. No provider reply, external template submission or media fetch is configured by these routes.
+Both webhooks provide incoming delivery and local task routing. They never initiate provider replies, template submissions or media downloads.
+
+### DCH-11 WhatsApp agent replies
+
+The December 25 source adds an optional Cloud API text sender. Existing bindings remain receive-only. In a separately approved installation, the operator adds a `cloud` object inside the existing `whatsapp` binding. These illustrative placeholders deliberately fail validation.
+
+```json
+{
+  "cloud": {
+    "version": "vNN.0",
+    "ipv4": "<approved public Graph IPv4>",
+    "caPEM": "<trusted CA bundle in PEM form>",
+    "accessToken": "<private system user access token>"
+  }
+}
+```
+
+Select an explicit supported version and authorize the business phone and callback in [Meta's WhatsApp platform](https://developers.facebook.com/documentation/business-messaging/whatsapp/overview). Compare with the [official text message request](https://www.postman.com/meta/whatsapp-business-platform/request/8gvd47s/send-text-message). Use independent credentials of at least 32 bytes each, up to 8192 bytes combined for the access token, verification token and app secret. Protect the mounted Secret with encryption at rest and access controls. Never send credentials to the browser. Version and address syntax checks do not establish account authorization or provider compatibility.
+
+The sender opens one direct TLS connection to the pinned IP on TCP 443 and verifies `graph.facebook.com` against the configured roots. There is no DNS, proxy, redirect or automatic retry. The offline renderer flag `--whatsapp IPv4` adds exactly a /32 on this port. The corresponding installer option is `-EnableConnectors -WhatsAppIP @($graphAddress)`. Review all pins and the Secret together, including any existing mail pins. A provider address or CA rotation requires a controlled configuration update and restart.
+
+The Agent workspace reads the last 50 outbound attempts using `GET /api/agent/connectors/whatsapp/{task}/replies`. POST to the same route accepts only the assignment revision, a UUID requestId and plain text up to 4096 characters. The server selects the original account and customer. An active session, matching assignment in active or wrap-up, and a customer message within 24 hours are required. STOP survives task changes. The single writer persists the intent before connecting, then checks ownership again immediately before writing. Limits are one reply per recipient per six seconds and five per account per second. Provider rate-limit responses can extend the pause.
+
+After an interrupted submission, read status before doing anything else. Replaying the same request on the same assignment returns the stored outcome. The journal distinguishes acceptance from signed sent, delivered, read and failure receipts. An ambiguous response or an interrupted send older than two minutes pauses further replies for that customer. A signed matching `biz_opaque_callback_data` receipt can recover an unknown outcome after restart. If correlation is absent or conflicting, retain the evidence and investigate with the provider. Never issue a new request ID to bypass a hold. To withdraw outbound access, preserve the binding, inbox and webhook, remove `cloud` and its IP pin together and restart under the same single-writer policy.
+
+Offline checks use `go test ./internal/whatsapp`, `node --test cmd/platform/whatsapp.test.mjs deploy/local/StandaloneConnectors.test.cjs` and `node deploy/local/Test-CallbackNext.cjs --digital`. TLS peers, accounts and receipt events are synthetic. Provider interoperability, public ingress, live volume, operator secret custody, provider traffic and an installed migration remain outside this evidence.
 
 ## Validation and rollback
 
 1. Check that `platform-tenant` becomes Ready with one replica and the intended image. Confirm the existing System deployment lacks the mounts. Inspect the claim `platform-connectors-state` and policy `platform-connectors-mail` in the V2 namespace. Keep the operator Secret separate from the connector Secret.
 2. As the signed-in tenant Admin, request `GET /api/admin/connectors`. The empty config should return `not configured` for mail, WhatsApp and Custom API. A populated config reports worker state. Readiness alone does not establish delivery. Investigate binding, polling or routing failures before admitting traffic.
 3. In an authorized synthetic environment verify one delivery, exact replay, conflicting replay, wrong account, assigned Agent access and a restart. Check `GET /api/agent/connectors/{kind}/{task}` for WhatsApp and Custom API using `whatsapp` or `customApi`, and `GET /api/agent/email/{task}` for mail. Reconcile unknown SMTP results by stored message identity before sending again.
-4. To disable, stop upstream deliveries, reconcile outstanding work and use `.\deploy\local\Start-Platform.ps1 -DisableConnectors` on a compatible installation. This withdraws the additional mail egress and removes the mounts and environment settings. Keep the Secret and PVC protected. Verify the tenant source and any remaining delayed effects before re-enabling.
+4. To disable, stop upstream deliveries, reconcile outstanding work and use `.\deploy\local\Start-Platform.ps1 -DisableConnectors` on a compatible installation. This withdraws the additional connector egress and removes the mounts and environment settings. Keep the Secret and PVC protected. Verify the tenant source and any remaining delayed effects before re-enabling.
 
 The tenant uses Recreate, a single non-root writer with group 65532 and a retained 1 GiB ReadWriteOnce claim at `/var/lib/poutine-connectors`. The Secret file is projected read-only at `/etc/poutine-connectors/connectors.json`. Verify the storage driver supports group write access and exclusive locks. Plan for an interruption during replacement. The standalone claim survives workload changes, but deleting the claim can destroy data under the storage class reclaim policy. Snapshots contain message content. Backup, encryption at rest, capacity monitoring, retention and purge are operator responsibilities. No provider delivery, hosted failover, multi-replica ownership or live rollout is established by the offline tests.

@@ -8,8 +8,8 @@ const {isIPv4} = require("node:net");
 
 const tenantDigest = "98cea392f8da723357ac7f7923490542a106096ab94e3083a5a39b923fa75bd4";
 
-function mailAddress(value) {
-  if (!isIPv4(value)) throw Error("Expected one canonical public IPv4 address per mail flag");
+function connectorAddress(value) {
+  if (!isIPv4(value)) throw Error("Expected one canonical public IPv4 address per connector flag");
   const [a,b,c] = value.split(".").map(Number);
   if (a===0 || a===10 || a===127 || a>=224 ||
       a===100 && b>=64 && b<=127 ||
@@ -18,7 +18,7 @@ function mailAddress(value) {
       a===192 && (b===168 || b===0 && (c===0 || c===2) || b===88 && c===99) ||
       a===198 && (b===18 || b===19 || b===51 && c===100) ||
       a===203 && b===0 && c===113) {
-    throw Error("Non-public mail address refused");
+    throw Error("Non-public connector address refused");
   }
   return value;
 }
@@ -26,16 +26,16 @@ function mailAddress(value) {
 function parse(args) {
   const [mode,...values] = args;
   if (!["--enable","--disable"].includes(mode) || mode==="--disable" && values.length ||
-      values.length%2 || values.length>64) {
-    throw Error("Use --enable [--imaps IPv4] [--smtps IPv4] or --disable");
+      values.length%2 || values.length>96) {
+    throw Error("Use --enable [--imaps IPv4] [--smtps IPv4] [--whatsapp IPv4] or --disable");
   }
-  const ports = new Map([[993,new Set()],[465,new Set()]]);
+  const ports = new Map([[993,new Set()],[465,new Set()],[443,new Set()]]);
   for(let i=0;i<values.length;i+=2) {
-    const port = values[i]==="--imaps" ? 993 : values[i]==="--smtps" ? 465 : null;
-    if (!port) throw Error("Unsupported mail flag");
+    const port = values[i]==="--imaps" ? 993 : values[i]==="--smtps" ? 465 : values[i]==="--whatsapp" ? 443 : null;
+    if (!port) throw Error("Unsupported connector flag");
     const set=ports.get(port);
-    set.add(mailAddress(values[i+1]));
-    if (set.size>16) throw Error("Maximum of 16 mail addresses per protocol");
+    set.add(connectorAddress(values[i+1]));
+    if (set.size>16) throw Error("Maximum of 16 connector addresses per protocol");
   }
   return {enabled:mode==="--enable",ports};
 }

@@ -1,6 +1,5 @@
-// Package whatsapp implements the isolated DCH-11 fixture. One owner per
-// immutable connection, private lab directory and loopback callback. No live
-// credentials, provider transport, or arbitrary media retrieval are supported.
+// Package whatsapp owns the DCH-11 inbox and reply journal. One writer per
+// immutable connection. Cloud delivery requires explicit operator configuration.
 package whatsapp
 
 import (
@@ -20,6 +19,8 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"projectpoutinev2/internal/wirejson"
 )
 
 type Binding struct{ Tenant, Connection, Business, Phone string }
@@ -56,7 +57,8 @@ type snapshot struct {
 	// Durable staged routing and transcript intents. Keys are stable on replay.
 	Outbox map[string]string
 	// Consent restrictions outlive transcript expiry and task turnover.
-	OptOut map[string]bool
+	OptOut     map[string]bool
+	PauseUntil int64 `json:",omitempty"`
 }
 
 var (
@@ -109,7 +111,7 @@ func (f *Fixture) load() (snapshot, error) {
 	}
 	raw, err := os.ReadFile(f.path)
 	if errors.Is(err, os.ErrNotExist) {
-		return snapshot{f.binding, map[string]Message{}, map[string]conversation{}, map[string]receipt{}, map[string]Send{}, map[string]string{}, map[string]bool{}}, nil
+		return snapshot{Binding: f.binding, Inbox: map[string]Message{}, Threads: map[string]conversation{}, Receipts: map[string]receipt{}, Sends: map[string]Send{}, Outbox: map[string]string{}, OptOut: map[string]bool{}}, nil
 	}
 	var s snapshot
 	if err != nil || json.Unmarshal(raw, &s) != nil || s.Binding != f.binding || s.Inbox == nil || s.Threads == nil || s.Receipts == nil || s.Sends == nil || s.Outbox == nil {
@@ -135,7 +137,7 @@ func (f *Fixture) save(s snapshot) error {
 	if err == nil {
 		err = tmp.Sync()
 	}
-	if tmp.Close() != nil || err != nil || os.Rename(tmp.Name(), f.path) != nil {
+	if tmp.Close() != nil || err != nil || os.Rename(tmp.Name(), f.path) != nil || syncParent(filepath.Dir(f.path)) != nil {
 		return ErrUnavailable
 	}
 	return nil
@@ -153,13 +155,15 @@ type envelope struct {
 					Phone string `json:"phone_number_id"`
 				}
 				Messages []json.RawMessage
-				Statuses []struct {
-					ID, Timestamp, Status string
-					Recipient             string `json:"recipient_id"`
-				}
+				Statuses json.RawMessage
 			}
 		}
 	}
+}
+type statusEvent struct {
+	ID, Timestamp, Status string
+	Recipient             string `json:"recipient_id"`
+	Correlation           string `json:"biz_opaque_callback_data"`
 }
 type inbound struct {
 	ID, From, Timestamp, Type string
@@ -198,7 +202,8 @@ func (f *Fixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var e envelope
-	if !utf8.Valid(raw) || json.Unmarshal(raw, &e) != nil || e.Object != "whatsapp_business_account" || len(e.Entry) == 0 {
+	var fields map[string]json.RawMessage
+	if !utf8.Valid(raw) || !wirejson.Decode(raw, &fields) || json.Unmarshal(raw, &e) != nil || e.Object != "whatsapp_business_account" || len(e.Entry) == 0 {
 		w.WriteHeader(400)
 		return
 	}
@@ -207,18 +212,76 @@ func (f *Fixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 const retention = 90 * 24 * 3600
 const capacity = 2000 // small bounded lab snapshot
+
+func decodeInbound(raw json.RawMessage, now int64) (inbound, int64, bool) {
+	var m inbound
+	if json.Unmarshal(raw, &m) != nil || !providerID.MatchString(m.ID) || !number.MatchString(m.From) || !id.MatchString(m.Type) {
+		return m, 0, false
+	}
+	at, err := strconv.ParseInt(m.Timestamp, 10, 64)
+	return m, at, err == nil && at > 0 && at <= now+300
+}
+
+// A signed STOP can only narrow permissions. Find it independently of sibling
+// validation, event ordering, deduplication and transcript capacity.
+func (f *Fixture) stops(e envelope, now int64) map[string]bool {
+	stops := make(map[string]bool)
+	for _, entry := range e.Entry {
+		if entry.ID != f.binding.Business {
+			continue
+		}
+		for _, change := range entry.Changes {
+			v := change.Value
+			if change.Field != "messages" || v.Product != "whatsapp" || v.Metadata.Phone != f.binding.Phone {
+				continue
+			}
+			for _, raw := range v.Messages {
+				m, at, valid := decodeInbound(raw, now)
+				if valid && at > now-retention && m.Type == "text" && utf8.RuneCountInString(m.Text.Body) <= 4096 &&
+					strings.EqualFold(strings.TrimSpace(m.Text.Body), "STOP") {
+					stops[m.From] = true
+				}
+			}
+		}
+	}
+	return stops
+}
+
 func (f *Fixture) ingest(e envelope) int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if !f.active {
 		return 403
 	}
+	now := f.now().Unix()
+	stops := f.stops(e, now)
 	s, err := f.load()
 	if err != nil {
+		if len(stops) != 0 {
+			f.active = false
+		}
 		return 503
 	}
-	now := f.now().Unix()
 	s.sweep(now)
+	// Commit only restrictions first. Never allow this writer to send using
+	// stale consent after a storage error. The provider receives no success ACK.
+	changed := false
+	for sender := range stops {
+		key := digest(sender)
+		if !s.OptOut[key] {
+			s.OptOut[key] = true
+			changed = true
+		}
+		if thread, ok := s.Threads[sender]; ok && !thread.Stopped {
+			thread.Stopped = true
+			s.Threads[sender] = thread
+			changed = true
+		}
+	}
+	if changed && f.save(s) != nil {
+		f.active = false
+		return 503
+	}
 	conflict := false
 	for _, entry := range e.Entry {
 		if entry.ID != f.binding.Business || len(entry.Changes) == 0 {
@@ -229,16 +292,13 @@ func (f *Fixture) ingest(e envelope) int {
 			if change.Field != "messages" || v.Product != "whatsapp" || v.Metadata.Phone != f.binding.Phone {
 				return 403
 			}
-			if len(v.Messages)+len(v.Statuses) == 0 {
+			var statuses []statusEvent
+			if len(v.Statuses) != 0 && json.Unmarshal(v.Statuses, &statuses) != nil || len(v.Messages)+len(statuses) == 0 {
 				return 400
 			}
 			for _, raw := range v.Messages {
-				var m inbound
-				if json.Unmarshal(raw, &m) != nil || !id.MatchString(m.ID) || !number.MatchString(m.From) || !id.MatchString(m.Type) {
-					return 400
-				}
-				at, err := strconv.ParseInt(m.Timestamp, 10, 64)
-				if err != nil || at <= 0 || at > now+300 {
+				m, at, valid := decodeInbound(raw, now)
+				if !valid {
 					return 400
 				}
 				if at <= now-retention {
@@ -257,15 +317,6 @@ func (f *Fixture) ingest(e envelope) int {
 				}
 				normalized, _ := json.Marshal(fields)
 				fingerprint := digest(string(normalized))
-				// An authenticated STOP narrows permission even when its ID
-				// conflicts. Keep the original evidence and routing unchanged.
-				if m.Type == "text" && strings.EqualFold(strings.TrimSpace(content), "STOP") {
-					s.OptOut[digest(m.From)] = true
-					if thread, ok := s.Threads[m.From]; ok {
-						thread.Stopped = true
-						s.Threads[m.From] = thread
-					}
-				}
 				if old, ok := s.Inbox[m.ID]; ok {
 					if old.Fingerprint != fingerprint {
 						old.Conflict = true
@@ -294,9 +345,9 @@ func (f *Fixture) ingest(e envelope) int {
 				s.Inbox[m.ID] = Message{m.ID, m.From, thread.Task, content, fingerprint, at, false}
 				s.Outbox["in/"+m.ID] = thread.Task
 			}
-			for _, event := range v.Statuses {
+			for _, event := range statuses {
 				at, err := strconv.ParseInt(event.Timestamp, 10, 64)
-				if err != nil || at <= 0 || at > now+300 || !id.MatchString(event.ID) || !number.MatchString(event.Recipient) || rank(event.Status) == 0 {
+				if err != nil || at <= 0 || at > now+300 || !providerID.MatchString(event.ID) || !number.MatchString(event.Recipient) || rank(event.Status) == 0 || len(event.Correlation) > 512 {
 					return 400
 				}
 				if at <= now-retention {
@@ -311,6 +362,9 @@ func (f *Fixture) ingest(e envelope) int {
 				}
 				if rank(event.Status) > rank(old.State) {
 					s.Receipts[event.ID] = receipt{event.Recipient, event.Status, at, false}
+				}
+				if event.Correlation != "" && !s.reconcile(event.Correlation, event.ID, event.Recipient) {
+					conflict = true
 				}
 			}
 		}
@@ -370,6 +424,10 @@ func (s snapshot) sweep(now int64) {
 		if r.At <= now-retention {
 			delete(s.Sends, k)
 			delete(s.Outbox, "out/"+k)
+			delete(s.Outbox, "correlation/"+correlation(r))
+		} else if r.State == "sending" && now-r.At >= 120 {
+			r.State = "unknown"
+			s.Sends[k] = r
 		}
 	}
 }

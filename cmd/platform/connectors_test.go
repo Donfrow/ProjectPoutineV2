@@ -18,6 +18,7 @@ import (
 	"projectpoutinev2/internal/identity"
 	"projectpoutinev2/internal/mailbox/mailboxtest"
 	"projectpoutinev2/internal/routing"
+	"projectpoutinev2/internal/whatsapp"
 	"strings"
 	"testing"
 	"time"
@@ -79,7 +80,7 @@ func TestStandaloneConnectorsPostgres(t *testing.T) {
 	INSERT INTO v2_identity.sessions(tenant_id,user_id,token_hash,expires_at) SELECT $1,id,$2,now()+interval '1 hour' FROM u`, tenant, adminHash[:])
 	check(err)
 
-	app := &application{host: "localhost", origin: "https://localhost", identity: identity.New(login), router: router}
+	app := &application{host: "localhost", origin: "https://localhost", identity: identity.New(login), router: router, routingDB: routerDB}
 	root := t.TempDir()
 	check(os.Chmod(root, 0700))
 	archives := t.TempDir()
@@ -88,7 +89,7 @@ func TestStandaloneConnectorsPostgres(t *testing.T) {
 		j := jointFixture{cfg: cfg, db: &db, login: &login, work: &routerDB, file: file, sessions: []*string{&token, &foreign, &admin}}
 		root = restoreStandaloneState(t, archives, root, j)
 		router = routing.New(routerDB)
-		app.identity, app.router = identity.New(login), router
+		app.identity, app.router, app.routingDB = identity.New(login), router, routerDB
 	}
 	defer app.closeConnectors()
 	activate := func(config string) {
@@ -311,6 +312,45 @@ func TestStandaloneConnectorsPostgres(t *testing.T) {
 				}
 			}
 			if kind == "whatsapp" {
+				replies := path + "/replies"
+				if !strings.Contains(req("GET", replies, token, "", 200), `"reason":"receive-only"`) {
+					t.Fatal("missing receive-only gate")
+				}
+				req("GET", replies, admin, "", 403)
+				req("GET", replies, foreign, "", 404)
+				reply := func(requestID, text string, revision int64, want int) string {
+					t.Helper()
+					body = fmt.Sprintf(`{"requestId":%q,"text":%q,"revision":%d}`, requestID, text, revision)
+					return req("POST", replies, token, "", want)
+				}
+				rev := active.Work.Revision
+				reply(user, "response", rev, 409)
+				calls := 0
+				c.whatsAppSender = func(_ context.Context, send whatsapp.Send, gate func(func() error) error) whatsapp.Outcome {
+					if send.Recipient != "99" || send.Owner.User != user || send.Owner.Tenant != tenant || send.Owner.Connection != id {
+						t.Error("wrong binding")
+					}
+					if gate(func() error { calls++; return nil }) != nil {
+						return whatsapp.Outcome{Status: "failed"}
+					}
+					return whatsapp.Outcome{Status: "accepted", ProviderID: "wamid.delivery"}
+				}
+				reply(user, "response", rev+1, 404)
+				body = fmt.Sprintf(`{"requestId":%q,"text":"response","revision":%d,"to":"99"}`, user, rev)
+				req("POST", replies, token, "", 400)
+				first := reply(user, "response", rev, 200)
+				if !strings.Contains(first, `"accepted"`) || strings.Contains(first, "wamid") || first != reply(user, "response", rev, 200) {
+					t.Fatal("replayed or unsafe acknowledgement")
+				}
+				reply(user, "changed", rev, 409)
+				reply(task, "again", rev, 429)
+				body = fmt.Sprintf(`{"object":"whatsapp_business_account","entry":[{"id":"123","changes":[{"field":"messages","value":{"messaging_product":"whatsapp","metadata":{"phone_number_id":"456"},"statuses":[{"id":"wamid.delivery","recipient_id":"99","timestamp":"%d","status":"delivered"}]}}]}]}`, time.Now().Unix())
+				req("POST", c.path, "", "bad", 403)
+				req("POST", c.path, "", secret, 200)
+				if calls != 1 || !strings.Contains(req("GET", replies, token, "", 200), `"delivered"`) {
+					t.Fatal("duplicate send or missing delivery receipt")
+				}
+				body = original
 				body = strings.NewReplacer("m1", "m2", "hello", "followup").Replace(body)
 				req("POST", c.path, "", secret, 200)
 				if c.cycle(ctx, app) != "ready" || !strings.Contains(req("GET", path, token, "", 200), "followup") {
@@ -328,6 +368,9 @@ func TestStandaloneConnectorsPostgres(t *testing.T) {
 			check(err)
 			_, err = router.Transition(ctx, tenant, user, task, "complete", wrap.Work.Revision)
 			check(err)
+			if kind == "whatsapp" {
+				req("GET", path+"/replies", token, "", 404)
+			}
 			req("GET", path, token, "", 404)
 			var count int
 			check(db.QueryRowContext(ctx, "select count(*) from v2_routing.interactions where tenant_id=$1", tenant).Scan(&count))

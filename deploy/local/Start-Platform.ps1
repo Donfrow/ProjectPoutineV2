@@ -4,6 +4,7 @@ param(
     [switch]$DisableConnectors,
     [string[]]$ImapsIP = @(),
     [string[]]$SmtpsIP = @(),
+    [string[]]$WhatsAppIP = @(),
     [switch]$EnableTenantInbound
 )
 
@@ -24,8 +25,8 @@ $repository = 'docker.io/projectpoutine-v2/platform'
 $buildId = [Guid]::NewGuid().ToString('N')
 $remoteArchive = "/tmp/platform-$buildId.tar"
 if (($EnableConnectors -and $DisableConnectors) -or
-    (!$EnableConnectors -and ($ImapsIP.Count -or $SmtpsIP.Count))) {
-    throw 'Choose a single connector mode. Mail pins require -EnableConnectors.'
+    (!$EnableConnectors -and ($ImapsIP.Count -or $SmtpsIP.Count -or $WhatsAppIP.Count))) {
+    throw 'Choose a single connector mode. Provider pins require -EnableConnectors.'
 }
 
 function Invoke-Docker {
@@ -525,13 +526,14 @@ ENTRYPOINT ["/platform"]
             $mailFlags = @('--enable')
             foreach ($ip in $ImapsIP) { $mailFlags += @('--imaps', $ip) }
             foreach ($ip in $SmtpsIP) { $mailFlags += @('--smtps', $ip) }
+            foreach ($ip in $WhatsAppIP) { $mailFlags += @('--whatsapp', $ip) }
         }
         $template = (& node (Join-Path $PSScriptRoot 'StandaloneConnectors.cjs') @mailFlags) -join "`n"
         if ($LASTEXITCODE -ne 0) { throw 'Connector manifest generation failed.' }
     } else {
         $mode = Invoke-Kube -n $namespace get deployment platform-tenant --ignore-not-found -o 'jsonpath={.spec.template.spec.containers[*].env[*].name}'
         if ($mode -match 'V2_CONNECTOR_CONFIG') {
-            throw 'Existing connectors require explicit -EnableConnectors with the mail pins or -DisableConnectors.'
+            throw 'Existing connectors require explicit -EnableConnectors with the provider pins or -DisableConnectors.'
         }
     }
     $placeholder = 'projectpoutine-v2/platform:resolve-local-digest'

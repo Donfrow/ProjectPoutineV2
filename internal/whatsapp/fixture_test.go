@@ -264,6 +264,7 @@ func TestExclusiveWriterAndRouteExpiry(t *testing.T) {
 	expect(t, hook(t, resumed), inboundText(binding, "new", "fresh", now), 200)
 }
 func TestConflictingStopSurvivesExpiry(t *testing.T) {
+	t.Run("rejected batch", testRejectedBatchStop)
 	now := int64(epoch)
 	dir := t.TempDir()
 	f := openLab(t, dir, binding, &now)
@@ -304,5 +305,75 @@ func TestConflictingStopSurvivesExpiry(t *testing.T) {
 	s, _ = f.load()
 	if len(s.Inbox) != 1 || len(s.Sends) != 0 {
 		t.Fatal("expiry or opt-out failure")
+	}
+}
+
+func testRejectedBatchStop(t *testing.T) {
+	stop := `{"id":"stop","from":"99","type":"text","timestamp":"1760000000","text":{"body":" STOP "}}`
+	withStatus := func(status string) string {
+		return strings.Replace(event(binding, "messages", stop), `"messages":`, `"statuses":[{"id":"wamid.3","recipient_id":"99","timestamp":"1760000000","status":`+status+`}],"messages":`, 1)
+	}
+	var batch strings.Builder
+	batch.WriteString(stop)
+	for i := 1; i < capacity; i++ {
+		fmt.Fprintf(&batch, `,{"id":"other%d","from":"99","type":"text","timestamp":"1760000000","text":{"body":"hello"}}`, i)
+	}
+	for _, tc := range []struct {
+		name, payload string
+		code          int
+	}{
+		{"unsupported status", withStatus(`"unsupported"`), 400},
+		{"malformed status", withStatus(`123`), 400},
+		{"invalid sibling first", event(binding, "messages", `{},`+stop), 400},
+		{"capacity", event(binding, "messages", batch.String()), 503},
+		{"storage failure", event(binding, "messages", stop), 503},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			now := int64(epoch)
+			dir := t.TempDir()
+			f, url, guard := labThread(t, dir, &now)
+			sender := func(context.Context, Send, func(func() error) error) Outcome {
+				t.Fatal("released reply despite STOP")
+				return Outcome{}
+			}
+			direct := func() error {
+				_, err := f.Delivery(t.Context(), "interaction", guard, sender, &Request{"reply", "text", "test"})
+				return err
+			}
+			// Neither an unrelated account nor an expired control event may
+			// change consent, even when a signed batch fails.
+			expect(t, url, strings.Replace(event(binding, "messages", stop), `"456"`, `"987"`, 1), 403)
+			expect(t, url, inboundText(binding, "expired", "STOP", now-retention), 200)
+			view, err := f.Delivery(t.Context(), "interaction", guard, sender, nil)
+			if err != nil || !view.CanReply {
+				t.Fatal("invalid STOP changed consent")
+			}
+			path := f.path
+			if tc.name == "storage failure" {
+				f.path = dir + "/missing/snapshot"
+			}
+			expect(t, url, tc.payload, tc.code)
+			if tc.name == "storage failure" {
+				f.path = path
+				if direct() != ErrUnavailable {
+					t.Fatal("writer used stale consent after storage failure")
+				}
+				return
+			}
+			if direct() != ErrConflict {
+				t.Fatal("reply permitted after rejected batch")
+			}
+			if err := f.Close(); err != nil {
+				t.Fatal(err)
+			}
+			f = openLab(t, dir, binding, &now)
+			if direct() != ErrConflict {
+				t.Fatal("lost STOP across restart")
+			}
+			s, err := f.load()
+			if err != nil || len(s.Inbox) != 1 || len(s.Receipts) != 0 || len(s.Sends) != 0 || !s.OptOut[digest("99")] || !s.Threads["99"].Stopped {
+				t.Fatal("failed to isolate consent from rejected batch")
+			}
+		})
 	}
 }

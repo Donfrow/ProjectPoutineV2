@@ -46,10 +46,11 @@ type connectorSpec struct {
 		Baseline       time.Time `json:"baseline"`
 	} `json:"mail"`
 	WhatsApp *struct {
-		Business    string `json:"business"`
-		Phone       string `json:"phone"`
-		Secret      string `json:"secret"`
-		VerifyToken string `json:"verifyToken"`
+		Business    string                `json:"business"`
+		Phone       string                `json:"phone"`
+		Secret      string                `json:"secret"`
+		VerifyToken string                `json:"verifyToken"`
+		Cloud       *whatsapp.CloudConfig `json:"cloud"`
 	} `json:"whatsapp"`
 	Custom *struct {
 		Account  string `json:"account"`
@@ -64,6 +65,8 @@ type connectorInbox interface {
 	Transcript(context.Context, *routing.Store, string, string, string) ([]string, error)
 }
 type connector struct {
+	connection                string
+	whatsAppSender            whatsapp.Sender
 	tenant, queue, kind, path string
 	box                       *mailbox.Store
 	smtp                      bool
@@ -141,7 +144,7 @@ func (app *application) openConnector(root string, s connectorSpec) (*connector,
 	if !ids(s.Tenant, s.Queue, s.ID) {
 		return nil, errConnector
 	}
-	c := &connector{tenant: s.Tenant, queue: s.Queue, done: make(chan struct{})}
+	c := &connector{tenant: s.Tenant, queue: s.Queue, connection: s.ID, done: make(chan struct{})}
 	c.status.Store("starting")
 	var account string
 	switch {
@@ -203,6 +206,15 @@ func (app *application) openConnector(root string, s connectorSpec) (*connector,
 		c.box, err = mailbox.Open(dir, cfg)
 	case "whatsapp":
 		w := s.WhatsApp
+		if w.Cloud != nil {
+			if len(w.Secret)+len(w.VerifyToken)+len(w.Cloud.Token) > 8192 || w.Secret == w.Cloud.Token || w.VerifyToken == w.Cloud.Token || w.Secret == w.VerifyToken {
+				return nil, errConnector
+			}
+			c.whatsAppSender, err = whatsapp.NewSender(*w.Cloud, w.Phone)
+			if err != nil {
+				return nil, errConnector
+			}
+		}
 		c.path = "/webhooks/whatsapp/" + s.Tenant + "/" + s.ID
 		c.inbox, err = whatsapp.Open(dir, whatsapp.Binding{Tenant: s.Tenant, Connection: s.ID, Business: w.Business, Phone: w.Phone}, w.Secret, w.VerifyToken, time.Now)
 	case "customApi":
@@ -350,6 +362,9 @@ func (app *application) connectorRoutes(mux *http.ServeMux) {
 	}))
 	if len(app.connectors) == 0 {
 		return
+	}
+	for _, method := range []string{"GET", "POST"} {
+		mux.HandleFunc(method+" /api/agent/connectors/whatsapp/{task}/replies", app.authorized("agent", app.whatsAppReplies))
 	}
 	mux.HandleFunc("GET /api/agent/connectors/{kind}/{task}", app.authorized("agent", func(w http.ResponseWriter, r *http.Request, s identity.Session) {
 		for _, c := range app.connectors {

@@ -13,8 +13,13 @@ function requireStations(host,receipt,now=Date.now(),callbacks=false,controlsBas
   if(controlsBase!==undefined)assert.ok(setup);
   assert.equal(host.readyPods,setup?16:15);
   assert.equal(host.containers.count,setup?58:57);
-  assert.equal(receipt.mode,"Restore");
-  assert.equal(receipt.voiceUID,"06cbc713-03ac-4388-9f79-44ecc0579977");
+  if(receipt.mode==="Recover"){
+    assert.deepEqual(receipt,require("./StationGeneration.cjs").current());
+    assert.equal(receipt.voiceUID,host.switchUID);
+  }else{
+    assert.equal(receipt.mode,"Restore");
+    assert.equal(receipt.voiceUID,"06cbc713-03ac-4388-9f79-44ecc0579977");
+  }
   assert.deepEqual(receipt.stations.map(x=>x.name),names);
   const rows=new Set();
   let seen=new Set();

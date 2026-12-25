@@ -72,7 +72,7 @@ function ingress(){
  const pin=sha(leaf.raw);
  assert.equal(leaf.subjectAltName,"DNS:voice-ingress.projectpoutine-v2.svc.cluster.local");
  assert.ok(issuer.ca&&leaf.verify(issuer.publicKey));
- const stations=JSON.parse(fs.readFileSync(path.join(S.cache,"fs-v1-stations.json"),"utf8").replace(/^\uFEFF/,"")).stations;
+ const stations=require("./StationGeneration.cjs").current().stations;
  assert.ok(stations.length===5&&stations.every(item=>item.serverLeaf===pin));
  return {ca,pin,address:spec.clusterIP+":9443"};
 }

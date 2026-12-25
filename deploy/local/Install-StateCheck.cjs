@@ -5,7 +5,7 @@ const path=require("node:path"),fs=require("node:fs"),assert=require("node:asser
 const {execFileSync}=require("node:child_process");
 const {randomUUID,createHash}=require("node:crypto");
 const dir=path.resolve(__dirname,"../../bin/projectpoutine-v2");
-const files=["Check-RecoveryHost.cjs","Check-InstalledFeatures.cjs","Check-StateRelease.cjs","FreeSwitchTopology.cjs"];
+const files=["Check-RecoveryHost.cjs","Check-InstalledFeatures.cjs","Check-StateRelease.cjs","FreeSwitchTopology.cjs","StationGeneration.cjs"];
 const digest=file=>createHash("sha256").update(fs.readFileSync(file)).digest("hex");
 const verify=base=>JSON.parse(execFileSync(process.execPath,[path.join(base,files[2])],
   {windowsHide:true,encoding:"utf8",timeout:240000,stdio:["ignore","pipe","inherit"]}));
@@ -28,7 +28,7 @@ for(const file of files){
  const actual=digest(target);
  if(actual!==digest(path.join(__dirname,file)))assert.equal(actual,pinned[file],"Unrecognized installed tool");
 }
-for(const name of [files[3],files[1],files[0],files[2]]){
+for(const name of [files[4],files[3],files[1],files[0],files[2]]){
   const source=path.join(__dirname,name),dest=path.join(dir,name);
   hashes[name]=digest(source);
   if(fs.existsSync(dest)){

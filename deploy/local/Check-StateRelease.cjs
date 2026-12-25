@@ -131,7 +131,7 @@ function inspect(){
     topology.requireU1(topology.comparisonHost(host,voice),controls,voice,deployment,rs,pods[0]);
     topology.requireSystem(get("deploy","platform-system"),get("pods","-l","app.kubernetes.io/name=platform-system").items,get("rs",topology.currentSystem.rs));
   }
-  topology.requireStations(topology.comparisonHost(host,voice),json("fs-v1-stations.json"),Date.now(),!!callbackRelease,voice?.stationBase??controls?.stationBase);
+  topology.requireStations(topology.comparisonHost(host,voice),require("./StationGeneration.cjs").current(),Date.now(),!!callbackRelease,voice?.stationBase??controls?.stationBase);
   assert.deepEqual(host.statefulSets,prepared.inv.sts);
   assert.equal(host.claims.count,227);
   assert.deepEqual(host.voice,prepared.inv.voice);

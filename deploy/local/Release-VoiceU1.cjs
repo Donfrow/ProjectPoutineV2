@@ -172,7 +172,7 @@ function accept(target,prior,journal,action){
  const receipt={mode:action,image,config:target.spec.volumes[0].configMap.name,templateHash,pod:p.metadata.uid,rs:p.metadata.ownerReferences[0].uid,
     stationBase:host.stationBase,prior,journal,at:new Date(),result,trust};
  const controls=read("../release-voice-controls/accepted");
- require("./FreeSwitchTopology.cjs").requireStations(host,JSON.parse(fs.readFileSync(path.join(cache,"fs-v1-stations.json"),"utf8").replace(/^\uFEFF/,"")),Date.now(),true,host.stationBase);
+ require("./FreeSwitchTopology.cjs").requireStations(host,require("./StationGeneration.cjs").current(),Date.now(),true,host.stationBase);
  assert.equal(host.claims.sha256,"df7a5ca9888ef1c30d046180828137c53e4dc205c951e0e601b7c9843f74414d");
  require("./FreeSwitchTopology.cjs").requireU1(host,controls,receipt,d,get("rs",p.metadata.ownerReferences[0].name),p);
  assert.equal(fence(p),journal);

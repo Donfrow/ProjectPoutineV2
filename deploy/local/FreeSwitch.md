@@ -6,6 +6,25 @@ FreeSWITCH is the native voice infrastructure for ProjectPoutine V2. Check the s
 
 Use the [December 23 commissioned upgrade](VoiceU1.md) for the installed deployment and recovery checks. The previous single-image qualification below is historical.
 
+## December 25 launcher recovery
+
+Run these checks from the repository root against the dedicated loopback V2 cluster. Stop at the first failure.
+
+~~~powershell
+node deploy/local/Recover-StationLaunchers.cjs diagnose
+node deploy/local/Recover-StationLaunchers.cjs preflight
+~~~
+
+The read-only diagnosis checks the U1 switch and C1 tenant deployment, zero active work, immutable trust, policy selectors, retired plan volumes and all five terminal launcher identities. Preflight also requests server dry runs with temporary names while the originals occupy their names. No pod is created by either command.
+
+**Recovery is blocked as of December 25.** All five launchers matched the December 24 failure. The switch had no channels or gateways. The six historical tenant and runtime pairs required by the [original recovery procedure](Restore-FreeSwitchStations.ps1) no longer have retired and drained records. The [C15 monitor](../../build_docs_v2/evidence/callback-c15/monitor.json) recorded zero runtimes after the authorized test reset. The existing [reset verifier](Check-StateRelease.cjs) expects one surviving tenant and now observes two. That snapshot cannot establish the current identity set. Preserve both tenants and all historical evidence. Do not fabricate old records or remove a tenant to pass this check.
+
+Only after every gate passes and the exact five replacements are authorized, use `node deploy/local/Recover-StationLaunchers.cjs recover`. During an idle maintenance window the tool repeats preflight, blocks voice writes and new sign-ins during each swap, and submits deletion with the predecessor UID and resource version. It requests a second dry run at the exact name and creates only the pinned sleeping actors with empty in-memory plans. No identity, route, registration, policy, gateway or serving deployment is provisioned.
+
+The exclusive intent, per-slot markers and successor receipt are local under `bin/projectpoutine-v2/fs-c7-*`. Preserve them together with `fs-v1-stations.json`. If interrupted, repeat diagnosis and preflight before resuming the same recovery. A missing predecessor requires a recorded request for that slot. A running successor must have the recorded generation, exact template and empty mounts. Unexpected changes stop recovery. Never delete a successor to retry.
+
+After recovery, run `node deploy/local/Recover-StationLaunchers.cjs verify` and `node deploy/local/Check-VoiceU1Trust.cjs`. These checks qualify the dormant launchers only. Serving release and callback activation require independent verification. Run isolated regressions with `node --test --test-isolation=none deploy/local/StationLauncher.test.cjs deploy/local/FreeSwitchTopology.test.cjs deploy/local/CallbackC7Profile.test.cjs`.
+
 ## December 22 baseline
 
 On December 22, 2026, the V2 switch remained on its existing deployment and image. The five missing launcher pods for scopes 333dec1607 through 333dec1611 were recreated from existing immutable identities after policy, certificate, predecessor and server dry-run checks. The launchers sleep with empty plans. This restores the enrollment infrastructure. Retired station sessions remain retired. No live route, binding, provider, customer or V1 resource was activated.

@@ -11,7 +11,7 @@ function snapshot(){
  const comparison=top.comparisonHost(host,c.voice);
  assert.equal(host.stationBase,"5ae02fbcfc443727a4fd5da5e34b4b8ab9a3a3eb40db22ef2b9a1a20e3931693");
  assert.equal(comparison.stationBase,"4c12cd32cd9004a12d124f575243f413c9f0c36568f0c4c7849c2b75788ade8e");
- top.requireStations(comparison,JSON.parse(fs.readFileSync(path.join(S.cache,"fs-v1-stations.json"))),Date.now(),true,c.voice.stationBase);
+ top.requireStations(comparison,require("./StationGeneration.cjs").current(),Date.now(),true,c.voice.stationBase);
  top.requireSetup(get);
  const pg=get("pod","postgres-0");
  assert.equal(pg.metadata.uid,"3ba6529f-a1f8-4f1b-9582-1a5c5e7ec0b4");

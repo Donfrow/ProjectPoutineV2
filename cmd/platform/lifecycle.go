@@ -2,11 +2,18 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
+
 	"projectpoutinev2/internal/identity"
 )
 
 func lifecycleError(w http.ResponseWriter, err error) {
+	var pending *identity.OpenQualityWork
+	if errors.As(err, &pending) {
+		write(w, 409, map[string]string{"error": fmt.Sprintf("Finish open quality work before removing this workspace. Disputes still open (%d). Coaching follow-ups still open (%d).", pending.Disputes, pending.Coaching)})
+		return
+	}
 	if errors.Is(err, identity.ErrConflict) {
 		write(w, 409, map[string]string{"error": "Lifecycle change unavailable. Check current access, active work and revision."})
 		return

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/sha256"
 	"errors"
 	"net/http"
 	"strconv"
@@ -9,7 +10,30 @@ import (
 	"projectpoutinev2/internal/quality"
 )
 
+func chatActor(r *http.Request, s identity.Session) quality.Actor {
+	return quality.Actor{TenantID: s.TenantID, UserID: s.UserID, Role: s.Role, Fingerprint: sha256.Sum256([]byte(tokenFrom(r)))}
+}
+
 func (app *application) qualityRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/agent/quality", app.authorized("agent", func(w http.ResponseWriter, r *http.Request, s identity.Session) {
+		items, err := app.quality.Shared(r.Context(), chatActor(r, s))
+		qualityResult(w, http.StatusOK, map[string]any{"items": items}, err)
+	}))
+	for role, path := range map[string]string{"agent": "/api/agent/quality/{id}", "quality": "/api/quality/evidence/{id}/feedback"} {
+		handler := app.authorized(role, func(w http.ResponseWriter, r *http.Request, s identity.Session) {
+			var command *quality.FeedbackCommand
+			if r.Method == http.MethodPost {
+				command = new(quality.FeedbackCommand)
+				if !decode(w, r, command) {
+					return
+				}
+			}
+			view, err := app.quality.Feedback(r.Context(), chatActor(r, s), r.PathValue("id"), command)
+			qualityResult(w, http.StatusOK, view, err)
+		})
+		mux.HandleFunc("GET "+path, handler)
+		mux.HandleFunc("POST "+path, handler)
+	}
 	mux.HandleFunc("POST /api/quality/survey-review", app.authorized("quality", func(w http.ResponseWriter, r *http.Request, s identity.Session) {
 		var in struct {
 			ID string `json:"id"`
@@ -28,7 +52,7 @@ func (app *application) qualityRoutes(mux *http.ServeMux) {
 		write(w, 200, map[string]bool{"reviewed": true})
 	}))
 	mux.HandleFunc("GET /api/quality", app.authorized("quality", func(w http.ResponseWriter, r *http.Request, s identity.Session) {
-		items, err := app.quality.Queue(r.Context(), s.TenantID)
+		items, err := app.quality.Queue(r.Context(), chatActor(r, s))
 		out := map[string]any{"items": items}
 		if err == nil && app.voice != nil {
 			w.Header().Set("Cache-Control", "no-store")
@@ -41,7 +65,7 @@ func (app *application) qualityRoutes(mux *http.ServeMux) {
 		qualityResult(w, http.StatusOK, out, err)
 	}))
 	mux.HandleFunc("GET /api/quality/evidence/{id}", app.qualityByID(func(w http.ResponseWriter, r *http.Request, s identity.Session, id string) {
-		view, err := app.quality.Evidence(r.Context(), s.TenantID, s.UserID, id)
+		view, err := app.quality.Evidence(r.Context(), chatActor(r, s), id)
 		qualityResult(w, http.StatusOK, view, err)
 	}))
 	mux.HandleFunc("POST /api/quality/evidence/{id}/evaluate", app.qualityByID(func(w http.ResponseWriter, r *http.Request, s identity.Session, id string) {
@@ -57,11 +81,11 @@ func (app *application) qualityRoutes(mux *http.ServeMux) {
 			qualityResult(w, 0, nil, quality.ErrInput)
 			return
 		}
-		evaluation, err := app.quality.Evaluate(r.Context(), s.TenantID, s.UserID, id, input.ScorecardID, input.Version, input.Answers)
+		evaluation, err := app.quality.Evaluate(r.Context(), chatActor(r, s), id, input.ScorecardID, input.Version, input.Answers)
 		qualityResult(w, http.StatusOK, evaluation, err)
 	}))
 	mux.HandleFunc("GET /api/quality/scorecards", app.authorized("quality", func(w http.ResponseWriter, r *http.Request, s identity.Session) {
-		cards, err := app.quality.Cards(r.Context(), s.TenantID)
+		cards, err := app.quality.Cards(r.Context(), chatActor(r, s))
 		qualityResult(w, http.StatusOK, map[string]any{"scorecards": cards}, err)
 	}))
 	mux.HandleFunc("POST /api/quality/scorecards", app.authorized("quality", func(w http.ResponseWriter, r *http.Request, s identity.Session) {
@@ -72,7 +96,7 @@ func (app *application) qualityRoutes(mux *http.ServeMux) {
 		if !decode(w, r, &input) {
 			return
 		}
-		card, err := app.quality.CreateCard(r.Context(), s.TenantID, s.UserID, input.Name, input.Questions)
+		card, err := app.quality.CreateCard(r.Context(), chatActor(r, s), input.Name, input.Questions)
 		qualityResult(w, http.StatusCreated, card, err)
 	}))
 	mux.HandleFunc("POST /api/quality/scorecards/{id}/versions", app.qualityByID(func(w http.ResponseWriter, r *http.Request, s identity.Session, id string) {
@@ -87,7 +111,7 @@ func (app *application) qualityRoutes(mux *http.ServeMux) {
 			qualityResult(w, 0, nil, quality.ErrInput)
 			return
 		}
-		card, err := app.quality.AddVersion(r.Context(), s.TenantID, s.UserID, id, input.ExpectedHead, input.Questions)
+		card, err := app.quality.AddVersion(r.Context(), chatActor(r, s), id, input.ExpectedHead, input.Questions)
 		qualityResult(w, http.StatusCreated, card, err)
 	}))
 	mux.HandleFunc("GET /api/quality/scorecards/{id}/versions/{number}", app.qualityByID(func(w http.ResponseWriter, r *http.Request, s identity.Session, id string) {
@@ -96,7 +120,7 @@ func (app *application) qualityRoutes(mux *http.ServeMux) {
 			qualityResult(w, 0, nil, quality.ErrNotFound)
 			return
 		}
-		view, err := app.quality.Version(r.Context(), s.TenantID, id, number)
+		view, err := app.quality.Version(r.Context(), chatActor(r, s), id, number)
 		qualityResult(w, http.StatusOK, view, err)
 	}))
 }
@@ -113,6 +137,7 @@ func (app *application) qualityByID(handle func(http.ResponseWriter, *http.Reque
 }
 
 func qualityResult(w http.ResponseWriter, status int, value any, err error) {
+	w.Header().Set("Cache-Control", "no-store")
 	switch {
 	case err == nil:
 		write(w, status, value)

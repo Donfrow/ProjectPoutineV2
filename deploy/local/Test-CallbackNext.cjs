@@ -35,7 +35,8 @@ if (digital) {
   required["cmd/statebackup"] = ["TestCLIValidation"];
   required["internal/statebackup"] = ["TestArchive", "TestInventory", "TestPublication"];
   required["internal/mailbox"] = ["TestMailboxLoopback", "TestCommitAndTLS", "TestProviderMail"];
-  required["internal/whatsapp"] = ["TestSignedWebhook", "TestReplyAndEarlyReceipts", "TestStopAndOwnership", "TestExclusiveWriterAndRouteExpiry", "TestConflictingStopSurvivesExpiry"];
+  required["internal/whatsapp"] = ["TestSignedWebhook", "TestReplyAndEarlyReceipts", "TestStopAndOwnership", "TestExclusiveWriterAndRouteExpiry", "TestConflictingStopSurvivesExpiry",
+    "TestCloudDelivery","TestCloudTransport","TestCloudDispatchFences"];
   required["internal/sms"] = ["TestDigitalSMSPostgres"];
   required["cmd/platform"] = ["TestDigitalSMSHTTP", "TestDigitalReportingHTTP", "TestMailboxSignedInPostgres", "TestStandaloneConnectorsPostgres", "TestConnectorConfiguration", "TestStandaloneToolsPostgres", "TestOfflineRootLease"];
 }
@@ -47,7 +48,7 @@ if (recovery) {
   required["internal/guardedweb"]=["TestPinnedLoopback"];
   required["internal/protecteddigits"]=["TestProtectedLoopback"];
   required["internal/interactiontools"]=["TestReportedValues","TestButton","TestFinalLeg","TestSurveyExclusions"];
-  required["cmd/platform"]=["TestExtendedLifecyclePostgres","TestExtendedDirectoryHTTP"];
+  required["cmd/platform"]=["TestExtendedLifecyclePostgres","TestExtendedDirectoryHTTP","TestExtendedQualityHTTP"];
   if(!kit){
     packages.push("internal/voice");
     if(nativeOnly) packages.splice(0,packages.length-1);

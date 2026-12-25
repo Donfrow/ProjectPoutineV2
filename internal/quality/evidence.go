@@ -14,6 +14,7 @@ type Item struct {
 	QueueID       string    `json:"queueId"`
 	CompletedAt   time.Time `json:"completedAt"`
 	Graded        bool      `json:"graded"`
+	OpenDispute   bool      `json:"openDispute,omitempty"`
 }
 
 type Message struct {
@@ -24,9 +25,11 @@ type Message struct {
 }
 
 type Evidence struct {
-	InteractionID string      `json:"interactionId"`
-	Messages      []Message   `json:"messages"`
-	Evaluation    *Evaluation `json:"evaluation,omitempty"`
+	ReviewUnavailable   bool        `json:"reviewUnavailable,omitempty"`
+	CalibrationRequired bool        `json:"calibrationRequired,omitempty"`
+	InteractionID       string      `json:"interactionId"`
+	Messages            []Message   `json:"messages"`
+	Evaluation          *Evaluation `json:"evaluation,omitempty"`
 }
 
 type Evaluation struct {
@@ -42,14 +45,28 @@ type Evaluation struct {
 
 const completedSource = ` FROM v2_routing.interactions AS work
 	JOIN v2_routing.outbox AS done ON done.tenant_id = work.tenant_id AND done.interaction_id = work.id
-		AND done.revision = work.revision AND done.event_kind = 'interaction.completed'
-	JOIN v2_chat.threads AS thread ON thread.tenant_id = work.tenant_id AND thread.interaction_id = work.id`
+		AND done.revision = work.revision AND done.event_kind = 'interaction.completed' AND done.agent_id=work.assigned_agent_id
+	JOIN v2_chat.threads AS thread ON thread.tenant_id = work.tenant_id AND thread.interaction_id = work.id
+		AND work.external_id='chat:'||thread.id::text`
 
-func (s *Store) Queue(ctx context.Context, tenant string) ([]Item, error) {
-	return tenantTx(ctx, s.db, tenant, true, func(tx *sql.Tx) ([]Item, error) {
-		rows, err := tx.QueryContext(ctx, `SELECT work.id,work.queue_id,done.occurred_at,graded.interaction_id IS NOT NULL`+completedSource+
+func activeParticipant(ctx context.Context, tx *sql.Tx, tenant, user, role string) (bool, error) {
+	var active bool
+	err := tx.QueryRowContext(ctx, "SELECT v2_quality.lock_participant($1,$2,$3)", tenant, user, role).Scan(&active)
+	return active, err
+}
+
+func (s *Store) Queue(ctx context.Context, a Actor) ([]Item, error) {
+	tenant := a.TenantID
+	return tenantTx(ctx, s.db, a, func(tx *sql.Tx) ([]Item, error) {
+		// Keep an older dispute reachable even after another hundred chats.
+		// Only its primary reviewer needs to know it is waiting for a ruling.
+		rows, err := tx.QueryContext(ctx, `SELECT work.id,work.queue_id,done.occurred_at,graded.interaction_id IS NOT NULL,
+			coalesce(graded.reviewer_id=$2 AND EXISTS (SELECT FROM v2_quality.feedback f
+				WHERE f.tenant_id=work.tenant_id AND f.interaction_id=work.id AND f.action='dispute')
+				AND NOT EXISTS (SELECT FROM v2_quality.feedback f WHERE f.tenant_id=work.tenant_id
+					AND f.interaction_id=work.id AND f.action IN ('accept','uphold','withdraw')),false) AS open_dispute`+completedSource+
 			` LEFT JOIN v2_quality.evaluations AS graded ON graded.tenant_id = work.tenant_id AND graded.interaction_id = work.id
-			WHERE work.tenant_id = $1 ORDER BY done.occurred_at DESC,work.id DESC LIMIT 100`, tenant)
+			WHERE work.tenant_id = $1 ORDER BY open_dispute DESC,done.occurred_at DESC,work.id DESC LIMIT 100`, tenant, a.UserID)
 		if err != nil {
 			return nil, err
 		}
@@ -57,7 +74,7 @@ func (s *Store) Queue(ctx context.Context, tenant string) ([]Item, error) {
 		items := make([]Item, 0)
 		for rows.Next() {
 			var item Item
-			if err := rows.Scan(&item.InteractionID, &item.QueueID, &item.CompletedAt, &item.Graded); err != nil {
+			if err := rows.Scan(&item.InteractionID, &item.QueueID, &item.CompletedAt, &item.Graded, &item.OpenDispute); err != nil {
 				return nil, err
 			}
 			item.CompletedAt = item.CompletedAt.UTC()
@@ -68,6 +85,13 @@ func (s *Store) Queue(ctx context.Context, tenant string) ([]Item, error) {
 }
 
 func completedChat(ctx context.Context, tx *sql.Tx, tenant, interaction string) (thread, handler string, err error) {
+	var locked bool
+	if err = tx.QueryRowContext(ctx, "SELECT v2_quality.lock_chat($1,$2)", tenant, interaction).Scan(&locked); err != nil {
+		return
+	}
+	if !locked {
+		return "", "", ErrNotFound
+	}
 	err = tx.QueryRowContext(ctx, `SELECT thread.id,work.assigned_agent_id`+completedSource+
 		` WHERE work.tenant_id = $1 AND work.id = $2`, tenant, interaction).Scan(&thread, &handler)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -95,20 +119,24 @@ func readTranscript(ctx context.Context, tx *sql.Tx, tenant, thread string) ([]M
 	return messages, rows.Err()
 }
 
-func (s *Store) Evidence(ctx context.Context, tenant, actor, interaction string) (Evidence, error) {
+func (s *Store) Evidence(ctx context.Context, a Actor, interaction string) (Evidence, error) {
+	tenant, actor := a.TenantID, a.UserID
 	if !uuidPattern.MatchString(interaction) || !uuidPattern.MatchString(actor) {
 		return Evidence{}, ErrNotFound
 	}
-	return tenantTx(ctx, s.db, tenant, false, func(tx *sql.Tx) (Evidence, error) {
-		thread, _, err := completedChat(ctx, tx, tenant, interaction)
+	return tenantTx(ctx, s.db, a, func(tx *sql.Tx) (Evidence, error) {
+		thread, handler, err := completedChat(ctx, tx, tenant, interaction)
 		if err != nil {
 			return Evidence{}, err
+		}
+		if handler == actor {
+			return Evidence{}, ErrNotFound
 		}
 		messages, err := readTranscript(ctx, tx, tenant, thread)
 		if err != nil {
 			return Evidence{}, err
 		}
-		evaluation, _, err := findEvaluation(ctx, tx, tenant, interaction)
+		evaluation, reviewer, err := findEvaluation(ctx, tx, tenant, interaction)
 		if err != nil {
 			return Evidence{}, err
 		}
@@ -117,7 +145,18 @@ func (s *Store) Evidence(ctx context.Context, tenant, actor, interaction string)
 			return Evidence{}, err
 		}
 		// tenantTx commits the append-only audit before handing messages back to HTTP.
-		return Evidence{InteractionID: interaction, Messages: messages, Evaluation: evaluation}, nil
+		// A second reviewer can inspect the transcript without seeing the primary
+		// submission, even through this older route.
+		blind := evaluation != nil && reviewer != actor
+		active, err := activeParticipant(ctx, tx, tenant, handler, "agent")
+		if err != nil {
+			return Evidence{}, err
+		}
+		unavailable := evaluation == nil && !active
+		if blind {
+			evaluation = nil
+		}
+		return Evidence{InteractionID: interaction, Messages: messages, Evaluation: evaluation, CalibrationRequired: blind, ReviewUnavailable: unavailable}, nil
 	})
 }
 
@@ -185,7 +224,8 @@ func replayEvaluation(existing *Evaluation, reviewer, actor, scorecardID string,
 	return *existing, nil
 }
 
-func (s *Store) Evaluate(ctx context.Context, tenant, actor, interaction, scorecardID string, version int64, input map[string]*bool) (Evaluation, error) {
+func (s *Store) Evaluate(ctx context.Context, a Actor, interaction, scorecardID string, version int64, input map[string]*bool) (Evaluation, error) {
+	tenant, actor := a.TenantID, a.UserID
 	if !uuidPattern.MatchString(interaction) || !uuidPattern.MatchString(scorecardID) || !uuidPattern.MatchString(actor) || version < 1 {
 		return Evaluation{}, ErrNotFound
 	}
@@ -193,7 +233,7 @@ func (s *Store) Evaluate(ctx context.Context, tenant, actor, interaction, scorec
 	if err != nil {
 		return Evaluation{}, err
 	}
-	return tenantTx(ctx, s.db, tenant, false, func(tx *sql.Tx) (Evaluation, error) {
+	return tenantTx(ctx, s.db, a, func(tx *sql.Tx) (Evaluation, error) {
 		_, handler, err := completedChat(ctx, tx, tenant, interaction)
 		if err != nil {
 			return Evaluation{}, err
@@ -207,6 +247,13 @@ func (s *Store) Evaluate(ctx context.Context, tenant, actor, interaction, scorec
 		}
 		if existing != nil {
 			return replayEvaluation(existing, reviewer, actor, scorecardID, version, answers)
+		}
+		active, err := activeParticipant(ctx, tx, tenant, handler, "agent")
+		if err != nil {
+			return Evaluation{}, err
+		}
+		if !active {
+			return Evaluation{}, ErrConflict
 		}
 		revision, err := findRevision(ctx, tx, tenant, scorecardID, version)
 		if err != nil {

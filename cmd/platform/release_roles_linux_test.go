@@ -64,6 +64,8 @@ func TestReleaseBridge(t *testing.T) {
 	const pass = "Isolated-role-351"
 	org, err := sys.identity.CreateTenant(ctx, identity.TenantInput{Slug: "release351", Name: "V2 Release", Email: "admin@release.invalid", DisplayName: "Admin", Password: pass}, []byte(sys.token))
 	check(err)
+	_, err = fixture.ExecContext(ctx, "INSERT INTO v2_identity.console_tenants(tenant_id,quality) VALUES ($1,true)", org.ID)
+	check(err)
 	for _, name := range []string{"agent", "supervisor", "reporting", "quality"} {
 		input := identity.AccountInput{Email: name + "@release.invalid", DisplayName: name, Password: pass}
 		if name == "agent" {

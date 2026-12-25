@@ -18,7 +18,7 @@ function schema(digital,extended) {
   const files = ["identity/schema.sql","routing/schema.sql","workflowauthor/schema.sql","voice/schema.sql",
     "voice/callback_local_deferral.sql","voice/callback_position.sql","voice/callback_position_due.sql","callbacknotification/schema.sql"];
   if (digital || extended) files.push("sms/schema.sql","history/schema.sql","operations/history_grants.sql");
-  if (extended) files.push("chat/schema.sql","quality/schema.sql","operations/schema.sql","voice/monitor.sql","identity/lifecycle.sql","directory/schema.sql");
+  if (extended) files.push("identity/consoletenants.sql","chat/schema.sql","quality/schema.sql","operations/schema.sql","voice/monitor.sql","identity/lifecycle.sql","directory/schema.sql");
   return files.map(file => {
     const full = path.join(root,"internal",file);
     if (file==="voice/callback_local_deferral.sql") {

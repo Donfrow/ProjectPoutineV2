@@ -47,25 +47,48 @@ type Store struct{ db *sql.DB }
 
 func New(db *sql.DB) *Store { return &Store{db: db} }
 
-func tenantTx[T any](ctx context.Context, db *sql.DB, tenant string, readOnly bool, run func(*sql.Tx) (T, error)) (T, error) {
+// Actor is bound by the signed-in HTTP handler, never by request JSON.
+type Actor struct {
+	TenantID, UserID, Role string
+	Fingerprint            [32]byte
+}
+
+type limits struct{ note, coaching int }
+
+func tenantTx[T any](ctx context.Context, db *sql.DB, a Actor, run func(*sql.Tx) (T, error)) (T, error) {
+	return scopedTx(ctx, db, a, "quality", func(tx *sql.Tx, _ limits) (T, error) { return run(tx) })
+}
+
+func scopedTx[T any](ctx context.Context, db *sql.DB, a Actor, role string, run func(*sql.Tx, limits) (T, error)) (T, error) {
 	var empty T
-	if !uuidPattern.MatchString(tenant) {
+	if !uuidPattern.MatchString(a.TenantID) || !uuidPattern.MatchString(a.UserID) || a.Role != role || a.Fingerprint == [32]byte{} {
 		return empty, ErrNotFound
 	}
-	options := &sql.TxOptions{ReadOnly: readOnly}
-	if readOnly {
-		options.Isolation = sql.LevelRepeatableRead
-	}
-	tx, err := db.BeginTx(ctx, options)
+	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return empty, err
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `SELECT set_config('app.current_tenant', $1, true)`, tenant); err != nil {
+	if _, err := tx.ExecContext(ctx, `SELECT set_config('app.current_tenant', $1, true),set_config('lock_timeout','2s',true)`, a.TenantID); err != nil {
 		return empty, err
 	}
-	result, err := run(tx)
+	var l limits
+	check := func() error {
+		err := tx.QueryRowContext(ctx, "SELECT * FROM v2_quality.lock_session($1,$2,$3,$4)", a.TenantID, a.UserID, a.Role, a.Fingerprint[:]).Scan(&l.note, &l.coaching)
+		if errors.Is(err, sql.ErrNoRows) || err == nil && (l.note < 1 || l.note > 10000 || l.coaching < 1 || l.coaching > 500) {
+			return ErrNotFound
+		}
+		return err
+	}
+	if err := check(); err != nil {
+		return empty, err
+	}
+	result, err := run(tx, l)
 	if err != nil {
+		return empty, err
+	}
+	// A slow or contended operation may have outlived the session.
+	if err := check(); err != nil {
 		return empty, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -93,8 +116,9 @@ func encodeQuestions(questions []Question) ([]byte, error) {
 	return json.Marshal(questions)
 }
 
-func (s *Store) Cards(ctx context.Context, tenant string) ([]Card, error) {
-	return tenantTx(ctx, s.db, tenant, true, func(tx *sql.Tx) ([]Card, error) {
+func (s *Store) Cards(ctx context.Context, a Actor) ([]Card, error) {
+	tenant := a.TenantID
+	return tenantTx(ctx, s.db, a, func(tx *sql.Tx) ([]Card, error) {
 		rows, err := tx.QueryContext(ctx, `SELECT c.id,c.name,c.head,r.questions FROM v2_quality.cards AS c
 			JOIN v2_quality.revisions AS r ON r.tenant_id = c.tenant_id AND r.card_id = c.id AND r.number = c.head
 			WHERE c.tenant_id = $1 ORDER BY lower(c.name),c.id LIMIT 100`, tenant)
@@ -125,7 +149,8 @@ func insertRevision(ctx context.Context, tx *sql.Tx, tenant, actor, id string, n
 	return err
 }
 
-func (s *Store) CreateCard(ctx context.Context, tenant, actor, name string, questions []Question) (Card, error) {
+func (s *Store) CreateCard(ctx context.Context, a Actor, name string, questions []Question) (Card, error) {
+	tenant, actor := a.TenantID, a.UserID
 	name = strings.TrimSpace(name)
 	if !validText(name, 120) || strings.ContainsAny(name, "\r\n") || !uuidPattern.MatchString(actor) {
 		return Card{}, ErrInput
@@ -134,7 +159,7 @@ func (s *Store) CreateCard(ctx context.Context, tenant, actor, name string, ques
 	if err != nil {
 		return Card{}, err
 	}
-	return tenantTx(ctx, s.db, tenant, false, func(tx *sql.Tx) (Card, error) {
+	return tenantTx(ctx, s.db, a, func(tx *sql.Tx) (Card, error) {
 		if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended(($1::uuid)::text, 171706))`, tenant); err != nil {
 			return Card{}, err
 		}
@@ -158,7 +183,8 @@ func (s *Store) CreateCard(ctx context.Context, tenant, actor, name string, ques
 	})
 }
 
-func (s *Store) AddVersion(ctx context.Context, tenant, actor, id string, expectedHead int64, questions []Question) (Card, error) {
+func (s *Store) AddVersion(ctx context.Context, a Actor, id string, expectedHead int64, questions []Question) (Card, error) {
+	tenant, actor := a.TenantID, a.UserID
 	if !uuidPattern.MatchString(id) || !uuidPattern.MatchString(actor) {
 		return Card{}, ErrNotFound
 	}
@@ -169,7 +195,7 @@ func (s *Store) AddVersion(ctx context.Context, tenant, actor, id string, expect
 	if err != nil {
 		return Card{}, err
 	}
-	return tenantTx(ctx, s.db, tenant, false, func(tx *sql.Tx) (Card, error) {
+	return tenantTx(ctx, s.db, a, func(tx *sql.Tx) (Card, error) {
 		card := Card{ID: id}
 		err := tx.QueryRowContext(ctx, `SELECT name,head FROM v2_quality.cards WHERE tenant_id = $1 AND id = $2 FOR UPDATE`,
 			tenant, id).Scan(&card.Name, &card.Head)
@@ -214,11 +240,12 @@ func findRevision(ctx context.Context, tx *sql.Tx, tenant, id string, number int
 	return item, nil
 }
 
-func (s *Store) Version(ctx context.Context, tenant, id string, number int64) (Revision, error) {
+func (s *Store) Version(ctx context.Context, a Actor, id string, number int64) (Revision, error) {
+	tenant := a.TenantID
 	if !uuidPattern.MatchString(id) || number < 1 {
 		return Revision{}, ErrNotFound
 	}
-	return tenantTx(ctx, s.db, tenant, true, func(tx *sql.Tx) (Revision, error) {
+	return tenantTx(ctx, s.db, a, func(tx *sql.Tx) (Revision, error) {
 		return findRevision(ctx, tx, tenant, id, number)
 	})
 }

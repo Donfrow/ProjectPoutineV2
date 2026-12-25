@@ -156,7 +156,7 @@ logout("agent");
 const serialized = JSON.stringify(collection, null, 2) + "\n";
 if (process.argv.includes("--write")) writeFileSync(file, serialized);
 assert.equal(readFileSync(file, "utf8").replaceAll("\r\n", "\n"), serialized, "Regenerate with --write");
-const routes = ["main.go", "dispositions.go"].map(name =>
+const routes = ["main.go", "core_routes.go", "dispositions.go"].map(name =>
   readFileSync(new URL("../cmd/platform/" + name, import.meta.url), "utf8")).join("\n");
 for (const entry of [collection, ...item]) {
   for (const e of entry.event) new Function("pm", e.script.exec.join("\n"));

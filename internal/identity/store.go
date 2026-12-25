@@ -26,10 +26,17 @@ var (
 )
 
 type Store struct {
-	db *sql.DB
+	db            *sql.DB
+	principalOnly bool
 }
 
 func New(db *sql.DB) *Store { return &Store{db: db} }
+
+// NewSessionReader validates private API sessions without access to tenant
+// listings, staff contact details or login credentials (INV-1, INV-3).
+func NewSessionReader(db *sql.DB) *Store {
+	return &Store{db: db, principalOnly: true}
+}
 
 // ActiveTenant checks an operator-provisioned background binding without
 // granting the connector a user session or listing other tenants.
@@ -387,11 +394,17 @@ func (s *Store) Session(ctx context.Context, token string) (Session, error) {
 		return Session{}, err
 	}
 	session := Session{TenantID: tenant}
-	err = tx.QueryRowContext(ctx, `SELECT u.id::text,u.email,u.display_name,u.role,t.slug,t.name
-		FROM v2_identity.sessions x JOIN v2_identity.users u ON (u.tenant_id,u.id)=(x.tenant_id,x.user_id)
-		JOIN v2_identity.tenants t ON t.id=x.tenant_id
-		WHERE x.tenant_id=$1 AND x.token_hash=$2 AND x.expires_at>clock_timestamp() AND t.active AND u.active`, tenant, hash[:]).
-		Scan(&session.UserID, &session.Email, &session.DisplayName, &session.Role, &session.TenantSlug, &session.TenantName)
+	const principal = ` FROM v2_identity.sessions x
+		JOIN v2_identity.users u ON (u.tenant_id,u.id)=(x.tenant_id,x.user_id) `
+	const valid = ` WHERE x.tenant_id=$1 AND x.token_hash=$2 AND x.expires_at>clock_timestamp() AND u.active `
+	if s.principalOnly {
+		err = tx.QueryRowContext(ctx, `SELECT u.id::text,u.role`+principal+valid+`AND v2_identity.routing_active()`, tenant, hash[:]).
+			Scan(&session.UserID, &session.Role)
+	} else {
+		err = tx.QueryRowContext(ctx, `SELECT u.id::text,u.email,u.display_name,u.role,t.slug,t.name`+principal+
+			`JOIN v2_identity.tenants t ON t.id=x.tenant_id`+valid+`AND t.active`, tenant, hash[:]).
+			Scan(&session.UserID, &session.Email, &session.DisplayName, &session.Role, &session.TenantSlug, &session.TenantName)
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return Session{}, ErrSession
 	}

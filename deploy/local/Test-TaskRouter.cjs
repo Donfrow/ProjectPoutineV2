@@ -9,7 +9,10 @@ const {schema} = require("./Build-RecoveryKit.cjs");
 const root = path.resolve(__dirname, "../..");
 const withCallbacks = process.argv[2] === "--callback-service";
 const withHistory = process.argv[2] === "--history";
-if (process.argv.length !== (withCallbacks || withHistory ? 3 : 2)) throw Error("Expected no arguments, --history or --callback-service");
+const withCore = process.argv[2] === "--core-services";
+if (process.argv.length !== (withCallbacks || withHistory || withCore ? 3 : 2)) {
+  throw Error("Expected no arguments, --history, --core-services or --callback-service");
+}
 const cache = path.join(root, "bin/projectpoutine-v2");
 fs.mkdirSync(cache, {recursive:true});
 const dir = fs.mkdtempSync(path.join(cache, "router-qa-"));
@@ -30,7 +33,9 @@ function start(name, ...args) {
   containers.unshift(id);
 }
 try {
-  const builds = [["taskrouter",["build"],"./cmd/taskrouter"],["qa",["test","-c"],"./internal/routing"],["api",["test","-c"],"./cmd/platform"]];
+  const builds = [["api",["test","-c"],"./cmd/platform"]];
+  if (withCore) builds.push(["platform",["build"],"./cmd/platform"]);
+  else builds.push(["taskrouter",["build"],"./cmd/taskrouter"],["qa",["test","-c"],"./internal/routing"]);
   if (withHistory) builds.push(["events",["build"],"./cmd/events"],["history",["test","-c"],"./internal/history"]);
   for (const [name,flags,pkg] of builds) {
     execFileSync("go",[...flags,"-mod=readonly","-trimpath","-o",path.join(dir,name),pkg],
@@ -39,7 +44,7 @@ try {
   start(pg,"--network","none","--tmpfs","/var/lib/postgresql/data:rw,size=512m",
     "-e","POSTGRES_DB="+db,"-e","POSTGRES_PASSWORD="+password,"postgres:16","-c","listen_addresses=127.0.0.1");
   docker(["exec",pg,"sh","-ec",'for i in $(seq 1 60); do if pg_isready -h 127.0.0.1 -U postgres; then exit 0; fi; sleep .5; done; exit 1']);
-  start(redis,"--network","container:"+pg,"--tmpfs","/data","redis:7","redis-server",
+  if (!withCore) start(redis,"--network","container:"+pg,"--tmpfs","/data","redis:7","redis-server",
     "--bind","127.0.0.1","--save","","--user","default","on",">"+password,"+@all","~*",
     "--user","v2_matcher","on",">"+password,"~poutine:v2:match:*","+ping","+eval","+set");
   const sql = (database,input) => docker(["exec","-i",pg,"psql","-XqAt","-U","postgres","-d",database,"-v","ON_ERROR_STOP=1"],input);
@@ -59,6 +64,14 @@ try {
     sql("postgres","ALTER DATABASE poutine_v2 RENAME TO "+db+";");
   }
   const binaries = builds.map(([name])=>name);
+  if (withCore) {
+    const grants = fs.readFileSync(path.join(__dirname,"CoreServices.sql"),"utf8");
+    sql(db,"SET client_min_messages=warning; CREATE ROLE v2_ops_reporting LOGIN NOINHERIT; "+
+      "ALTER ROLE v2_ops_supervisor LOGIN NOINHERIT; ALTER ROLE v2_routing NOINHERIT; "+
+      "CREATE ROLE v2_event_relay NOLOGIN; CREATE ROLE v2_event_projector NOLOGIN; SET ROLE v2_schema_owner;\n"+
+      ["history/schema","operations/history_grants"].map(name=>fs.readFileSync(path.join(root,"internal",name+".sql"),"utf8")).join("\n")+
+      "\nRESET ROLE;\n"+grants+"\n"+grants);
+  }
   if (withHistory) {
     const guard = path.join(__dirname,"Require-IntakeDrained.sql");
     docker(["cp",guard,pg+":/tmp/Require-IntakeDrained.sql"]);
@@ -91,10 +104,11 @@ try {
   }
   for (const name of binaries) docker(["cp",path.join(dir,name),pg+":/tmp/"+name]);
   docker(["exec",pg,"chmod","755",...binaries.map(name=>"/tmp/"+name)]);
-  const tests = withHistory ? [["api","TestRouterJSON"],["qa","TestIntakeHistoryGrants"],["history","TestIntakeHistoryRelay"]]
+  const tests = withCore ? [["api","TestCoreServices"]]
+    : withHistory ? [["api","TestRouterJSON"],["qa","TestIntakeHistoryGrants"],["history","TestIntakeHistoryRelay"]]
     : [["qa","TestTaskRouterRecovery"],["qa","TestIntakeRecovery"],["api","TestRouterJSON"],["qa","TestCoreScale"]];
   for (const [binary,test] of tests) {
-    const result = docker(["exec","-u","postgres","-e","V2_TASKROUTER_QA="+password,"-e","V2_HISTORY_QA="+withHistory,pg,
+    const result = docker(["exec","-u","postgres","-e","V2_TASKROUTER_QA="+password,"-e","V2_HISTORY_QA="+withHistory,"-e","V2_CORE_QA="+withCore,pg,
       "/tmp/"+binary,"-test.v","-test.timeout=80s","-test.run=^"+test+"$"]);
     console.log(result);
     if (!result.includes("--- PASS: "+test+" ")) throw Error("Missing successful "+test);

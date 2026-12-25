@@ -1,0 +1,153 @@
+package main
+
+import (
+	"crypto/x509"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+)
+
+// TOP-2, INV-1. No opt-in means the original tenant handler remains authoritative.
+func TestCoreSelection(t *testing.T) {
+	g, err := newCoreGateway("", "", true, true)
+	if g != nil || err != nil {
+		t.Fatal("embedded default changed")
+	}
+	for _, s := range []string{"tenant", "REPORTING", "task-initiator,", "reporting, reporting", "agent-presence,agent-presence", "https://other", "admin-history", "live-supervision", "reporting"} {
+		if _, err := parseCoreServices(s, true, true); err == nil {
+			t.Errorf("accepted %q", s)
+		}
+	}
+	if _, err := newCoreGateway("reporting", t.TempDir(), false, false); err == nil {
+		t.Fatal("missing TLS accepted")
+	}
+	if got, err := parseCoreServices("task-initiator,agent-presence", true, true); err != nil || len(got) != 2 {
+		t.Fatal(err)
+	}
+	name := coreHost("platform-tenant")
+	for _, names := range [][]string{nil, {"*.projectpoutine-v2.svc.cluster.local"}, {name, coreHost("reporting")}, {coreHost("reporting")}} {
+		if corePeer(&x509.Certificate{DNSNames: names, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}, name, x509.ExtKeyUsageClientAuth) {
+			t.Errorf("accepted %q", names)
+		}
+	}
+}
+
+func TestCoreBusinessRoutes(t *testing.T) {
+	patterns := map[string][]string{
+		"task-initiator":   {"POST /api/admin/interactions", "GET /api/admin/intake/id"},
+		"agent-presence":   {"POST /api/agent/availability", "POST /api/agent/presence"},
+		"admin-history":    {"GET /api/admin/history"},
+		"live-supervision": {"GET /api/supervisor"},
+		"reporting":        {"GET /api/reporting"},
+	}
+	if len(coreRoles) != len(patterns) {
+		t.Fatal("unexpected profile count")
+	}
+	for mode := range coreRoles {
+		mux := http.NewServeMux()
+		app := &application{}
+		app.coreRoutes(mux, mode)
+		for target, paths := range patterns {
+			for _, spec := range paths {
+				method, path, _ := strings.Cut(spec, " ")
+				req := httptest.NewRequest(method, path, nil)
+				_, pattern := mux.Handler(req)
+				if (pattern != "") != (target == mode) {
+					t.Errorf("%s: %s -> %s", mode, spec, pattern)
+				}
+				if mode != target {
+					continue
+				}
+				if method == "GET" {
+					denied := httptest.NewRecorder()
+					mux.ServeHTTP(denied, httptest.NewRequest("HEAD", path, nil))
+					if denied.Code != 405 {
+						t.Errorf("HEAD %s returned %d", path, denied.Code)
+					}
+				} else {
+					req.Header.Add("Origin", "https://tenant")
+					req.Header.Add("Origin", "https://other")
+					denied := httptest.NewRecorder()
+					mux.ServeHTTP(denied, req)
+					if denied.Code != 403 {
+						t.Errorf("ambiguous Origin %s returned %d", path, denied.Code)
+					}
+					req.Header.Set("Origin", "https://tenant")
+				}
+				req.Header.Add("Cookie", sessionCookie+"=first")
+				req.Header.Add("Cookie", sessionCookie+"=second")
+				denied := httptest.NewRecorder()
+				mux.ServeHTTP(denied, req)
+				if denied.Code != 401 {
+					t.Errorf("ambiguous cookie %s returned %d", path, denied.Code)
+				}
+			}
+		}
+	}
+}
+
+type coreTrip func(*http.Request) (*http.Response, error)
+
+func (f coreTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestCoreForwarding(t *testing.T) {
+	const location = "/api/admin/intake/12345678-1111-2222-3333-444444444444"
+	for _, tc := range []struct {
+		upstream, want    int
+		payload, redirect string
+	}{
+		{201, 201, "{}", location}, {202, 202, "{}", location}, {429, 429, "{}", ""}, {409, 409, "{}", ""},
+		{302, 503, "{}", "https://other"}, {201, 503, "{}", "https://other"}, {200, 503, "broken", ""},
+		{0, 503, "", ""}, {200, 503, strings.Repeat(" ", coreResponseLimit) + "{}", ""},
+	} {
+		r := httptest.NewRequest("POST", "https://tenant/api/admin/interactions", strings.NewReader("{}"))
+		r.Header.Set("Cookie", "secret=private; "+sessionCookie+"=ticket")
+		r.Header.Set("Content-Type", "application/json")
+		for _, key := range []string{"Authorization", "Origin", "X-Tenant", "Forwarded", "Idempotency-Key"} {
+			r.Header.Set(key, "secret")
+		}
+		calls := 0
+		trip := coreTrip(func(req *http.Request) (*http.Response, error) {
+			calls++
+			if req.URL.String() != "https://task-initiator.projectpoutine-v2.svc.cluster.local:8443/api/admin/interactions" ||
+				req.Header.Get("Origin") != "https://"+req.URL.Host || req.Header.Get("Cookie") != sessionCookie+"=ticket" ||
+				req.Header.Get("Content-Type") != "application/json" || len(req.Header) != 3 || req.GetBody != nil {
+				t.Fatal("unsafe forwarded request")
+			}
+			if tc.upstream == 0 {
+				return nil, errors.New("secret")
+			}
+			h := http.Header{}
+			h.Set("Content-Type", "application/json")
+			h.Set("Location", tc.redirect)
+			h.Set("Retry-After", "30")
+			h.Set("Set-Cookie", "secret")
+			h.Set("X-Internal", "secret")
+			return &http.Response{StatusCode: tc.upstream, Header: h, Body: io.NopCloser(strings.NewReader(tc.payload))}, nil
+		})
+		w := httptest.NewRecorder()
+		forwardCore(w, r, "task-initiator", trip)
+		if calls != 1 || w.Code != tc.want || strings.Contains(w.Body.String(), "secret") || w.Header().Get("Set-Cookie") != "" || w.Header().Get("X-Internal") != "" {
+			t.Fatalf("upstream %d: calls %d status %d", tc.upstream, calls, w.Code)
+		}
+		if (w.Header().Get("Retry-After") == "30") != (tc.want == 429) || (w.Header().Get("Location") == location) != (tc.want == 201 || tc.want == 202) {
+			t.Fatal("invalid response headers")
+		}
+	}
+}
+
+func TestCoreLimits(t *testing.T) {
+	if coreBudget("agent-presence") >= 4*time.Second || coreBudget("live-supervision") >= 4*time.Second || coreBudget("reporting") >= 10*time.Second {
+		t.Fatal("gateway exceeds browser budget")
+	}
+	r := httptest.NewRequest("POST", "/api/agent/availability", strings.NewReader(strings.Repeat("a", 16385)))
+	w := httptest.NewRecorder()
+	forwardCore(w, r, "agent-presence", coreTrip(func(*http.Request) (*http.Response, error) { t.Fatal("oversize reached core"); return nil, nil }))
+	if w.Code != 413 {
+		t.Fatal(w.Code)
+	}
+}

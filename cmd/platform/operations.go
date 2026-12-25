@@ -3,7 +3,6 @@ package main
 import (
 	"errors"
 	"net/http"
-	"time"
 
 	"projectpoutinev2/internal/identity"
 	"projectpoutinev2/internal/operations"
@@ -60,45 +59,6 @@ func (app *application) operationsRoutes(mux *http.ServeMux) {
 		}
 		scope, err := app.operations.ReplaceScopes(r.Context(), s.TenantID, input.SupervisorID, input.QueueIDs)
 		operationsResult(w, http.StatusOK, scope, err)
-	}))
-	mux.HandleFunc("GET /api/supervisor", app.authorized("supervisor", func(w http.ResponseWriter, r *http.Request, s identity.Session) {
-		result, err := app.operations.Supervisor(r.Context(), s.TenantID, s.UserID)
-		if err == nil && app.callbackLifecycleDB != nil {
-			write(w, http.StatusOK, struct {
-				operations.SupervisorSnapshot
-				CallbackLifecycle bool `json:"callbackLifecycle"`
-			}{SupervisorSnapshot: result, CallbackLifecycle: true})
-			return
-		}
-		operationsResult(w, http.StatusOK, result, err)
-	}))
-	mux.HandleFunc("GET /api/reporting", app.authorized("reporting", func(w http.ResponseWriter, r *http.Request, s identity.Session) {
-		query := r.URL.Query()
-		if len(query) != 2+len(query["zone"]) || len(query["zone"]) > 1 || len(query["from"]) != 1 || len(query["to"]) != 1 {
-			operationsResult(w, 0, nil, operations.ErrInput)
-			return
-		}
-		var result operations.Report
-		var err error
-		if query.Has("zone") {
-			result, err = app.operations.ReportDates(r.Context(), s.TenantID, query.Get("from"), query.Get("to"), query.Get("zone"))
-		} else {
-			from, fromErr := time.Parse(time.RFC3339, query.Get("from"))
-			to, toErr := time.Parse(time.RFC3339, query.Get("to"))
-			if fromErr != nil || toErr != nil {
-				operationsResult(w, 0, nil, operations.ErrInput)
-				return
-			}
-			result, err = app.operations.Report(r.Context(), s.TenantID, from.UTC(), to.UTC())
-		}
-		if err == nil && app.callbackLifecycleDB != nil {
-			write(w, http.StatusOK, struct {
-				operations.Report
-				CallbackLifecycle bool `json:"callbackLifecycle"`
-			}{Report: result, CallbackLifecycle: true})
-			return
-		}
-		operationsResult(w, http.StatusOK, result, err)
 	}))
 }
 

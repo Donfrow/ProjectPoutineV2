@@ -54,6 +54,7 @@ var (
 )
 
 type application struct {
+	core             *coreGateway
 	systemAccounts   systemAccounts
 	system           bool
 	host             string
@@ -130,8 +131,19 @@ func (limiter *loginLimiter) allow(account string) bool {
 }
 
 func platformMain() {
+	mode := os.Getenv("PLATFORM_MODE")
+	if _, ok := coreRoles[mode]; ok {
+		if err := runCoreService(mode); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
+	if os.Getenv("CORE_DB") != "" || os.Getenv("CORE_SESSION_DB") != "" || os.Getenv("CORE_ADDR") != "" ||
+		(mode != "tenant" && (os.Getenv("CORE_SERVICES") != "" || os.Getenv("CORE_TLS_DIR") != "")) {
+		log.Fatal("core service configuration is invalid for this platform mode")
+	}
 	app := &application{hashSlots: make(chan struct{}, 4)}
-	switch os.Getenv("PLATFORM_MODE") {
+	switch mode {
 	case "system":
 		app.system = true
 		app.host = "127.0.0.1:28444"
@@ -155,6 +167,15 @@ func platformMain() {
 		app.host = "localhost:28443"
 		if os.Getenv("OPERATOR_TOKEN") != "" {
 			log.Fatal("tenant process received system credentials")
+		}
+		gateway, err := newCoreGateway(os.Getenv("CORE_SERVICES"), os.Getenv("CORE_TLS_DIR"),
+			os.Getenv("V2_CALLBACK_ALERTS") == "true", os.Getenv(callbackLifecycleEnv) != "")
+		if err != nil {
+			log.Fatal(err)
+		}
+		app.core = gateway
+		if gateway != nil {
+			defer gateway.transport.CloseIdleConnections()
 		}
 	default:
 		log.Fatal("invalid platform mode")
@@ -481,7 +502,7 @@ func platformMain() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	var voiceDrained <-chan struct{}
-	if app.router != nil {
+	if app.router != nil && !app.core.uses("task-initiator") {
 		go app.router.RelayIntake(ctx)
 	}
 	for _, c := range app.connectors {
@@ -777,7 +798,11 @@ func (app *application) authorized(role string, handle signedHandler) http.Handl
 }
 
 func mutation[T any](app *application, role string, status int, run func(*http.Request, identity.Session, T) (any, error)) http.HandlerFunc {
-	return app.authorized(role, func(w http.ResponseWriter, r *http.Request, session identity.Session) {
+	return app.authorized(role, jsonMutation(status, run))
+}
+
+func jsonMutation[T any](status int, run func(*http.Request, identity.Session, T) (any, error)) signedHandler {
+	return func(w http.ResponseWriter, r *http.Request, session identity.Session) {
 		var input T
 		if !decode(w, r, &input) {
 			return
@@ -788,10 +813,11 @@ func mutation[T any](app *application, role string, status int, run func(*http.R
 			return
 		}
 		write(w, status, value)
-	})
+	}
 }
 
 func (app *application) tenantRoutes(mux *http.ServeMux) {
+	app.coreRoutes(mux, "")
 	if app.tools != nil {
 		mux.HandleFunc("POST /api/agent/tools", app.authorized("agent", app.agentTools))
 	}
@@ -820,7 +846,6 @@ func (app *application) tenantRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/session", app.authorized("", func(w http.ResponseWriter, _ *http.Request, s identity.Session) {
 		write(w, http.StatusOK, s)
 	}))
-	mux.HandleFunc("GET /api/admin/history", app.authorized("admin", app.adminHistory))
 	mux.HandleFunc("GET /api/admin", app.authorized("admin", func(w http.ResponseWriter, r *http.Request, s identity.Session) {
 		agents, err := app.identity.Agents(r.Context(), s.TenantID)
 		if err != nil {
@@ -870,47 +895,6 @@ func (app *application) tenantRoutes(mux *http.ServeMux) {
 		}
 		return map[string]string{"status": "assigned"}, app.router.AddMember(r.Context(), s.TenantID, input.QueueID, input.AgentID)
 	}))
-	type intakeInput struct {
-		QueueID    string `json:"queueId"`
-		ExternalID string `json:"externalId"`
-		Subject    string `json:"subject"`
-	}
-	mux.HandleFunc("POST /api/admin/interactions", app.authorized("admin", func(w http.ResponseWriter, r *http.Request, s identity.Session) {
-		var input intakeInput
-		if !decode(w, r, &input) {
-			return
-		}
-		externalID, subject := strings.TrimSpace(input.ExternalID), strings.TrimSpace(input.Subject)
-		if !ids(input.QueueID) {
-			writeError(w, routing.ErrNotFound)
-			return
-		}
-		reservedID := strings.ToLower(externalID)
-		if externalID == "" || strings.HasPrefix(reservedID, "chat:") || strings.HasPrefix(reservedID, "sms:") ||
-			strings.HasPrefix(reservedID, "voice:") || strings.HasPrefix(reservedID, "whatsapp:") || strings.HasPrefix(reservedID, "customapi:") || len(externalID) > 120 || subject == "" || len(subject) > 200 {
-			writeError(w, errInput)
-			return
-		}
-		receipt, err := app.router.CreateTask(r.Context(), s.TenantID, input.QueueID, externalID, subject)
-		if err != nil {
-			writeError(w, err)
-			return
-		}
-		status := http.StatusCreated
-		if receipt.State == "received" {
-			status = http.StatusAccepted
-		}
-		w.Header().Set("Location", "/api/admin/intake/"+receipt.ID)
-		write(w, status, receipt)
-	}))
-	mux.HandleFunc("GET /api/admin/intake/{id}", app.authorized("admin", func(w http.ResponseWriter, r *http.Request, s identity.Session) {
-		receipt, err := app.router.Intake(r.Context(), s.TenantID, r.PathValue("id"))
-		if err != nil {
-			writeError(w, err)
-			return
-		}
-		write(w, http.StatusOK, receipt)
-	}))
 	mux.HandleFunc("GET /api/agent", app.authorized("agent", func(w http.ResponseWriter, r *http.Request, s identity.Session) {
 		var voiceID string
 		if values, ok := r.URL.Query()["voiceId"]; ok {
@@ -938,24 +922,6 @@ func (app *application) tenantRoutes(mux *http.ServeMux) {
 	}
 	mux.HandleFunc("POST /api/agent/position", mutation(app, "agent", http.StatusOK, func(r *http.Request, s identity.Session, input positionInput) (any, error) {
 		return app.router.AgentPosition(r.Context(), s.TenantID, s.UserID, input.TaskID, sha256.Sum256([]byte(tokenFrom(r))))
-	}))
-	type availability struct {
-		Available *bool `json:"available"`
-	}
-	mux.HandleFunc("POST /api/agent/availability", mutation(app, "agent", http.StatusOK, func(r *http.Request, s identity.Session, input availability) (any, error) {
-		if input.Available == nil {
-			return nil, errInput
-		}
-		return app.router.SetPresence(r.Context(), s.TenantID, s.UserID, sha256.Sum256([]byte(tokenFrom(r))), *input.Available)
-	}))
-	type heartbeat struct {
-		Generation string `json:"generation"`
-	}
-	mux.HandleFunc("POST /api/agent/presence", mutation(app, "agent", http.StatusOK, func(r *http.Request, s identity.Session, input heartbeat) (any, error) {
-		if !ids(input.Generation) {
-			return nil, errInput
-		}
-		return app.router.Heartbeat(r.Context(), s.TenantID, s.UserID, sha256.Sum256([]byte(tokenFrom(r))), input.Generation)
 	}))
 	mux.HandleFunc("POST /api/agent/next", mutation(app, "agent", http.StatusOK, func(r *http.Request, s identity.Session, _ struct{}) (any, error) {
 		return app.router.Next(r.Context(), s.TenantID, s.UserID)

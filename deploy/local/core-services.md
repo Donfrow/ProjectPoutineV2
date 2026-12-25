@@ -17,12 +17,15 @@ the repository root run each check and stop on a nonzero exit.
 ```powershell
 node deploy/local/Test-TaskRouter.cjs --core-services
 node deploy/local/Test-TaskRouter.cjs --history
-node --test --test-isolation=none deploy/local/CoreServices.test.cjs cmd/platform/workspace.test.mjs cmd/platform/callbackconnectedv2.test.cjs cmd/platform/core-tools.test.cjs cmd/platform/schedules.test.mjs cmd/platform/medialibrary.test.cjs
+node deploy/local/Test-TaskRouter.cjs
+node deploy/local/Test-TaskRouter.cjs --callback-service
+$tests = Get-ChildItem cmd/platform -File -Filter '*.test.*' | ForEach-Object { $_.FullName }
+node --test --test-isolation=none $tests deploy/local/CoreServices.test.cjs deploy/local/ConnectorLab.test.cjs deploy/local/StandaloneConnectors.test.cjs deploy/local/FreeSwitchTopology.test.cjs
 node postman/collection.mjs
 ```
 
-The first test boots ten Linux processes from the same binary, a TLS test
-server running the tenant routes and disposable PostgreSQL. Only cluster DNS
+The first test boots ten Linux processes from the same binary, TLS test
+servers running the tenant and system routes and disposable PostgreSQL. Only cluster DNS
 resolution is substituted on the HTTPS client. Test certificates and database
 credentials stay inside the fixture. The test kills Task Initiator while a
 receipt is waiting, restarts every profile separately, checks a partial
@@ -266,6 +269,32 @@ fresh, single-use ticket bound to the session, role and optional voice task.
 The ticket expires after 15 seconds. The ninth ticket displaces the oldest.
 Sign-out removes outstanding tickets. Disable the flag and reload the
 workspace to restore ordinary polling. Neither path establishes a WebSocket.
+
+## Optional workflow and system features
+
+Use the same reviewed candidate image for the portal, gateways and services.
+These flags are separate from profile selection. Keep the flags absent on
+unrelated processes. The base installation leaves both disabled.
+
+| Where | Setup and verification |
+| --- | --- |
+| Tenant | Apply [WorkflowResources.sql](WorkflowResources.sql) as bootstrap after Workflow Author, Schedule and Media Library. Select both private profiles before enabling `V2_WORKFLOW_RESOURCES=true`. In Admin History, start an IVR rehearsal from a published standard voice workflow with one schedule and one audio cue. Select saved hours and a prompt. Fetch the cue before acknowledging review. Resolve a simulated menu, reload, and verify that an exact retry returns the same result. Only the initiating Admin can access this saved run. |
+| System | Apply [OperatorServices.sql](OperatorServices.sql) after System Accounts, Console, Interaction Log and Worker Pool. Set `V2_OPERATOR_SERVICES=true` only on the system platform. A signed-in full administrator opens an active tenant and chooses **Check services**. Check access against the intended Admin ID before granting or revoking timeline access. Failed jobs can be retried once per inspected revision. After a timeout, inspect again. Verify the named actor in console activity. |
+
+The rehearsal retains a copy of the schedule and cue, including after
+retirement of either source. Its 100-run limit applies per tenant. It checks
+the workflow plan without placing calls or creating queue work. The system
+view shows up to 50 failed jobs and 100 Admin accounts with grants first.
+Job retries use the same receiver identity and deduplication ledger.
+
+Disable the flags before withdrawing either dependency or downgrading the
+image. Preserve version and receipt tables during rollback. The scoped
+deletion workflow must include `v2_workflow.purge_rehearsals` before
+retiring referenced publications and `v2_routing.purge_campaigns` before
+retiring queues. Both require the matching suspended tenant. Keep pending
+sources fenced and drain intake first. Update tickets expire with the
+session and cascade on session removal. Keep console audit under the site's
+audit retention policy.
 
 ## Rollback and rotation
 

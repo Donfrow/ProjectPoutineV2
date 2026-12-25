@@ -161,6 +161,10 @@ The isolated Docker checks cover FIFO past a blocked head, competing requests, o
 
 The tradeoff is a bounded SQL snapshot per matching pass and periodic scans across active tenants. Candidate selection uses Redis. The daemon does not implement a continuously maintained Redis-only index, independent storage failover or a new transfer protocol. Measure sweep delay and contention under load, verify current presence, reconcile voice legs on recovery and qualify the deployed revision before claiming full DR-1 or production readiness.
 
+## Core service follow-up
+
+See the [C5 service catalogue and verification record](CORE_SERVICE_WORK.md) for the December 25 access, routing, workflow, delivery, voice, reporting, Quality and operator changes. These checks cover a disposable local candidate. Installed verification remains separate.
+
 ## Second group of private services
 
 **C4 v1, iteration 1.** Approved for implementation at 82/100 on December 25 (security 21/25, scalability 15/20, architecture 22/25, experience 12/15, functionality 12/15). Extends the C3 private TLS boundary with separate database logins and opt-in deployment. Engineering owns migrations, grant and readiness checks, recovery, tests and rollback. The tenant platform keeps the existing Agent position route when that split is disabled. The other four require explicit activation. No new customer-facing network listener.

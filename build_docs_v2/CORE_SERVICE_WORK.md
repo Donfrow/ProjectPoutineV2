@@ -17,3 +17,18 @@ C5 v1, iteration 1, December 25, 2026. Approved for staged local implementation 
 | Operator Backend | Check system privileges, dependency status and audit before allowing recovery. Race replay and provisioning. |
 
 The [private service guide](../deploy/local/core-services.md) covers the first ten profiles. Tests here must distinguish embedded handling, private processes and installed behavior. A bounded refresh cannot qualify WebSockets. Multi-slot routing, production scale, external delivery, carrier registration and disaster recovery require separate evidence. Keep synthetic endpoints isolated.
+
+## What can be exercised locally
+
+| User | Candidate behavior | Remaining release work |
+| --- | --- | --- |
+| Agent and Supervisor | The portal allows [one-use tickets](../cmd/platform/updates.go) for bounded snapshot refresh, with a fresh session and role check on redemption. The workspace recovers from interruption by fetching current state. | Push transport, live reconnect load and browser qualification. |
+| Admin and routing team | [Campaign intake](../internal/routing/campaign.go) preserves the original receipt and version across edits and retirement. [Queue policy](../internal/routing/priority.go) applies member skills, rank, availability and delayed reserve eligibility. The settings owner or a delegated routing administrator can edit policy. Campaign access additionally requires a matching tag for a delegate. | Apply the new schemas through each installed upgrade path. Qualify all channel destinations, multiple simultaneous slots and regional failover. |
+| Admin and caller experience team | [IVR rehearsals](../internal/workflowauthor/resume.go) capture published rules, hours and one audio prompt at admission. Replaying a confirmed step resumes the saved result. A cue request is required before review. | Live treatment, call control and exactly-once downstream actions require separate integration and switch testing. |
+| Digital agent | The [mailbox](../internal/mailbox/reply.go) supports assigned-sender receipt lookup. Unconfirmed delivery blocks another send for that task. A trusted acknowledgement recovers the original result. | External delivery certification, independently recoverable provider state and host-loss tests. The mailbox uses a single writer. POSIX directory synchronization is unavailable on Windows. |
+| Voice operations | [VoiceWatch](../cmd/voicewatch/recovery.go) validates interrupted checkpoints, interrupts old claims and preserves ambiguous evidence. | Reconcile the failed station launchers, requalify the local switch and test actual call paths before activation. |
+| Reporting | [Local-day counts](../internal/operations/daily.go) include empty days and use the same snapshot as the report totals. | Daily counts are calculated at read time. Qualify long-term storage, rollup capacity and late corrections under production load. |
+| Quality and Agent | The [synthetic workbench](../deploy/local/Workbench.md) exercises two independent submissions, calibration, dispute handling and acknowledged coaching. Calibration needs current recording access. | The tagged workbench uses synthetic evidence and an isolated single-writer store. Integration into the installed Quality workspace and real recording consent checks remain open. |
+| System owner | The [system console](../cmd/platform/operator_services.go) inspects failures, grants or revokes Admin timeline access, and retries a selected failed job with an audit record. | Tenant-wide recovery automation, external worker destinations, full provisioning and recovery drills remain open. |
+
+See [local verification and installed observations](evidence/core-services-2026-12-25/verification.md).

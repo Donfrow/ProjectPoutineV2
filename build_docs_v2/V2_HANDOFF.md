@@ -1,5 +1,11 @@
 # ProjectPoutine V2 handoff
 
+**December 25, C10.** The [digital channel capacity milestone](evidence/core-services-2026-12-25/channel-capacity.md)
+passed in a disposable Linux Docker deployment. Admin can set per-agent
+limits and pause individual digital channels across queues. Agent shows
+current usage. See [upgrade and rollback](../deploy/local/core-services.md#shared-digital-capacity).
+The installed cluster remains on its previous versions.
+
 **December 24, optional verification.** The local System Admin rollout and [Docker verifier](../deploy/local/verification/README.md) replace the Windows Node.js watcher. All five Poutine sign-in tasks and their obsolete web migration record were removed from the local machine. All four web endpoints passed verification after removal. The gateway reads TLS files from a read-only Docker volume. Keep the verifier off fresh production installs. This change does not qualify the installed voice stations or change the hosted release decision.
 
 **December 23, C28**. The [private callback acceptance record](CALLBACK_C28_ACCEPTANCE.md) covers the installed connected-session and private offer migrations, exhausted retries, signed successor rendering and isolated rollback. The running tenant and voice controllers remain on their predecessor images.

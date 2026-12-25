@@ -31,6 +31,15 @@ the requested active agents in the signed-in tenant, in batches of up to
 100. A response contains `agents` only. Routing receives no additional
 access to staff names or email addresses.
 
+**Local milestone.** Admin can control each agent's digital workload
+across queues. The Agent can see the limits and finish existing work
+after a reduction. [Implementation, automated tests, isolated deployment
+and post-deployment verification](evidence/core-services-2026-12-25/channel-capacity.md)
+cover one outcome. See [activation and rollback](../deploy/local/core-services.md#shared-digital-capacity)
+before any site deployment.
+
+## Earlier callback qualifications
+
 [C28 callback acceptance](CALLBACK_C28_ACCEPTANCE.md) updates the C26 and C27 release limits. Use the C28 retry verifier for both installed migrations. Live commissioning and operational acceptance remain open.
 
 [C27 callback follow-up](CALLBACK_C27_ACCEPTANCE.md) records the C27 implementation, deployment boundary and outstanding qualifications.

@@ -1,5 +1,23 @@
 # Core service implementation and verification
 
+## C10 digital channel capacity
+
+C10 v1, iteration 1, December 25, 2026. Independent review approved isolated
+implementation at **86/100**. Security scored 22/25 for current tenant,
+session and routing checks. Scalability scored 15/20 for bounded matching
+with tenant contention still to measure. Architecture scored 23/25 for one
+transactional owner and revision checks. Experience scored 13/15 for
+visible limits and recovery after a conflict. Functionality scored 13/15
+for the six current digital classes and wait estimates.
+
+The sixteen existing private profiles cover this change. Keeping policy
+and occupied slots in Routing lets the same transaction enforce both
+limits for manual pickup and dispatch. Additional matching data and
+coordinated migration are the main costs. The [contract](V2_IMPLEMENTATION_PLAN.md#c10-digital-channel-capacity-contract)
+and [verification record](evidence/core-services-2026-12-25/channel-capacity.md)
+cover the Admin and Agent outcome. The decision leaves interruption, call
+waiting and installed rollout open.
+
 ## C9 Linux services and instance controls
 
 C9 v1, iteration 1, December 25, 2026. The independent review approved local implementation at **85/100**. Security scored 22/25 for session checks, restricted tenant readers and audited owner actions. Scalability scored 15/20 for bounded samples and redundancy with database costs still to measure. Architecture scored 23/25 for separate ownership, versioned commands and verified drain. Experience scored 13/15 for explicit replacement warnings, expiry and keyboard access. Functionality scored 12/15 for five new private profiles and nine controllable services.
@@ -19,7 +37,7 @@ C7 v1, iteration 1, December 25, 2026. The independent design review approved lo
 | Owner | Delivered and verified locally | Release dependency |
 | --- | --- | --- |
 | Voice operations | [Guarded station recovery](../deploy/local/FreeSwitch.md) checks all five failed identities and preserves enrollment receipts. | Replacement blocked. The six retirement records are absent and the reset identity no longer matches. Keep registration and routes disabled. |
-| Routing, Admin and Agent | [One to four digital assignments per agent](../deploy/local/core-services.md#shared-digital-capacity) across queues. Lower limits preserve work. Supervisor totals respect queue scope. | Apply the schema, update every reader and writer, then qualify installed load. Voice, callbacks and voicemail are exclusive. Per-channel limits and interruptible work remain open. |
+| Routing, Admin and Agent | [One to four digital assignments per agent](../deploy/local/core-services.md#shared-digital-capacity) across queues. Lower limits preserve work. Supervisor totals respect queue scope. | Apply the schema, update every reader and writer, then qualify installed load. Voice, callbacks and voicemail are exclusive. [C10](#c10-digital-channel-capacity) adds per-channel limits. Interruptible work remains open. |
 | Gateway and Supervisor | [WebSocket change notifications](../deploy/local/core-services.md#workspace-update-transport) use a single-use ticket across replicas. Full snapshots enforce current scope. Polling continues through reconnect. | Provision the shared key, qualify the installed proxy and measure reconnect load. |
 | Digital channels | [WhatsApp](../deploy/local/StandaloneConnectors.md) adds opt-in assigned-agent text replies, consent checks, throttling and signed status reconciliation. | Local tests use synthetic TLS endpoints. Provider account, approved egress and webhook ingress, retention and failover require qualification. |
 | Quality and Agent | [Completed chat reviews](../deploy/local/QualityFeedback.md) support independent calibration, sharing, dispute resolution and coaching. Unfinished work protects its participants against removal. | The reviewer role has tenant-wide chat access. Queue grants, recording consent, sampled assignments and reporting integration remain separate. |

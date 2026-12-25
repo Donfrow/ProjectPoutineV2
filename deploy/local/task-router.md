@@ -31,6 +31,16 @@ native call deadlines and reconciliation. An existing voice transfer enters
 matching through its committed destination leg. No worker replays media
 commands or reopens a completed leg.
 
+CAP-1/2 and ACD-6 use [per-agent digital channel limits](core-services.md#shared-digital-capacity).
+Each Redis snapshot contains only requested combinations of queue, channel
+and reserve eligibility. Short identifiers are local to that snapshot.
+Each pass proposes at most one new task per agent. PostgreSQL rechecks
+the proposal and counts occupied slots across queues before committing.
+A paused channel can still contribute to queue position. Its slots do
+not contribute to the wait estimate until it resumes. Digital work uses
+the smaller of the shared and channel limits for serving capacity and the
+smaller of their remaining slots for free capacity.
+
 Apply the [identity](../../internal/identity/schema.sql) and
 [routing](../../internal/routing/schema.sql) changes under the schema owner
 before replacing the tenant process or starting the daemon. Use the normal

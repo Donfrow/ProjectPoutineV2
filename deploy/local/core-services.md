@@ -17,6 +17,8 @@ the repository root run each check and stop on a nonzero exit.
 ```powershell
 node deploy/local/Test-Linux.cjs
 node deploy/local/Test-TaskRouter.cjs --core-services
+node deploy/local/Test-ChannelCapacityChrome.cjs
+node deploy/local/Test-PositionChrome.cjs
 node deploy/local/Test-InsightsChrome.cjs
 node deploy/local/Test-ServiceHealthChrome.cjs
 node deploy/local/Test-TaskRouter.cjs --history
@@ -331,27 +333,55 @@ a fresh queue snapshot.
 
 ### Shared digital capacity
 
-Apply [Routing](../../internal/routing/schema.sql) and the updated
-[Operations grants](../../internal/operations/schema.sql) in the reviewed
-schema migration. Verify the `allocate_slot` trigger and the three-column
-`agent_one_open_with_callback_delivery` unique index before opening writes.
-Keep the default of one until all routers, gateways, queue position,
-presence and supervision processes and the browser assets are current.
-Legacy clients display only a single assignment.
+**Using the controls.** With private Task Initiator enabled, open Admin
+History, choose the queue and select a member in the routing editor.
+Set the shared limit from one to four. For each channel, choose a limit
+from one to four and clear Ready to pause new offers. Save routing applies
+these settings to that agent in every queue. The effective channel limit
+is the lower of its setting and the shared limit. For example, a shared
+limit of three and an SMS limit of one permit one SMS and two chats when
+chat is ready with a limit of at least two. Setting readiness does not
+activate any connector or provision a provider.
 
-In Admin queue policy select a member and set a digital limit of one to
-four. It follows that agent across queues. Save against the queue revision
-and the member's capacity revision. On a conflict reload both. Offers,
-accepted tasks and wrap-up occupy slots. Reducing the limit preserves work
-and blocks new assignments until there is room. Voice, voicemail and
-callbacks require an empty workspace. A Redis dispatch pass proposes up
-to one new offer per eligible agent. Subsequent passes can fill more slots.
-Supervisors see occupancy within their assigned queues only.
+The queue and agent capacity have separate revisions. Reload on a
+conflict or an uncertain save. An unavailable name requires a directory
+refresh before selecting that member. Offers, active tasks and wrap-up
+occupy slots. Pausing or lowering a limit preserves current assignments.
+Agents can see each channel's usage under My work. With an empty workspace
+they can still receive exclusive voice, voicemail and callback work.
+Supervisors see occupancy only within their assigned queues.
 
-For rollback restore limits to one, suspend new admissions and let existing
-work drain before returning to a single-assignment client. Preserve slot
-metadata and the trigger until a reviewed reverse migration can prove
-every agent fits the original unique index.
+**Upgrade.** Follow the [routing rollout procedure](task-router.md#intake-and-presence-rollout).
+Pause admissions and drain old dispatchers and manual matching before the
+migration. On a compatible site apply [Routing](../../internal/routing/schema.sql)
+in a schema-owner transaction, then the [Operations grants](../../internal/operations/schema.sql).
+For workspace notifications reapply [WorkspaceStreams.sql](WorkspaceStreams.sql)
+after Updates. A guarded callback installation requires a separately
+qualified upgrade. Never replay the base schema over a commissioned
+callback catalog.
+
+Verify that `validate_channel_limits` is enabled on `agent_state`, that
+the enabled `allocate_slot` trigger on `interactions` calls
+`v2_routing.allocate_channel_slot()` and that the unique index
+`agent_one_open_with_callback_delivery` includes the third key `slot_number`.
+Replace the tenant gateway, Router, Task Initiator, Agent Presence, Queue
+Position and browser assets together. Confirm readiness and check the
+default shared limit of one on a new agent. Existing shared limits remain
+unchanged. All six digital channels initially permit four subject to that
+shared limit. In a test tenant, pause one channel and enqueue work for it
+and a ready channel in the same queue. Only the latter should be offered.
+After replacement verify the pause, resume it, and finish both tasks.
+
+**Rollback.** Keep the current migration and services in place if any
+channel restriction must remain enforced. For a compatible rollback,
+suspend admissions, preserve a backup, drain assignments and use the
+editor to restore ready and four for every changed channel before
+replacing all readers and writers. Restore the shared limit to one for
+single-assignment clients. Verify the policy of every affected agent
+including agents no longer assigned to a queue. If any setting cannot be
+verified, keep traffic closed and repair forward. Preserve the allocator,
+trigger and slot metadata. An older schema can replace the allocator and
+make the new services fail readiness.
 
 ### Workspace update transport
 

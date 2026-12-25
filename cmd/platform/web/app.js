@@ -148,8 +148,12 @@ class RequestError extends Error {
   }
 }
 
-async function request(path, body, token, timeout = 10000, method = "POST") {
-  const headers = { Accept: "application/json" };
+async function request(path, body, token, timeout, method) {
+  return requestJSON(path, { body, token, timeout, method });
+}
+
+async function requestJSON(path, { body, token, timeout = 10000, method = "POST", headers: extra }) {
+  const headers = { Accept: "application/json", ...extra };
   if (body !== undefined) headers["Content-Type"] = "application/json";
   if (token) headers.Authorization = "Bearer " + token;
   let response;
@@ -1409,7 +1413,7 @@ async function loadCallbackLifecycleQueue(role, account, requested, range, queue
   const panel = find(`${role}-callback-lifecycle`);
   const query = new URLSearchParams({ queueId, ...range });
   try {
-    const data = await request(`/api/${role}/callbacks?${query}`, undefined, undefined, 4000);
+    const data = await requestJSON(`/api/${role}/callbacks?${query}`, { timeout: 4000, headers: reportHeaders(account) });
     if (currentCallbackLifecycleRead(role, account, requested)) renderCallbackLifecycle(panel, data, range);
   } catch (error) {
     if (currentCallbackLifecycleRead(role, account, requested)) callbackLifecycleUnavailable(role, panel, error);
@@ -1430,7 +1434,7 @@ async function refreshCallbackLifecycle(role, enabled, range) {
   panel.hidden = false;
   if (select.disabled) panel.querySelector("[data-callback-status]").textContent = "Loading queues.";
   try {
-    const { queues } = await request(`/api/${role}/callback-queues`, undefined, undefined, 4000) ?? {};
+    const { queues } = await requestJSON(`/api/${role}/callback-queues`, { timeout: 4000, headers: reportHeaders(account) }) ?? {};
     if (!currentCallbackLifecycleRead(role, account, requested)) return;
     if (!Array.isArray(queues) || queues.some(queue => typeof queue?.id !== "string" || !queue.id || typeof queue.name !== "string" || !queue.name)) {
       throw new RequestError(0, "Could not load callback queues.");
@@ -1596,9 +1600,19 @@ async function pollSupervisor() {
 }
 
 const dayMillis = 24 * 60 * 60 * 1000;
+let displayedReport = null;
+
+function invalidateReport() {
+  reportRequest += 1;
+  displayedReport = null;
+  find("report-export").disabled = true;
+  find("report-data").hidden = true;
+  resetCallbackLifecycle("reporting", true);
+  find("report-status").textContent = "Run the report to apply these dates and time zone.";
+}
 
 function resetReport() {
-  reportRequest += 1;
+  invalidateReport();
   resetCallbackLifecycle("reporting");
   const instant = new Date();
   const today = Date.UTC(instant.getUTCFullYear(), instant.getUTCMonth(), instant.getUTCDate());
@@ -1606,8 +1620,7 @@ function resetReport() {
   form.elements.zone.value = "UTC";
   form.elements.from.value = new Date(today - 6 * dayMillis).toISOString().slice(0, 10);
   form.elements.to.value = new Date(today + dayMillis).toISOString().slice(0, 10);
-  find("report-data").hidden = true;
-  for (const id of ["report-status", "report-entered", "report-completed", "report-abandoned", "report-voice-timeout",
+  for (const id of ["report-status", "report-legs", "report-daily-zone", "report-entered", "report-completed", "report-abandoned", "report-voice-timeout",
     "report-voice-interrupted", "report-queue-visits", "report-transfer-arrivals", "report-transfer-outs", "report-window", "report-freshness",
     "report-live-voice-pickups", "report-voicemail-entered", "report-voicemail-accepted", "report-voicemail-completed"]) {
     find(id).textContent = "";
@@ -1619,7 +1632,7 @@ function resetReport() {
   find("report-queues-limit").hidden = true;
 }
 
-function renderReport(data) {
+function renderReport(data, filters) {
   const formatter = new Intl.NumberFormat();
   find("report-daily").hidden = !data.daily?.length;
   find("report-daily-zone").textContent = data.zone || "";
@@ -1627,7 +1640,6 @@ function renderReport(data) {
     day.date, formatter.format(day.entered), formatter.format(day.acceptedLegs),
     formatter.format(day.completed), formatter.format(day.abandoned)
   ], "No daily breakdown available.");
-  find("report-export").disabled = Boolean(data.queuesTruncated);
   const reviews = data.reviews;
   find("report-legs").textContent = "Accepted legs " + (data.acceptedLegs ?? "unavailable") +
     " · Metric version " + (data.metricVersion ?? "unavailable") +
@@ -1649,8 +1661,10 @@ function renderReport(data) {
   ]) {
     find(id).textContent = Number.isFinite(value) ? formatter.format(value) : "Unavailable";
   }
-  find("report-window").textContent =
-    utcTime.format(new Date(data.from)) + " inclusive to " + utcTime.format(new Date(data.to)) + " exclusive";
+  const hours = (Date.parse(data.to) - Date.parse(data.from)) / 3600000;
+  find("report-window").textContent = filters.from + " inclusive to " + filters.to + " exclusive in " +
+    filters.zone + " (" + formatter.format(hours) + " elapsed hours). " +
+    utcTime.format(new Date(data.from)) + " to " + utcTime.format(new Date(data.to)) + ".";
   setRows("report-duration-rows", [
     ["Queue wait to pickup", data.wait],
     ["Elapsed handling", data.handling],
@@ -1666,40 +1680,128 @@ function renderReport(data) {
     ? " Latest event received " + utcTime.format(new Date(data.latestReceivedAt)) + "."
     : " No routing events have reached reporting.";
   find("report-freshness").textContent = "Report run " + utcTime.format(new Date(data.asOf)) + "." + latest;
-  find("report-status").textContent = "Report loaded.";
   find("report-data").hidden = false;
 }
 
+function reportHeaders(account) {
+  if (account.role === "reporting") return { "X-Report-Tenant": account.tenantId, "X-Report-User": account.userId };
+}
+
+function appliedFilters(filters) {
+  const fields = find("report-form").elements;
+  return filters.from === fields.from.value && filters.to === fields.to.value && filters.zone === fields.zone.value;
+}
+
 async function runReport() {
-  const requested = ++reportRequest;
+  invalidateReport();
+  const requested = reportRequest;
   const account = session;
-  resetCallbackLifecycle("reporting", true);
-  const form = find("report-form");
-  const fromDay = form.elements.from.value;
-  const toDay = form.elements.to.value;
-  const zone = form.elements.zone.value;
-  const from = fromDay + "T00:00:00Z";
-  const to = toDay + "T00:00:00Z";
-  const days = (Date.parse(to) - Date.parse(from)) / dayMillis;
-  if (!Number.isInteger(days) || days < 1 || days > 31) {
-    throw new RequestError(422, "Choose an end date after the start date and a range of no more than 31 days.");
+  const id = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
+  if (account?.role !== "reporting" || ![account.tenantId, account.userId].every(value => typeof value === "string" && id.test(value))) {
+    welcome(true);
+    notice("Could not verify the reporting account. Sign in again.", true);
+    return;
   }
-  find("report-data").hidden = true;
-  find("report-status").textContent = "Loading report.";
+  // Another tab can replace the shared cookie without changing this workspace.
+  const { tenantId, userId } = account;
+  const sameAccount = () => account === session && account.tenantId === tenantId && account.userId === userId;
+  const fields = find("report-form").elements;
+  const filters = { from: fields.from.value, to: fields.to.value, zone: fields.zone.value };
+  const days = (Date.parse(filters.to) - Date.parse(filters.from)) / dayMillis;
+  const status = find("report-status");
+  if (!Number.isInteger(days) || days < 1 || days > 31) {
+    status.textContent = "Choose an end date after the start date and a range of no more than 31 days.";
+    return;
+  }
+  status.textContent = "Loading report.";
   try {
-    const query = new URLSearchParams(zone === "UTC" ? { from, to } : { from: fromDay, to: toDay, zone });
-    const data = await request("/api/reporting?" + query);
-    if (requested !== reportRequest || account !== session || fromDay !== form.elements.from.value || toDay !== form.elements.to.value || zone !== form.elements.zone.value) return;
-    renderReport(data);
+    // Even UTC uses the civil-date API so empty days appear in the table and CSV.
+    const data = await requestJSON("/api/reporting?" + new URLSearchParams(filters), {
+      headers: reportHeaders(account),
+    });
+    if (requested !== reportRequest || !sameAccount() || !appliedFilters(filters)) return;
+    renderReport(data, filters);
+    status.textContent = "Report loaded.";
+    if (data.queuesTruncated) {
+      status.textContent += " CSV unavailable. Choose a shorter range with activity in at most 200 queues.";
+    } else if (data.zone !== filters.zone || !data.daily?.length) {
+      status.textContent += " Daily data is unavailable. Run the report again before downloading.";
+    } else {
+      displayedReport = { sameAccount, filters, tenantId, userId };
+      find("report-export").disabled = false;
+    }
     if (data?.callbackLifecycle === true && Date.parse(data.to) - Date.parse(data.from) > 31 * dayMillis) {
-      find("report-status").textContent = "Report loaded. For callback details, choose a shorter range of up to 744 elapsed hours.";
+      status.textContent += " For callback details, choose a shorter range of up to 744 elapsed hours.";
       return;
     }
     await refreshCallbackLifecycle("reporting", data?.callbackLifecycle === true, { from: data.from, to: data.to });
   } catch (error) {
-    if (requested !== reportRequest || account !== session) return;
-    find("report-status").textContent = "The report could not load. Run the report to try again.";
+    if (requested !== reportRequest || !sameAccount()) return;
+    if (error.status === 401 || error.status === 403) {
+      welcome(true);
+      notice("Reporting access has ended. Sign in again.", true);
+      return;
+    }
+    if (error.status === 422) {
+      status.textContent = "Check the dates and use a time zone such as UTC or America/New_York.";
+      return;
+    }
+    status.textContent = "The report could not load. Run the report to try again.";
     throw error;
+  }
+}
+
+async function downloadReport() {
+  const report = displayedReport;
+  const button = find("report-export");
+  const status = find("report-status");
+  if (!report || button.disabled || session?.role !== "reporting") return;
+  const { filters, tenantId, userId } = report;
+  const current = () => report === displayedReport && report.sameAccount() && appliedFilters(filters);
+  if (!current()) return invalidateReport();
+  button.disabled = true;
+  status.textContent = "Preparing a fresh CSV for the displayed dates.";
+  try {
+    const ticket = await request("/api/reporting/exports", {
+      ...filters, daily: true, tenantId, userId,
+    });
+    if (!current()) return;
+    if (!/^[A-Z2-7]{26}$/.test(ticket?.id ?? "")) throw new Error();
+    status.textContent = "Downloading the CSV. This one-use link expires in one minute.";
+    const response = await fetch("/api/reporting/exports/" + ticket.id, {
+      cache: "no-store", credentials: "same-origin", redirect: "error", signal: AbortSignal.timeout(10000),
+    });
+    if (!current()) return;
+    if (response.status !== 200 || response.headers.get("content-type") !== "text/csv; charset=utf-8" ||
+        response.headers.get("content-disposition") !== 'attachment; filename="queue-report.csv"') {
+      throw new RequestError(response.status, "CSV unavailable.");
+    }
+    const blob = await response.blob();
+    if (!current()) return;
+    if (!blob.size || blob.size > 256 * 1024) throw new Error();
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = "queue-report.csv";
+    setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+    link.click();
+    status.textContent = "CSV download started. The file shows the new snapshot time.";
+  } catch (error) {
+    if (!current()) return;
+    if (error.status === 401 || error.status === 403) {
+      welcome(true);
+      notice("Reporting access has ended. Sign in again.", true);
+    } else if (error.status === 422) {
+      displayedReport = null;
+      status.textContent = "CSV too large or incomplete. Run the report for a shorter range.";
+    } else if (error.status === 404) {
+      status.textContent = "The download expired or was replaced. Request a fresh CSV.";
+    } else if (error.status === 429) {
+      status.textContent = "Too many exports are in progress. Wait a minute and request a fresh CSV.";
+    } else {
+      status.textContent = "Download could not be confirmed. Check your downloads before requesting a fresh CSV.";
+    }
+  } finally {
+    if (current()) button.disabled = false;
   }
 }
 
@@ -5314,36 +5416,9 @@ bindForm("operations-scope-form", async ({ supervisorId }, form) => {
 });
 
 bindForm("report-form", runReport);
-find("report-export").addEventListener("click", async () => {
-  const account = session;
-  const current = reportRequest;
-  const button = find("report-export");
-  button.disabled = true;
-  try {
-    const { id } = await request("/api/reporting/exports", Object.fromEntries(new FormData(find("report-form"))));
-    if (account !== session || current !== reportRequest) return;
-    const response = await fetch("/api/reporting/exports/" + encodeURIComponent(id), { cache: "no-store", redirect: "error" });
-    if (!response.ok || !response.headers.get("content-type")?.startsWith("text/csv")) throw new Error();
-    const blob = await response.blob();
-    if (account !== session || current !== reportRequest) return;
-    const link = document.createElement("a");
-    link.href = URL.createObjectURL(blob);
-    link.download = "queue-report.csv";
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(link.href), 30000);
-    find("report-status").textContent = "CSV download started.";
-  } catch {
-    if (account === session && current === reportRequest) find("report-status").textContent = "Download unavailable. Check access and run the report again.";
-  } finally {
-    if (current === reportRequest) button.disabled = false;
-  }
-});
-find("report-form").addEventListener("change", () => {
-  reportRequest += 1;
-  resetCallbackLifecycle("reporting", true);
-  find("report-data").hidden = true;
-  find("report-status").textContent = "Run the report to apply these dates.";
-});
+find("report-export").addEventListener("click", downloadReport);
+find("report-form").addEventListener("input", invalidateReport);
+find("report-form").addEventListener("change", invalidateReport);
 
 function refreshSupervisorCallbacks(to) {
   const period = find("supervisor-callback-period");
@@ -5713,6 +5788,7 @@ find("queue-position").addEventListener("submit", async (event) => {
 });
 
 find("signout").addEventListener("click", () => void operation(async () => {
+  if (session?.role === "reporting") invalidateReport();
   stopBrowserRecovery();
   stopBrowserVoice();
   renderAgentVoicemail(null);

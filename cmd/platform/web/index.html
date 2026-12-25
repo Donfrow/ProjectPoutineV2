@@ -813,13 +813,14 @@
             <label>Time zone <input name="zone" required maxlength="80" value="UTC" list="report-zones"></label>
             <datalist id="report-zones"><option>UTC</option><option>America/New_York</option><option>America/Los_Angeles</option><option>Europe/London</option></datalist>
             <button type="submit">Run report</button>
-            <p class="hint">Use midnight in the selected time zone, up to 31 calendar days. Times below are UTC.</p>
+            <p class="hint">Choose up to 31 calendar days. Daily counts use the selected time zone. Timestamps are shown in UTC.</p>
           </form>
           <p id="report-status" class="hint section-status" role="status" aria-live="polite"></p>
           <div class="stack" id="report-data" hidden>
             <section class="panel" aria-labelledby="report-volume-heading">
               <h2 id="report-volume-heading">Interaction volume</h2>
-              <button id="report-export" type="button">Download fresh summary CSV</button>
+              <button id="report-export" type="button" disabled aria-describedby="report-export-hint report-status">Download fresh CSV</button>
+              <p id="report-export-hint" class="hint">The CSV includes totals, queues and daily counts for these dates. It captures a new snapshot, so recent activity may change the figures.</p>
               <p class="hint" id="report-legs"></p>
               <p id="report-window" class="hint"></p>
               <div class="report-metrics">

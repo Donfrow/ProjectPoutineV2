@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"regexp"
 	"syscall"
 	"time"
@@ -161,28 +160,8 @@ func runObserver(ctx context.Context, dir, password, binding string, ingress *ht
 		return err
 	}
 	defer lock.Close()
-	state, err := readJournal(dir)
-	if errors.Is(err, os.ErrNotExist) {
-		state = newJournal()
-	} else if err != nil {
-		return errors.New("voice observation journal cannot be read safely")
-	}
-	if err := os.Remove(filepath.Join(dir, journalStagingName)); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return errors.New("voice observation journal staging file is unavailable")
-	}
-	if err := os.Remove(filepath.Join(dir, deliveryStagingName)); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return errors.New("voice delivery spool staging file is unavailable")
-	}
-	state.disconnect()
-	if err := state.persist(dir); err != nil {
-		return errors.New("voice observation journal cannot be committed")
-	}
-
-	spool, err := loadDeliverySpool(dir)
+	state, spool, err := recoverObserver(dir, time.Now())
 	if err != nil {
-		return err
-	}
-	if err := spool.retire(time.Now()); err != nil {
 		return err
 	}
 	if err := clearPastCaptures(voicemailCaptureDir); err != nil {
@@ -238,11 +217,10 @@ func runObserver(ctx context.Context, dir, password, binding string, ingress *ht
 			return persist()
 		}, func(event observationEvent) error {
 			now := time.Now()
-			if binding != "" && core != "" && core != event.CoreID {
-				deliveryFailure = spool.retire(now)
-				if deliveryFailure != nil {
-					return deliveryFailure
-				}
+			if core != "" && core != event.CoreID {
+				// A different boot cannot inherit the current authenticated
+				// subscription or its command privileges. Reconnect first.
+				return errInvalidObservation
 			}
 			core = event.CoreID
 			if event.Admission {
@@ -266,14 +244,16 @@ func runObserver(ctx context.Context, dir, password, binding string, ingress *ht
 			}
 			return persist()
 		})
+		// Fence claims before waiting for the passive journal to sync.
+		retireErr := spool.retire(time.Now())
 		if persistenceFailure != nil || (state.disconnect() && state.persist(dir) != nil) {
 			return errors.New("voice observation journal cannot be committed")
 		}
 		if deliveryFailure != nil {
 			return deliveryFailure
 		}
-		if err := spool.retire(time.Now()); err != nil {
-			return err
+		if retireErr != nil {
+			return retireErr
 		}
 		if ctx.Err() != nil {
 			break

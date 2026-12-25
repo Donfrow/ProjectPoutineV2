@@ -174,6 +174,9 @@ func fetchBridgeCommand(ctx context.Context, client *http.Client, claim voicewir
 }
 
 func fetchVoiceCommand(ctx context.Context, client *http.Client, claim voicewire.Claim, path string, command any) bool {
+	if !claim.Valid() {
+		return false
+	}
 	payload, err := json.Marshal(claim)
 	if err != nil {
 		return false
@@ -298,7 +301,8 @@ func withSwitchPair(ctx context.Context, password string, command voicewire.Brid
 		if command.Transfer != "" {
 			callerMarker = eslTransferID
 		}
-		if !verifySwitchLeg(conn, reader, command.Caller, callerMarker) ||
+		if !verifySwitchCore(conn, reader, command.Core) ||
+			!verifySwitchLeg(conn, reader, command.Caller, callerMarker) ||
 			!verifySwitchLeg(conn, reader, command.Station, eslStationID) {
 			return nil
 		}
@@ -362,6 +366,16 @@ func writeSwitchEffect(ctx context.Context, conn net.Conn, reader *bufio.Reader,
 		_, _ = readESLFrame(reader)
 	}
 	return err
+}
+
+// The command socket is independent of the subscription. Even a valid leg
+// marker cannot prove that the switch did not restart between the two.
+func verifySwitchCore(conn net.Conn, reader *bufio.Reader, expected string) bool {
+	if !eslUUID(expected) {
+		return false
+	}
+	core, err := boundedESLAPI(conn, reader, "global_getvar core_uuid")
+	return err == nil && core == expected
 }
 
 func verifySwitchLeg(conn net.Conn, reader *bufio.Reader, leg, marker string) bool {

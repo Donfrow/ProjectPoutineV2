@@ -131,7 +131,7 @@ func (s *deliverySpool) workflowEffect(ctx context.Context, command voicewire.Wo
 		return nil
 	}
 	return withSwitchControl(ctx, password, command.Deadline, func(ctx context.Context, conn net.Conn, reader *bufio.Reader) error {
-		if !verifySwitchLeg(conn, reader, command.Caller, eslAdmissionID) {
+		if !verifySwitchCore(conn, reader, command.Core) || !verifySwitchLeg(conn, reader, command.Caller, eslAdmissionID) {
 			return nil
 		}
 		peer, err := boundedESLAPI(conn, reader, "uuid_getvar "+command.Caller+" bridge_uuid")
@@ -139,10 +139,6 @@ func (s *deliverySpool) workflowEffect(ctx context.Context, command voicewire.Wo
 			return nil
 		}
 		if command.Kind == voicewire.WorkflowCallbackRelease {
-			core, err := boundedESLAPI(conn, reader, "global_getvar core_uuid")
-			if err != nil || core != command.Core {
-				return nil
-			}
 			operation, err := boundedESLAPI(conn, reader, "uuid_getvar "+command.Caller+" "+workflowMarkerVariable)
 			if err != nil || operation != command.PriorOperation {
 				return nil

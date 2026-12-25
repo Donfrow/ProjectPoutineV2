@@ -55,7 +55,7 @@ func TestDeliverySpoolRestartRetiresBeforeOpenOrPark(t *testing.T) {
 }
 
 func TestDeliverySpoolRetiresAfterRejectedActiveOpen(t *testing.T) {
-	for _, outcome := range []string{"stale", "retired", "conflict"} {
+	for _, outcome := range []string{"stale", "retired", "conflict", "disabled"} {
 		t.Run(outcome, func(t *testing.T) {
 			dir := t.TempDir()
 			now := time.Now().UTC().Truncate(time.Microsecond)

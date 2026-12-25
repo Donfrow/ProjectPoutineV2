@@ -56,8 +56,10 @@ type deliverySpool struct {
 	state        deliveryState
 	wakeup       chan struct{}
 	parked       map[string]parkedLeg
+	seenLegs     map[string]time.Time
 	connected    map[string]connectedPair
 	captureFiles map[string]os.FileInfo
+	stopped      bool
 }
 
 func loadDeliverySpool(dir string) (*deliverySpool, error) {
@@ -188,11 +190,11 @@ func newObservationID() string {
 }
 
 func (s *deliverySpool) persist(next deliveryState) error {
-	if !next.valid() {
-		return errInvalidDelivery
+	if s.stopped || !next.valid() {
+		return s.stop(errInvalidDelivery)
 	}
 	if err := persistState(s.dir, deliveryName, deliveryStagingName, next); err != nil {
-		return errors.New("voice delivery spool cannot be committed")
+		return s.stop(errors.New("voice delivery spool cannot be committed"))
 	}
 	s.state = next
 	if next.Active == nil {
@@ -209,10 +211,27 @@ func (s *deliverySpool) persist(next deliveryState) error {
 	return nil
 }
 
+// A failed directory sync can follow a successful rename. Do not let another
+// worker overwrite the uncertain checkpoint or act on earlier live claims.
+// The next writer reopens the on-disk state under the exclusive lock.
+func (s *deliverySpool) stop(err error) error {
+	s.stopped = true
+	s.state.Active = nil
+	clear(s.parked)
+	clear(s.connected)
+	return err
+}
+
 func (s *deliverySpool) open(binding string, now time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.stopped {
+		return errInvalidDelivery
+	}
 	if s.state.Active != nil {
+		if binding != s.state.Active.Binding {
+			return errInvalidDelivery
+		}
 		return nil
 	}
 	if len(s.state.Pending) >= deliveryParkLimit {
@@ -259,6 +278,33 @@ func (s *deliverySpool) observe(event observationEvent, now time.Time) error {
 	defer s.mu.Unlock()
 	if s.state.Active == nil {
 		return nil
+	}
+	if event.Kind == "park" || event.Kind == "station" || event.Kind == "hangup" || event.Kind == "station_end" {
+		// Retain terminal-first knowledge after the receiver acknowledges
+		// an end. A delayed park must never restore command eligibility.
+		if s.seenLegs == nil {
+			s.seenLegs = make(map[string]time.Time)
+		}
+		for id, until := range s.seenLegs {
+			if !until.After(now) {
+				delete(s.seenLegs, id)
+			}
+		}
+		const lead = 2 * time.Second // receiver clock tolerance
+		if event.Kind == "park" || event.Kind == "station" {
+			limit := voicewire.ParkLimit
+			if event.Kind == "station" {
+				limit = voicewire.StationParkLimit
+			}
+			if !s.seenLegs[event.LegID].IsZero() || event.At.After(now.Add(lead)) ||
+				event.At.Before(s.state.Active.At.Add(-lead)) || !event.At.Add(limit).After(now) {
+				return nil
+			}
+		}
+		if len(s.seenLegs) >= maxPendingDelivery && s.seenLegs[event.LegID].IsZero() {
+			return s.markPressure(now)
+		}
+		s.seenLegs[event.LegID] = now.Add(voicewire.ParkLimit + lead)
 	}
 	if s.parked == nil {
 		s.parked = make(map[string]parkedLeg)
@@ -338,6 +384,9 @@ func (s *deliverySpool) observe(event observationEvent, now time.Time) error {
 func (s *deliverySpool) next() (voicewire.Event, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.stopped {
+		return voicewire.Event{}, false
+	}
 	// A retired generation or an already-ended queued call cannot create a
 	// new offer while recovering the receiver. The receiver fences both cases.
 	for _, kind := range []string{"retire", "open", "bridged", "transfer_bridged", "end", "transfer_released", "station_end", "held", "resumed", "workflow_armed", "workflow_effect", "park", "station"} {
@@ -357,13 +406,18 @@ func (s *deliverySpool) acknowledge(receipt voicewire.Receipt) error {
 		if event.ID() != receipt.ID {
 			continue
 		}
+		if event.Kind == "retire" && receipt.Outcome != "accepted" && receipt.Outcome != "retired" {
+			// A stale or conflicting retirement does not prove coverage was
+			// fenced. Keep it ahead of every open and park for reconciliation.
+			return s.stop(errors.New("voice retirement requires reconciliation"))
+		}
 		next := s.state
 		next.Pending = slices.Delete(slices.Clone(next.Pending), i, i+1)
 		next.LastOutcome = receipt.Outcome
 		// The receiver has permanently declined this generation. Fence all
 		// its queued events before allowing a replacement stream to open.
-		if next.Active != nil && next.Active.ID() == event.ID() &&
-			(receipt.Outcome == "stale" || receipt.Outcome == "retired" || receipt.Outcome == "conflict") {
+		if next.Active != nil && next.Active.Observation == event.Observation &&
+			(receipt.Outcome == "disabled" || receipt.Outcome == "retired" || event.Kind == "open" && receipt.Outcome != "accepted") {
 			next = next.afterRetirement(time.Now())
 		}
 		if err := s.persist(next); err != nil {
@@ -371,6 +425,9 @@ func (s *deliverySpool) acknowledge(receipt voicewire.Receipt) error {
 		}
 		if event.Kind == "transfer_released" && receipt.Outcome == "accepted" {
 			s.acceptedTransfer(event, time.Now())
+		}
+		if (event.Kind == "park" || event.Kind == "station") && receipt.Outcome != "accepted" && s.parked[event.Leg].observation == event.Observation {
+			delete(s.parked, event.Leg)
 		}
 		return nil
 	}

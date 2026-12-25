@@ -14,11 +14,11 @@ func routeFixture() (Catalog, Config) {
 		Workflows: []Workflow{{ID: "ivr", Channel: "voice", Role: "standard", Revision: "4"}, {ID: "digital", Channel: "digital", Role: "standard", Revision: "5"}},
 	}
 	cfg := Config{People: People{Skills: []Skill{{"French", []string{"b"}, []string{"q"}}}},
-		Routing: Routing{Zone: "America/New_York", Weekly: []Window{{0, "01:15", "03:15"}, {5, "22:00", "04:00"}},
-			Holidays: []Holiday{{"2026-12-26", "Boxing Day", "", ""}},
+		Routing: Routing{Zone: "America/New_York", Weekly: []Window{{Day: 0, Start: "01:15", End: "03:15"}, {Day: 5, Start: "22:00", End: "04:00"}},
+			Holidays: []Holiday{{Date: "2026-12-26", Name: "Boxing Day"}},
 			Routes: []InboundRoute{
-				{"phone", "1", Destination{"queue", "q", ""}, Destination{"workflow", "ivr", "4"}},
-				{"sms", "2", Destination{"workflow", "digital", "5"}, Destination{}},
+				{ResourceID: "phone", Revision: "1", Open: Destination{Kind: "queue", ID: "q"}, Closed: Destination{Kind: "workflow", ID: "ivr", Revision: "4"}},
+				{ResourceID: "sms", Revision: "2", Open: Destination{Kind: "workflow", ID: "digital", Revision: "5"}},
 			}}}
 	return c, cfg
 }
@@ -37,7 +37,7 @@ func TestRoutingOwnership(t *testing.T) {
 		"other queue":       func(r *Routing) { r.Routes[0].Open.ID = "elsewhere" },
 		"stale workflow":    func(r *Routing) { r.Routes[0].Closed.Revision = "3" },
 		"wrong channel":     func(r *Routing) { r.Routes[1].Open = r.Routes[0].Closed },
-		"sms extension":     func(r *Routing) { r.Routes[1].Open = Destination{"extension", "ext", "3"} },
+		"sms extension":     func(r *Routing) { r.Routes[1].Open = Destination{Kind: "extension", ID: "ext", Revision: "3"} },
 		"unknown type":      func(r *Routing) { r.Routes[0].Open.Kind = "bridge" },
 		"bad zone":          func(r *Routing) { r.Zone = "Local" },
 		"bad end":           func(r *Routing) { r.Weekly[0].End = "24:01" },
@@ -51,7 +51,7 @@ func TestRoutingOwnership(t *testing.T) {
 			t.Error(label)
 		}
 	}
-	cfg.Routing.Routes[0].Open = Destination{"extension", "ext", "3"}
+	cfg.Routing.Routes[0].Open = Destination{Kind: "extension", ID: "ext", Revision: "3"}
 	if err := validateRouting(c, cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +90,7 @@ func TestRoutePreview(t *testing.T) {
 		}
 	}
 	for _, end := range []string{"00:00", "24:00"} {
-		draft := Routing{Zone: "UTC", Weekly: []Window{{0, "00:00", end}}}
+		draft := Routing{Zone: "UTC", Weekly: []Window{{Day: 0, Start: "00:00", End: end}}}
 		input, _ := json.Marshal(map[string]any{"At": "2026-11-01T23:59:59Z", "Routing": draft})
 		result, err := preview(c, cfg, input)
 		if err != nil || !result.(routePreview).Open {

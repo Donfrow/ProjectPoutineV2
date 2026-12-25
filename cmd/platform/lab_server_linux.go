@@ -73,19 +73,7 @@ func labHandler(app *application, config labConfig, instance string, stop func()
 	normal := app.routes()
 	lookup := http.NewServeMux()
 	benchRegister(lookup, app, config)
-	lookup.HandleFunc("GET /api/agent/email/{task}/replies/{request}", app.authorized("agent", func(w http.ResponseWriter, r *http.Request, s identity.Session) {
-		box := app.tenantMailbox(r.Context(), s.TenantID)
-		if box == nil {
-			w.WriteHeader(404)
-			return
-		}
-		id, status, err := box.LabReply(r.Context(), s.TenantID, s.UserID, r.PathValue("task"), r.PathValue("request"))
-		if err != nil {
-			w.WriteHeader(404)
-			return
-		}
-		write(w, 200, map[string]string{"messageId": id, "status": status})
-	}))
+	lookup.Handle("GET /api/agent/email/{task}/replies/{request}", normal)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		if r.Host != app.host || r.URL.RawPath != "" || r.URL.RawQuery != "" {

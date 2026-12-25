@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -44,15 +45,18 @@ type Config struct {
 	Queue    string
 }
 type Store struct {
-	cfg   Config
-	state snapshot
-	file  *os.File
-	path  string
-	gate  chan struct{}
+	cfg    Config
+	state  snapshot
+	file   *os.File
+	path   string
+	gate   chan struct{}
+	fenced bool
 }
 type Message struct {
 	Task, Thread, ID, Parent, From, Subject, Text string
-	ReceiveOnly                                   bool `json:"receiveOnly,omitempty"`
+	ReceiveOnly                                   bool   `json:"receiveOnly,omitempty"`
+	PendingDelivery                               bool   `json:"pendingDelivery,omitempty"`
+	LastReplyStatus                               string `json:"lastReplyStatus,omitempty"`
 }
 type Receipt struct{ Digest, Task, Outcome string }
 type Intent struct{ Task, Kind, MessageID string }
@@ -66,6 +70,7 @@ type snapshot struct {
 	Receipts         map[string]Receipt
 	Outbox           []Intent
 	Replies          map[string]Reply
+	LastReply        map[string]string
 	Failures         map[string]int
 	Routed           map[string]string
 }
@@ -103,10 +108,10 @@ func Open(dir string, c Config) (*Store, error) {
 		ident = digest("provider-v1", ident, c.User, c.Queue, c.IMAPServerName)
 	}
 	src := digest(c.IMAP, c.User, c.Baseline.UTC().Truncate(time.Second).String())
-	x := snapshot{Identity: ident, Source: src, Receipts: map[string]Receipt{}, Replies: map[string]Reply{}, Failures: map[string]int{}}
+	var x snapshot
 	data, err := os.ReadFile(s.path)
 	if err == nil {
-		if json.Unmarshal(data, &x) != nil || x.Identity != ident || x.Receipts == nil || x.Replies == nil || x.Failures == nil {
+		if json.Unmarshal(data, &x) != nil || x.Identity != ident || x.Source == "" || x.Receipts == nil || x.Replies == nil || x.Failures == nil {
 			f.Close()
 			return nil, Denied
 		}
@@ -118,6 +123,8 @@ func Open(dir string, c Config) (*Store, error) {
 	} else if !os.IsNotExist(err) {
 		f.Close()
 		return nil, err
+	} else {
+		x = snapshot{Identity: ident, Source: src, Receipts: map[string]Receipt{}, Replies: map[string]Reply{}, Failures: map[string]int{}}
 	}
 	if err := s.commit(x); err != nil {
 		f.Close()
@@ -128,7 +135,7 @@ func Open(dir string, c Config) (*Store, error) {
 func (s *Store) enter(ctx context.Context) error {
 	select {
 	case s.gate <- struct{}{}:
-		if s.file == nil {
+		if s.file == nil || s.fenced {
 			s.leave()
 			return Denied
 		}
@@ -157,6 +164,26 @@ func (s *Store) copy() snapshot {
 	return x
 }
 func (s *Store) commit(x snapshot) error {
+	return s.commitWithSync(x, syncMailboxDirectory)
+}
+
+func syncMailboxDirectory(dir string) error {
+	if runtime.GOOS == "windows" {
+		// Windows does not support Sync on an ordinary directory handle.
+		return nil
+	}
+	f, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return f.Sync()
+}
+
+func (s *Store) commitWithSync(x snapshot, syncDir func(string) error) error {
+	if s.fenced {
+		return Denied
+	}
 	raw, err := json.Marshal(x)
 	if err != nil || len(raw) > 32<<20 {
 		return Invalid
@@ -170,6 +197,12 @@ func (s *Store) commit(x snapshot) error {
 		err = f.Sync()
 	}
 	if f.Close() != nil || err != nil || os.Rename(f.Name(), s.path) != nil {
+		return Denied
+	}
+	if syncDir(filepath.Dir(s.path)) != nil {
+		// The new name is visible but its durability is unknown. Keep the
+		// writer lock and refuse work until a reopen reads and syncs the file.
+		s.fenced = true
 		return Denied
 	}
 	s.state = x
@@ -340,6 +373,12 @@ func (s *Store) Read(ctx context.Context, tenant, agent, task string) ([]Message
 	}
 	if len(msgs) == 0 {
 		return nil, Denied
+	}
+	// The same task-wide fence applies after reassignment. Reveal only the
+	// blocked state to a successor, never another actor's request or receipt.
+	msgs[0].PendingDelivery = s.state.pendingDelivery(task)
+	if last, ok := s.state.Replies[s.state.LastReply[digest(task, agent)]]; ok && last.Task == task && last.Actor == agent {
+		msgs[0].LastReplyStatus = last.Status
 	}
 	return msgs, nil
 }

@@ -349,7 +349,7 @@ func (h labHTTP) tasks(tenants []labTenant, finish bool) (labFields, error) {
 	return labFields{"tasks": tasks, "finished": finish}, nil
 }
 
-func (h labHTTP) reply(t labTenant, request string, reconcile bool) (labFields, error) {
+func (h labHTTP) reply(t, foreign labTenant, request string, reconcile bool) (labFields, error) {
 	if !regexp.MustCompile("^[A-Za-z0-9_-]{1,48}$").MatchString(request) {
 		return nil, errors.New("invalid reply ID")
 	}
@@ -370,7 +370,8 @@ func (h labHTTP) reply(t labTenant, request string, reconcile bool) (labFields, 
 		}
 		return agent.request("/api/agent/email/"+task+"/replies", labFields{"requestId": id, "text": text, "subject": "Help"}, want, out)
 	}
-	lookup := func() error { return agent.request("/api/agent/email/"+task+"/replies/"+request, nil, 200, &reply) }
+	receiptPath := "/api/agent/email/" + task + "/replies/" + request
+	lookup := func() error { return agent.request(receiptPath, nil, 200, &reply) }
 	if reconcile {
 		if err := lookup(); err != nil {
 			return nil, err
@@ -380,6 +381,18 @@ func (h labHTTP) reply(t labTenant, request string, reconcile bool) (labFields, 
 	}
 	if reply.MessageID == "" || (reply.Status != "unknown" && reply.Status != "sent") {
 		return nil, errors.New("unexpected reply state")
+	}
+	other, err := h.login(foreign, "agent")
+	if err != nil {
+		return nil, err
+	}
+	defer other.logout()
+	if err := other.request(receiptPath, nil, 404, nil); err != nil {
+		return nil, err
+	}
+	prior := reply
+	if err := lookup(); err != nil || prior != reply {
+		return nil, errors.New("read-only receipt disagrees with saved delivery")
 	}
 	messageID := reply.MessageID
 	if reply.Status == "unknown" {
@@ -392,7 +405,8 @@ func (h labHTTP) reply(t labTenant, request string, reconcile bool) (labFields, 
 			}
 		}
 		if reconcile {
-			for _, recipient := range []string{"other@example.org", "sender@example.org"} {
+			// Replaying a confirmed receipt must be safe if its acknowledgement was lost.
+			for _, recipient := range []string{"other@example.org", "sender@example.org", "sender@example.org"} {
 				code := 409
 				if recipient == "sender@example.org" {
 					code = 204
@@ -447,7 +461,7 @@ func labClient(c labConfig, args []string) error {
 	case "accept", "finish":
 		result, err = h.tasks(c.Tenants, action == "finish")
 	case "mail", "reconcile":
-		result, err = h.reply(c.Tenants[2], args[1], action == "reconcile")
+		result, err = h.reply(c.Tenants[2], c.Tenants[1], args[1], action == "reconcile")
 	default:
 		return invalid
 	}

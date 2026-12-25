@@ -227,10 +227,8 @@ func (s *Store) Send(ctx context.Context, tenant, agent, task, request, text, su
 		}
 		return old, nil
 	}
-	for _, prev := range s.state.Replies {
-		if prev.Task == task && prev.Status == "unknown" {
-			return Reply{}, Conflict
-		}
+	if s.state.pendingDelivery(task) {
+		return Reply{}, Conflict
 	}
 	_, domain, _ := strings.Cut(s.cfg.Address, "@")
 	reply := Reply{task, agent, request, text, subject, m.ID, m.From, "<" + digest(s.state.Identity, k) + "@" + domain + ">", "unknown"}
@@ -262,6 +260,10 @@ func (s *Store) Send(ctx context.Context, tenant, agent, task, request, text, su
 	}
 	x := s.copy()
 	x.Replies[k] = reply
+	if x.LastReply == nil {
+		x.LastReply = make(map[string]string)
+	}
+	x.LastReply[digest(task, agent)] = k
 	if err = s.commit(x); err != nil {
 		return Reply{}, err
 	}
@@ -276,7 +278,7 @@ func (s *Store) Send(ctx context.Context, tenant, agent, task, request, text, su
 		reply.Status = "failed"
 	} else {
 		w, err := client.Data()
-		if err != nil {
+		if err != nil || !current() || s.assignment(ctx, task, agent) != revision {
 			reply.Status = "failed"
 		} else {
 			if _, err := fmt.Fprintf(w, "%sFrom: %s\r\nTo: %s\r\nSubject: %s\r\nMessage-ID: %s\r\nIn-Reply-To: %s\r\nReferences: %s\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n%s\r\n", headers, s.cfg.Address, m.From, subject, reply.MessageID, m.ID, m.ID, text); err != nil {
@@ -296,7 +298,9 @@ func (s *Store) Send(ctx context.Context, tenant, agent, task, request, text, su
 	y := s.copy()
 	y.Replies[k] = reply
 	if err = s.commit(y); err != nil {
-		return Reply{}, err
+		// SMTP may already have accepted DATA. Only the original unknown
+		// intent is durable. Return it to keep the exact request recoverable.
+		return s.state.Replies[k], nil
 	}
 	return reply, nil
 }
@@ -312,7 +316,13 @@ func (s *Store) Reconcile(ctx context.Context, tenant, messageID, recipient stri
 	}
 	x := s.copy()
 	for k, r := range x.Replies {
-		if r.MessageID == messageID && r.To == recipient && r.Status == "unknown" {
+		if r.MessageID != messageID || r.To != recipient {
+			continue
+		}
+		switch r.Status {
+		case "sent":
+			return nil // the reply to an earlier reconciliation may have been lost
+		case "unknown":
 			r.Status = "sent"
 			x.Replies[k] = r
 			return s.commit(x)

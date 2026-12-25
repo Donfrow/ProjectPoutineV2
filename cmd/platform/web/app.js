@@ -3867,6 +3867,10 @@ function clearAgentSMS() {
 
 function clearEmail() {
   clearTimeout(agentEmail?.expiry);
+  if (agentEmail) {
+    agentEmail.draft = "";
+    agentEmail.key = "";
+  }
   agentEmail = null;
   find("agent-email").hidden = true;
   find("agent-email-messages").replaceChildren();
@@ -3875,33 +3879,89 @@ function clearEmail() {
   find("agent-email-reply-form").elements.text.readOnly = false;
 }
 
+// The display can expire before a POST returns. Keep only the opaque request
+// ID and in-flight flag per signed-in account and task, never the reply text.
+const emailAttempts = new WeakMap();
+
+function releaseEmailAttempt(mail) {
+  mail.attempts.delete(mail.id);
+  mail.pending = null;
+  mail.draft = "";
+}
+
+function showEmailDelivery(mail, result) {
+  const form = find("agent-email-reply-form");
+  const status = find("agent-email-status");
+  mail.blocked = !result?.messageId || !["sent", "failed"].includes(result.status);
+  form.hidden = mail.blocked || mail.receiveOnly;
+  if (mail.blocked) {
+    status.textContent = "Delivery unconfirmed. Replies are paused until the receipt is verified.";
+    return;
+  }
+  releaseEmailAttempt(mail);
+  form.elements.text.readOnly = false;
+  if (result.status === "sent") {
+    form.reset();
+    status.textContent = "Reply sent.";
+  } else status.textContent = form.elements.text.value ? "Reply declined. Your draft is still here." : "Previous reply declined.";
+}
+
 async function refreshEmail(work) {
   const channel = work?.subject === "Local WhatsApp" ? "whatsapp" :
     work?.subject === "Local Custom API" ? "customApi" : "";
   if ((!channel && work?.subject !== "Local email") || !["active", "wrap_up"].includes(work.state) ||
-      !agentFresh || document.hidden) {
+      !agentFresh || !session || document.hidden) {
     if (agentEmail) clearEmail();
     return;
   }
-  if (agentEmail?.id !== work.id) {
+  if (agentEmail?.id !== work.id || agentEmail.account !== session || agentEmail.channel !== channel) {
     clearEmail();
     const prefix = channel ? "/api/agent/connectors/" + channel + "/" : "/api/agent/email/";
-    agentEmail = { id: work.id, channel, url: prefix + encodeURIComponent(work.id) };
+    if (!emailAttempts.has(session)) emailAttempts.set(session, new Map());
+    const attempts = emailAttempts.get(session);
+    agentEmail = { id: work.id, channel, url: prefix + encodeURIComponent(work.id), generation: 0,
+      account: session, attempts, pending: channel ? null : attempts.get(work.id), blocked: true };
     const title = channel === "whatsapp" ? "WhatsApp messages" : channel ? "Custom API messages" : "Email conversation";
     find("agent-email-title").textContent = title;
     find("agent-email-messages").setAttribute("aria-label", title);
     find("agent-email-reply-form").hidden = Boolean(channel);
   }
   const mail = agentEmail;
-  if (mail.loading) return;
+  if (mail.loading || mail.pending?.sending) return;
+  const generation = mail.generation;
   mail.loading = true;
   try {
     const rows = await request(mail.url, undefined, undefined, 4000);
-    if (agentEmail !== mail) return;
+    if (agentEmail !== mail || session !== mail.account || generation !== mail.generation) return;
     if (!rows.length) return clearEmail();
+    const form = find("agent-email-reply-form");
+    const status = find("agent-email-status");
     mail.receiveOnly = Boolean(channel || rows[0]?.receiveOnly);
-    find("agent-email-reply-form").hidden = mail.receiveOnly;
-    if (mail.receiveOnly) find("agent-email-status").textContent = "Incoming messages only.";
+    const wasBlocked = mail.blocked;
+    mail.blocked = Boolean(rows[0]?.pendingDelivery);
+    form.hidden = mail.receiveOnly || mail.blocked || Boolean(mail.pending);
+    if (mail.blocked) {
+      status.textContent = "Delivery unconfirmed. Replies are paused until the receipt is verified.";
+    } else if (mail.pending) {
+      // Recover a lost acknowledgement using a read, never an automatic send.
+      mail.blocked = true;
+      try {
+        const saved = await request(mail.url + "/replies/" + encodeURIComponent(mail.pending.requestId), undefined, undefined, 3000);
+        if (agentEmail !== mail || session !== mail.account) return;
+        showEmailDelivery(mail, saved);
+      } catch (error) {
+        if (agentEmail !== mail || session !== mail.account) return;
+        if (error.status !== 404 || mail.receiveOnly) throw error;
+        mail.blocked = form.hidden = false;
+        status.textContent = mail.draft ? "No receipt found. Retry the same reply to check delivery." :
+          "No receipt found. Re-enter the original reply to retry with the same request ID.";
+      }
+    } else if (mail.receiveOnly) {
+      status.textContent = "Incoming messages only.";
+    } else if (!mail.key || wasBlocked) {
+      status.textContent = rows[0].lastReplyStatus === "sent" ? "Previous reply sent." :
+        rows[0].lastReplyStatus === "failed" ? "Previous reply declined." : "";
+    }
     const key = JSON.stringify(rows);
     if (mail.key !== key) {
       const messages = rows.map(row => {
@@ -3924,7 +3984,7 @@ async function refreshEmail(work) {
     clearTimeout(mail.expiry);
     mail.expiry = setTimeout(() => { if (mail === agentEmail) clearEmail(); }, 9000);
   } catch {
-    if (mail === agentEmail) clearEmail();
+    if (mail === agentEmail && generation === mail.generation) clearEmail();
   } finally {
     mail.loading = false;
   }
@@ -3932,34 +3992,30 @@ async function refreshEmail(work) {
 
 bindForm("agent-email-reply-form", async ({ text }, form) => {
   const mail = agentEmail;
-  if (!mail || mail.channel || mail.receiveOnly || mail.sending || !agentFresh || document.hidden || !text.trim()) return;
+  if (!mail || mail.account !== session || mail.channel || mail.receiveOnly || mail.blocked || mail.pending?.sending || !agentFresh || document.hidden || !text.trim()) return;
   const status = find("agent-email-status");
-  if (mail.pending && mail.pending.text !== text) {
+  if (mail.draft && mail.draft !== text) {
     status.textContent = "Check the previous reply before changing its text.";
     return;
   }
-  mail.pending ??= { text, requestId: crypto.randomUUID() };
-  mail.sending = true;
+  const attempt = mail.pending ??= { requestId: crypto.randomUUID() };
+  mail.attempts.set(mail.id, attempt);
+  mail.draft = text;
+  mail.generation++;
+  attempt.sending = true;
   form.elements.text.readOnly = true;
   try {
-    const result = await request(mail.url + "/replies", mail.pending);
-    if (agentEmail !== mail) return;
-    if (result.status === "unknown") {
-      status.textContent = "Delivery unconfirmed. Check again to retrieve the saved result.";
-      return;
-    }
-    mail.pending = null;
-    if (result.status === "sent") {
-      form.reset();
-      status.textContent = "Reply sent.";
-    } else status.textContent = "Reply declined. Your draft is still here.";
+    const result = await request(mail.url + "/replies", {text, requestId: attempt.requestId});
+    if (agentEmail !== mail || session !== mail.account) return;
+    showEmailDelivery(mail, result);
   } catch (error) {
-    if (agentEmail !== mail) return;
+    if (agentEmail !== mail || session !== mail.account) return;
     if ([401, 403, 404].includes(error.status)) return clearEmail();
-    if (error.status === 422 || error.status === 409) mail.pending = null;
+    if (error.status === 422) releaseEmailAttempt(mail);
+    if (error.status !== 422) mail.blocked = form.hidden = true;
     status.textContent = error.message || "Unable to confirm delivery.";
   } finally {
-    mail.sending = false;
+    attempt.sending = false;
     if (mail === agentEmail) form.elements.text.readOnly = Boolean(mail.pending);
   }
 });

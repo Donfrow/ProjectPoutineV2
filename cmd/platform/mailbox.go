@@ -30,6 +30,18 @@ func (app *application) mailboxRoutes(mux *http.ServeMux) {
 		}
 		write(w, 200, messages)
 	}))
+	mux.HandleFunc("GET "+route+"/replies/{request}", app.authorized("agent", func(w http.ResponseWriter, r *http.Request, s identity.Session) {
+		w.Header().Set("Cache-Control", "no-store")
+		box := app.tenantMailbox(r.Context(), s.TenantID)
+		if box != nil {
+			id, status, err := box.LookupReply(r.Context(), s.TenantID, s.UserID, r.PathValue("task"), r.PathValue("request"))
+			if err == nil {
+				write(w, 200, map[string]string{"messageId": id, "status": status})
+				return
+			}
+		}
+		writeError(w, routing.ErrNotFound)
+	}))
 	mux.HandleFunc("POST "+route+"/replies", app.authorized("agent", func(w http.ResponseWriter, r *http.Request, s identity.Session) {
 		var input struct {
 			RequestID string `json:"requestId"`

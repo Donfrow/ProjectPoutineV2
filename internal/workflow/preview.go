@@ -31,6 +31,7 @@ type PreviewInput struct {
 	VoiceOutcomes        map[string]VoiceOutcome    `json:"-"`
 	VoiceSecureVariables map[string]string          `json:"-"`
 	CallbackFailed       bool                       `json:"-"`
+	rehearsalOpen        *bool
 }
 
 type Visit struct {
@@ -246,6 +247,12 @@ func preview(ctx context.Context, input PreviewInput, booking *CallbackBookingPr
 				return finish(VoicemailPlanned)
 			}
 			exit := effect.exit(outcome)
+			if input.rehearsalOpen != nil && effect.Kind == VoiceAudio {
+				exit = ""
+				if outcome == VoiceReviewed {
+					exit = "next"
+				}
+			}
 			if exit == "" {
 				result.Issues = append(result.Issues, Issue{Code: "invalid_voice_outcome", NodeID: node.ID,
 					Message: "The native outcome does not apply to this voice node."})
@@ -269,6 +276,15 @@ func preview(ctx context.Context, input PreviewInput, booking *CallbackBookingPr
 				return finish(EnqueuePlanned)
 			}
 			supported = true
+		} else if node.Kind == "schedule" && input.rehearsalOpen != nil {
+			supported = true
+			exit = "closed"
+			if *input.rehearsalOpen {
+				exit = "open"
+			}
+			if node.Exits[exit] == "" {
+				exit = "otherwise"
+			}
 		} else {
 			exit, problem, supported = step(node, variables, input.VoiceReceivedAt)
 		}

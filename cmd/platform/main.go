@@ -54,37 +54,39 @@ var (
 )
 
 type application struct {
-	updatesEnabled   bool
-	core             *coreGateway
-	coreDB           *sql.DB
-	systemAccounts   systemAccounts
-	system           bool
-	host             string
-	origin           string
-	token            string
-	identity         *identity.Store
-	lifecycleEnabled bool
-	directory        *directory.Store
-	tools            *interactiontools.Owner
-	toolPolicy       *localToolPolicy
-	router           *routing.Store
-	routingDB        *sql.DB
-	workflows        *workflowauthor.Store
-	runKey           []byte
-	chats            *chat.Store
-	operations       *operations.Store
-	quality          *quality.Store
-	sms              *sms.Store
-	mailbox          *mailbox.Store
-	connectors       []*connector
-	stateLease       *os.File
-	smsKey           []byte
-	voice            *voice.Store
-	callbackStation  *callbackStationService
-	browser          browserRendezvous
-	databases        []*sql.DB
-	hashSlots        chan struct{}
-	attempts         loginLimiter
+	workflowResources bool
+	operatorServices  bool
+	updatesEnabled    bool
+	core              *coreGateway
+	coreDB            *sql.DB
+	systemAccounts    systemAccounts
+	system            bool
+	host              string
+	origin            string
+	token             string
+	identity          *identity.Store
+	lifecycleEnabled  bool
+	directory         *directory.Store
+	tools             *interactiontools.Owner
+	toolPolicy        *localToolPolicy
+	router            *routing.Store
+	routingDB         *sql.DB
+	workflows         *workflowauthor.Store
+	runKey            []byte
+	chats             *chat.Store
+	operations        *operations.Store
+	quality           *quality.Store
+	sms               *sms.Store
+	mailbox           *mailbox.Store
+	connectors        []*connector
+	stateLease        *os.File
+	smsKey            []byte
+	voice             *voice.Store
+	callbackStation   *callbackStationService
+	browser           browserRendezvous
+	databases         []*sql.DB
+	hashSlots         chan struct{}
+	attempts          loginLimiter
 
 	callbackBrowserPendingEnabled       bool
 	callbackPhysicalEndEnabled          bool
@@ -145,6 +147,12 @@ func platformMain() {
 		log.Fatal("core service configuration is invalid for this platform mode")
 	}
 	app := &application{hashSlots: make(chan struct{}, 4)}
+	if value := os.Getenv("V2_OPERATOR_SERVICES"); value != "" && value != "false" {
+		if mode != "system" || value != "true" {
+			log.Fatal("operator services require the system platform")
+		}
+		app.operatorServices = true
+	}
 	switch mode {
 	case "system":
 		app.system = true
@@ -176,6 +184,12 @@ func platformMain() {
 			log.Fatal(err)
 		}
 		app.core = gateway
+		if value := os.Getenv("V2_WORKFLOW_RESOURCES"); value != "" && value != "false" {
+			if value != "true" || !app.core.uses("schedule") || !app.core.uses("media-library") {
+				log.Fatal("workflow resources require Schedule and Media Library")
+			}
+			app.workflowResources = true
+		}
 		switch os.Getenv("V2_WORKSPACE_UPDATES") {
 		case "true":
 			app.updatesEnabled = true
@@ -601,6 +615,7 @@ func (app *application) routes() http.Handler {
 		mux.HandleFunc("GET /assets/core-tools.js", serveAsset("core-tools.js", "text/javascript; charset=utf-8"))
 		mux.HandleFunc("GET /assets/campaigns.js", serveAsset("campaigns.js", "text/javascript; charset=utf-8"))
 		mux.HandleFunc("GET /assets/priority.js", serveAsset("priority.js", "text/javascript; charset=utf-8"))
+		mux.HandleFunc("GET /assets/rehearsals.js", serveAsset("rehearsals.js", "text/javascript; charset=utf-8"))
 		mux.HandleFunc("GET /assets/schedules.js", serveAsset("schedules.js", "text/javascript; charset=utf-8"))
 		mux.HandleFunc("GET /assets/media-library.js", serveAsset("media-library.js", "text/javascript; charset=utf-8"))
 	}
@@ -610,6 +625,9 @@ func (app *application) routes() http.Handler {
 	}
 	if app.system {
 		app.systemRoutes(mux)
+		if app.operatorServices {
+			app.operatorServiceRoutes(mux)
+		}
 		mux.HandleFunc("GET /api/tenants", app.tenants)
 		mux.HandleFunc("POST /api/tenants", app.createTenant)
 	} else {
@@ -844,6 +862,9 @@ func (app *application) tenantRoutes(mux *http.ServeMux) {
 		app.directoryRoutes(mux)
 	}
 	app.workflowRoutes(mux)
+	if app.workflowResources {
+		app.flowRoutes(mux)
+	}
 	app.chatRoutes(mux)
 	app.operationsRoutes(mux)
 	app.callbackLifecycleRoutes(mux)

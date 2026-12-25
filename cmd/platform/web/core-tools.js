@@ -52,6 +52,7 @@ async function openCoreTools() {
     if (enabled["interaction-log"]) mountTimeline(panel("Interaction log"), current, scoped);
     if (enabled.campaigns) tasks.push(mountCampaigns(panel("Campaigns"), scoped, current));
     if (enabled.priority) tasks.push(mountPriority(panel("Queue routing"), scoped, current));
+    if (enabled.rehearsals) tasks.push(mountRehearsals(panel("IVR rehearsals"), scoped, current));
     if (enabled.schedule) tasks.push(mountSchedules(panel("Business hours"), scoped, current));
     if (enabled["worker-pool"]) tasks.push(mountJobs(panel("Wrap-up jobs"), current, scoped));
     if (enabled["media-library"]) tasks.push(mountMediaLibrary(panel("Media library"), scoped, current));

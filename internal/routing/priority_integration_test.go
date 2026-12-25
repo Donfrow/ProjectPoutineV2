@@ -24,6 +24,9 @@ func testDispatchPriority(t *testing.T, owner, work *sql.DB, matcher routing.Can
 	must(owner.QueryRowContext(ctx, "SELECT gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),gen_random_uuid()").Scan(&tenant, &queue, &first, &second))
 	exec("INSERT INTO v2_identity.tenants(id,slug,name,provision_digest) VALUES ($1,'priority-qa','Priority',decode('00','hex'))", tenant)
 	defer exec("UPDATE v2_identity.tenants SET active=false WHERE id=$1", tenant)
+	admin := routing.CampaignActor{Tenant: tenant, User: queue, Session: sha256.Sum256([]byte(queue))}
+	exec("INSERT INTO v2_identity.users(tenant_id,id,email,display_name,role,salt,password_hash) VALUES($1,$2,'owner@example.invalid','Owner','admin',decode('00','hex'),decode('00','hex'))", tenant, admin.User)
+	exec("INSERT INTO v2_identity.sessions(tenant_id,user_id,token_hash,expires_at) VALUES($1,$2,$3,clock_timestamp()+interval '5 minutes')", tenant, admin.User, admin.Session[:])
 	exec("INSERT INTO v2_routing.queues(tenant_id,id,name) VALUES ($1,$2,'Priority')", tenant, queue)
 	store := routing.NewSessionRouter(work, matcher)
 	for _, id := range []string{first, second} {
@@ -35,7 +38,7 @@ func testDispatchPriority(t *testing.T, owner, work *sql.DB, matcher routing.Can
 	}
 	edit := func(rev int64, id string, rank int, enabled, reserve bool, skills ...string) error {
 		skill, delay := "french", 3600
-		_, err := store.ChangePriority(ctx, tenant, queue, routing.PriorityChange{
+		_, err := store.ChangePriority(ctx, admin, queue, routing.PriorityChange{
 			Revision: rev, RequiredSkill: &skill, OverflowSeconds: &delay, Member: &routing.MemberPriority{
 				AgentID: id, Skills: skills, Priority: &rank, Slot: &enabled, Reserve: &reserve,
 			},

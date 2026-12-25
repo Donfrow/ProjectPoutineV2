@@ -66,6 +66,9 @@ func (app *application) coreRoutes(mux *http.ServeMux, only string) {
 	if only == "" {
 		mux.HandleFunc("GET /api/admin/services", app.authorized("admin", func(w http.ResponseWriter, _ *http.Request, _ identity.Session) {
 			enabled := make(map[string]bool)
+			if app.workflowResources {
+				enabled["rehearsals"] = true
+			}
 			if app.core.uses("task-initiator") {
 				enabled["campaigns"], enabled["priority"] = true, true
 			}

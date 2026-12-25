@@ -70,7 +70,9 @@ BEGIN
  PERFORM FROM v2_identity.tenants WHERE id=t AND active FOR SHARE;
  IF NOT FOUND THEN RETURN; END IF;
  PERFORM FROM v2_identity.sessions WHERE tenant_id=t AND user_id=actor AND token_hash=fingerprint
-  AND expires_at>clock_timestamp() FOR KEY SHARE;
+  AND expires_at>clock_timestamp() FOR SHARE;
+ IF NOT FOUND THEN RETURN; END IF;
+ PERFORM FROM v2_identity.users WHERE tenant_id=t AND id=actor AND active AND role='admin' FOR SHARE;
  IF NOT FOUND THEN RETURN; END IF;
  SELECT array_agg(id) INTO admin_ids FROM v2_identity.users WHERE tenant_id=t AND active AND role='admin';
  IF admin_ids IS NULL OR NOT actor=ANY(admin_ids) THEN RETURN; END IF;
@@ -88,13 +90,19 @@ BEGIN
  is_owner:=actor=owner_id_value;
  tags:='[]'::jsonb;
  IF NOT is_owner THEN
-  permitted:=coalesce((cfg->'Accounts'->(actor::text)) ? 'routing',false)
+  -- Match Config.accountGrants for legacy setup rows. An explicitly
+  -- empty Accounts object does not carry the legacy grant.
+  permitted:=(cfg IS NOT NULL AND nullif(cfg->'Accounts','null') IS NULL AND
+       coalesce(jsonb_array_length(nullif(cfg#>'{People,Groups}','null')),0)=0)
+     OR coalesce((cfg->'Accounts'->(actor::text)) ? 'routing',false)
      OR EXISTS(SELECT FROM jsonb_array_elements(nullif(cfg#>'{People,Groups}','null')) g
        WHERE g->'Members' ? actor::text AND g->'Permissions' ? 'routing');
   IF NOT permitted THEN RETURN; END IF;
   SELECT jsonb_agg(tag ORDER BY tag) INTO tags FROM v2_identity.campaign_tag_grants
    WHERE tenant_id=t AND user_id=actor;
-  IF tags IS NULL THEN RETURN; END IF;
+  -- Routing policy needs the routing grant. Campaign operations also
+  -- require an assigned tag in campaignTx.
+  tags:=coalesce(tags,'[]'::jsonb);
  END IF;
  SELECT coalesce((SELECT l.max_count FROM v2_identity.campaign_limits l WHERE l.tenant_id=t),100) INTO max_count;
  RETURN NEXT;
@@ -110,7 +118,9 @@ BEGIN
  PERFORM pg_advisory_xact_lock(hashtextextended(t::text,963634));
  PERFORM FROM v2_identity.tenants WHERE id=t AND NOT active FOR UPDATE;
  IF NOT FOUND THEN RAISE EXCEPTION 'Suspend tenant before purge'; END IF;
- PERFORM set_config('app.current_tenant',t::text,true);
+ IF t IS DISTINCT FROM nullif(current_setting('app.current_tenant',true),'')::uuid THEN
+  RAISE EXCEPTION 'Scoped tenant required for campaign purge';
+ END IF;
  DELETE FROM v2_routing.campaign_receipts WHERE tenant_id=t;
  DELETE FROM v2_routing.campaign_versions WHERE tenant_id=t;
  DELETE FROM v2_routing.campaigns WHERE tenant_id=t;

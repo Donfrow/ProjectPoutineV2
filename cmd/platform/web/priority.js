@@ -54,8 +54,8 @@ async function mountPriority(root, request, current) {
       if (directory.queues.some(q => q.id === selected)) queue.value = selected;
       const data = await request(path());
       if (current()) render(data, "", "");
-    } catch {
-      if (current()) status.textContent = "Routing settings unavailable. Reload to try again.";
+    } catch (error) {
+      if (current()) status.textContent = error.status === 403 ? "Ask the settings owner for routing permission." : "Routing settings unavailable. Reload to try again.";
     } finally {
       lock(false);
     }

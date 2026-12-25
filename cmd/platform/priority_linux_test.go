@@ -50,6 +50,39 @@ func testPriority(t *testing.T, f coreFixture) {
 		return string(b)
 	}
 	f.call(f.admin, path, input(1, true, []string{"french", "french"}, 0), 422, nil)
+	// A valid Admin login without a routing grant cannot use the API.
+	ctx := t.Context()
+	var delegated string
+	coreCheck(t, f.db.QueryRowContext(ctx, `INSERT INTO v2_identity.users(tenant_id,email,display_name,role,salt,password_hash)
+	 SELECT tenant_id,'delegate@core.invalid','Delegate',role,salt,password_hash FROM v2_identity.users
+	 WHERE tenant_id=$1 AND email='admin@core.invalid' RETURNING id`, f.tenant).Scan(&delegated))
+	_, seedErr := f.db.ExecContext(ctx, `INSERT INTO v2_tenantadmin.setup(tenant_id,owner_id,revision,config)
+	  SELECT tenant_id,id,1,'{"Accounts":{}}' FROM v2_identity.users WHERE tenant_id=$1 AND email='admin@core.invalid'`, f.tenant)
+	coreCheck(t, seedErr)
+	login := f.call("", "login", fmt.Sprintf(`{"tenant":"core-first","email":"delegate@core.invalid","password":"%s"}`, password), 200, nil)
+	delegate, _, _ := strings.Cut(login.Get("Set-Cookie"), ";")
+	change := input(1, true, []string{"french"}, 0)
+	f.call(delegate, path, "", 403, nil)
+	f.call(delegate, path, change, 403, nil)
+	config := func(value string) {
+		_, err := f.db.ExecContext(ctx, "UPDATE v2_tenantadmin.setup SET config=$2::jsonb,revision=revision+1 WHERE tenant_id=$1", f.tenant, value)
+		coreCheck(t, err)
+	}
+	config(fmt.Sprintf(`{"People":{"Groups":[{"Members":["%s"],"Permissions":["routing"]}]}}`, delegated))
+	f.call(delegate, path, "", 200, nil)
+	f.call(delegate, "admin/campaigns", "", 403, nil)
+	_, grantErr := f.db.ExecContext(ctx, "INSERT INTO v2_identity.campaign_tag_grants VALUES($1,$2,'priority')", f.tenant, delegated)
+	coreCheck(t, grantErr)
+	f.call(delegate, "admin/campaigns", "", 200, nil)
+	config(fmt.Sprintf(`{"Accounts":{"%s":["routing"]},"People":{"Groups":[]}}`, delegated))
+	f.call(delegate, path, "", 200, nil)
+	f.call(delegate, "admin/campaigns", "", 200, nil)
+	config("{}")
+	f.call(delegate, path, "", 200, nil)
+	config(`{"Accounts":{}}`)
+	f.call(delegate, "admin/campaigns", "", 403, nil)
+	f.call(delegate, path, change, 403, nil)
+	f.call(delegate, path, "", 403, nil)
 	f.call(f.admin, path, input(1, true, []string{}, 0), 200, &policy)
 	position(queueposition.NoEligibleAgents)
 	skills := []string{"french"}

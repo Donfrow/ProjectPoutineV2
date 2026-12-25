@@ -72,6 +72,9 @@ func campaignTx[T any](ctx context.Context, s *Store, a CampaignActor, run func(
 		if err = json.Unmarshal(tags, &scope.Tags); err != nil {
 			return zero, err
 		}
+		if !scope.Owner && len(scope.Tags) == 0 {
+			return zero, ErrCampaignAccess
+		}
 		return run(tx, scope)
 	})
 }

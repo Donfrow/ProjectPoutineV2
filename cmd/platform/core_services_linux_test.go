@@ -30,6 +30,7 @@ import (
 	"projectpoutinev2/internal/identity"
 	"projectpoutinev2/internal/operations"
 	"projectpoutinev2/internal/routing"
+	"projectpoutinev2/internal/workflowauthor"
 )
 
 func coreCheck(t *testing.T, err error) {
@@ -230,6 +231,7 @@ func TestCoreServices(t *testing.T) {
 	check(err)
 	db := role("v2_routing")
 	app := &application{updatesEnabled: true, identity: auth, router: routing.NewSessionRouter(db, nil), routingDB: db, core: gateway, hashSlots: make(chan struct{}, 2),
+		workflowResources: true, workflows: workflowauthor.New(role("v2_workflow")),
 		operations: operations.New(role("v2_ops_scope"), role("v2_ops_supervisor"), role("v2_ops_reporting"))}
 	routes := app.routes()
 	// Abort a reply after the gateway receives an acknowledged write. A caller
@@ -440,6 +442,8 @@ func TestCoreServices(t *testing.T) {
 	testSchedule(t, fixture)
 	testWorkerPool(t, fixture)
 	testMediaLibrary(t, fixture)
+	testWorkflowResources(t, fixture)
+	testOperatorServices(t, fixture, role("v2_operator"))
 	testUpdates(t, fixture)
 	// Exercise revalidation at the private boundary with an otherwise valid
 	// cookie, even when the gateway's earlier lookup would have succeeded.
@@ -567,6 +571,10 @@ func TestCoreServices(t *testing.T) {
 	checkProbe("task-initiator", "/readyz", 503)
 	execSQL("GRANT INSERT(revision) ON v2_routing.outbox TO v2_routing")
 	checkProbe("task-initiator", "/readyz", 200)
+	execSQL("REVOKE UPDATE(routing_skills) ON v2_routing.queue_members FROM v2_routing")
+	checkProbe("task-initiator", "/readyz", 503)
+	execSQL("GRANT UPDATE(routing_skills) ON v2_routing.queue_members TO v2_routing")
+	checkProbe("task-initiator", "/readyz", 200)
 	execSQL("GRANT SELECT ON v2_history.events TO v2_worker_pool")
 	checkProbe("worker-pool", "/readyz", 503)
 	execSQL("REVOKE SELECT ON v2_history.events FROM v2_worker_pool")
@@ -642,6 +650,7 @@ func TestCoreServices(t *testing.T) {
 	fixture.foreign = login("core-second", "admin")
 	testPriority(t, fixture)
 	testCampaigns(t, fixture)
+	testServicePurge(t, fixture)
 	// Backpressure from the real bounded intake queue must survive both hops.
 	execSQL(`INSERT INTO v2_routing.intake_outbox(tenant_id,queue_id,external_id,subject,dispatch_after)
         SELECT $1,$2,'held-'||n,'fixture',clock_timestamp()+interval '1 hour' FROM generate_series(1,1000)n`, primary, q.ID)

@@ -112,7 +112,7 @@ func (app *application) consoleListTenants(w http.ResponseWriter, r *http.Reques
 		writeError(w, err)
 		return
 	}
-	write(w, 200, map[string]any{"tenants": tenants, "catalogue": tenantLimitCatalogue, "channels": consoleChannels, "lifecycleEnabled": app.lifecycleEnabled})
+	write(w, 200, map[string]any{"tenants": tenants, "catalogue": tenantLimitCatalogue, "channels": consoleChannels, "lifecycleEnabled": app.lifecycleEnabled, "operatorServices": app.operatorServices})
 }
 
 func (app *application) consoleChangeTenant(w http.ResponseWriter, r *http.Request) {

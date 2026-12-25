@@ -65,12 +65,25 @@ var (
 	ErrPendingOffer  = errors.New("the change would invalidate a pending offer. Wait until the offer is resolved, then reload")
 )
 
-func (s *Store) QueuePriority(ctx context.Context, tenant, queue string) (QueuePriority, error) {
+func checkPolicyActor(ctx context.Context, tx *sql.Tx, actor CampaignActor) error {
+	var allowed bool
+	err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT FROM v2_identity.campaign_access($1,$2))", actor.User, actor.Session[:]).Scan(&allowed)
+	if err != nil {
+		return err
+	}
+	if !allowed {
+		return ErrCampaignAccess
+	}
+	return nil
+}
+
+func (s *Store) QueuePriority(ctx context.Context, actor CampaignActor, queue string) (QueuePriority, error) {
+	tenant := actor.Tenant
 	if !uuidPattern.MatchString(queue) {
 		return QueuePriority{}, ErrNotFound
 	}
 	return InTenant(ctx, s.db, tenant, func(tx *sql.Tx) (QueuePriority, error) {
-		if err := checkRoutingTenant(ctx, tx); err != nil {
+		if err := checkPolicyActor(ctx, tx, actor); err != nil {
 			return QueuePriority{}, err
 		}
 		return readPriority(ctx, tx, tenant, queue)
@@ -131,7 +144,8 @@ func readPriority(ctx context.Context, tx *sql.Tx, tenant, queue string) (QueueP
 	return out, pending.Err()
 }
 
-func (s *Store) ChangePriority(ctx context.Context, tenant, queue string, in PriorityChange) (QueuePriority, error) {
+func (s *Store) ChangePriority(ctx context.Context, actor CampaignActor, queue string, in PriorityChange) (QueuePriority, error) {
+	tenant := actor.Tenant
 	if !uuidPattern.MatchString(queue) {
 		return QueuePriority{}, ErrNotFound
 	}
@@ -145,7 +159,7 @@ func (s *Store) ChangePriority(ctx context.Context, tenant, queue string, in Pri
 	}
 	return InTenant(ctx, s.db, tenant, func(tx *sql.Tx) (QueuePriority, error) {
 		var empty QueuePriority
-		if err := checkRoutingTenant(ctx, tx); err != nil {
+		if err := checkPolicyActor(ctx, tx, actor); err != nil {
 			return empty, err
 		}
 		var rev int64

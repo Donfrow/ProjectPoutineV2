@@ -157,6 +157,13 @@ func TestPrivateServicePaths(t *testing.T) {
 	f := fakeTenantService{t: t, tenant: "acme", role: "admin"}
 	const shared = "acme.portal.localhost:28445"
 	f.execute(portalRequest(shared, "/api/admin/campaigns", ""), 200)
+	rehearsals := "/api/admin/workflows/" + testTenant + "/rehearsals"
+	f.execute(portalRequest(shared, "/api/admin/rehearsals", ""), 200)
+	f.execute(portalRequest(shared, rehearsals, "{}"), 200)
+	f.execute(portalRequest(shared, rehearsals+"/"+testTenant, ""), 200)
+	f.execute(portalRequest(shared, rehearsals+"/"+testTenant+"/prompt", ""), 200)
+	f.execute(portalRequest(shared, rehearsals+"/"+testTenant+"/advance", "{}"), 200)
+	f.execute(portalRequest(shared, rehearsals+"/"+testTenant+"/advance", ""), 403)
 	f.execute(portalRequest(shared, "/api/admin/priority/"+testTenant, ""), 200)
 	for _, path := range []string{"campaigns/intake", "campaigns/save", "campaigns/remove", "priority/" + testTenant} {
 		f.execute(portalRequest(shared, "/api/admin/"+path, "{}"), 200)
@@ -172,6 +179,7 @@ func TestPrivateServicePaths(t *testing.T) {
 	f.role = "agent"
 	f.execute(portalRequest(shared, "/api/admin/jobs", ""), 403)
 	f.execute(portalRequest(shared, "/api/agent/position", "{}"), 200)
+	f.execute(portalRequest(shared, rehearsals, "{}"), 403)
 	for _, role := range []string{"agent", "supervisor"} {
 		f.role = role
 		f.execute(portalRequest(shared, "/api/"+role+"/updates/ticket", "{}"), 200)

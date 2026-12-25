@@ -160,6 +160,46 @@ async function renderTenants(root, ui, selectedID) {
     };
     if (enabled) form.append(make("button", "Save changes"));
     container.append(top, form);
+    if (data.operatorServices && ui.can("owner") && t.active && !t.archived) {
+      const panel = make("section", undefined, "panel stack");
+      const details = make("div", undefined, "stack");
+      const refresh = button("Check services", () => load({action:"inspect"}));
+      panel.append(make("h3", "Service recovery"), hint("Checks and changes are recorded in system activity."), refresh, details);
+      container.append(panel);
+      async function load(payload) {
+        if (!panel.isConnected || refresh.disabled) return;
+        refresh.disabled = true;
+        details.replaceChildren(hint("Checking access and current status…"));
+        try {
+          const current = await ui.api(endpoint + "/" + t.id + "/services", payload);
+          if (!panel.isConnected) return;
+          details.replaceChildren(make("h4", "Wrap-up jobs"), hint(current.waiting + " waiting or processing · " + current.failed + " failed"));
+          if (current.failed > current.jobs.length) details.append(hint("Showing the oldest 50 failures."));
+          for (const j of current.jobs) {
+            const row = make("div", undefined, "actions");
+            const retry = button("Retry job", () => load({action:"retry",target:j.id,expected:j.revision}));
+            retry.disabled = !Number.isSafeInteger(j.revision) || j.revision < 1;
+            row.append(make("span", j.id + " · " + j.attempts + " attempts · " + j.reason), retry);
+            details.append(row);
+          }
+          details.append(make("h4", "Interaction log permissions"), hint("Choose an Admin by account ID. Only active Admins can receive access."));
+          if (current.admins.length > 100) details.append(hint("Showing 100 accounts with existing grants first."));
+          for (const a of current.admins.slice(0,100)) {
+            const row = make("div", undefined, "actions");
+            const change = button(a.allowed ? "Revoke access" : "Grant access", () =>
+              load({action:a.allowed ? "revoke" : "grant",target:a.id}));
+            change.disabled = !a.active && !a.allowed;
+            row.append(make("span", a.id), change);
+            details.append(row);
+          }
+        } catch (error) {
+          details.replaceChildren(hint("Check services again before attempting another change."));
+          throw error;
+        } finally {
+          refresh.disabled = false;
+        }
+      }
+    }
     if (editable && data.lifecycleEnabled) {
       const lifecycle = make("section", undefined, "panel stack");
       lifecycle.append(make("h3", "Tenant status"), hint(t.archived

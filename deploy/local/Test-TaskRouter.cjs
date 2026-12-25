@@ -63,14 +63,20 @@ try {
       fs.readFileSync(path.join(root,"internal/voice/callback_service.sql"),"utf8")+"\nCOMMIT;");
     sql("postgres","ALTER DATABASE poutine_v2 RENAME TO "+db+";");
   }
+  if(!withCore && !withHistory)
+    sql(db,"SET client_min_messages=warning; "+fs.readFileSync(path.join(__dirname,"Campaigns.sql"),"utf8"));
   const binaries = builds.map(([name])=>name);
   if (withCore) {
-    const grants = ["CoreServices","InteractionLog","Schedules","WorkerPool","MediaLibrary","Updates","Campaigns"]
+    // Exercise the real tenant setup table without the unrelated switch views.
+    const setup=fs.readFileSync(path.join(__dirname,"tenant-admin.sql"),"utf8").split("DO $$")[0];
+    if(!setup.includes("ALTER TABLE v2_tenantadmin.setup FORCE ROW LEVEL SECURITY")) throw Error("Check tenant admin fixture");
+    sql(db,setup+"\nCOMMIT;");
+    const grants = ["CoreServices","InteractionLog","Schedules","WorkerPool","MediaLibrary","Updates","Campaigns","OperatorServices","WorkflowResources"]
       .map(name=>fs.readFileSync(path.join(__dirname,name+".sql"),"utf8")).join("\n");
     sql(db,"SET client_min_messages=warning; CREATE ROLE v2_ops_reporting LOGIN NOINHERIT; "+
       "ALTER ROLE v2_ops_supervisor LOGIN NOINHERIT; ALTER ROLE v2_routing NOINHERIT; "+
       "CREATE ROLE v2_event_relay NOLOGIN; CREATE ROLE v2_event_projector NOLOGIN; SET ROLE v2_schema_owner;\n"+
-      ["history/schema","operations/history_grants"].map(name=>fs.readFileSync(path.join(root,"internal",name+".sql"),"utf8")).join("\n")+
+      ["history/schema","operations/history_grants","identity/system_accounts","identity/console"].map(name=>fs.readFileSync(path.join(root,"internal",name+".sql"),"utf8")).join("\n")+
       "\nRESET ROLE;\n"+grants+"\n"+grants);
   }
   if (withHistory) {

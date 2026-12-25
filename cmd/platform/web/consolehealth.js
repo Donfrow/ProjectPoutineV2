@@ -22,8 +22,18 @@ function mountTenantHealth(panel, ui, tenant) {
   const events = {
     started:"Process started", ready:"Ready", unready:"Readiness lost", stopped:"Stopped", stale:"Heartbeat expired",
     requested:"Restart requested", draining:"Draining requests", restarting:"Waiting for a new process",
-    recovered:"New process ready", cancelled:"Restart cancelled", unconfirmed:"Recovery unconfirmed"
+    recovered:"New process ready", cancelled:"Restart cancelled", unconfirmed:"Recovery unconfirmed",
+    terminating:"Waiting for the selected process to end", terminated:"Selected process ended"
   };
+  const terminationEvents = {requested:"Termination requested", draining:"Draining before termination",
+    cancelled:"Termination cancelled", unconfirmed:"Termination unconfirmed"};
+  const describe = e => {
+    const state = e.status || e.kind;
+    return (e.operation === "terminate" && Object.hasOwn(terminationEvents, state) && terminationEvents[state]) ||
+      (Object.hasOwn(events, state) ? events[state] : "Check application history");
+  };
+  const controllable = new Set(["report-exports", "reporting", "admin-history", "queue-position", "live-supervision",
+    "workflow-preview", "queue-insights", "delivery-health", "worker-health"]);
   const reasons = {maintenance:"Maintenance", diagnostics:"Diagnostics", recovery:"Recovery"};
   const date = new Intl.DateTimeFormat(undefined, {dateStyle:"medium", timeStyle:"medium"});
   const when = time => Number.isFinite(Date.parse(time)) ? date.format(new Date(time)) : "Unknown";
@@ -34,7 +44,8 @@ function mountTenantHealth(panel, ui, tenant) {
     ["Unknown", s => s.status === "unknown"], ["Disabled", s => s.status === "disabled"]
   ];
   let snapshot, selected, filter = 0, epoch = 0, poll, expiry, sampled, disposed = false, loading = false;
-  let pending, rendered = "", instances = [], historyKey, heartbeatExpiry, denied = false;
+  const pending = new Map(), updates = new Map();
+  let rendered = "", instances = [], historyKey, heartbeatExpiry, denied = false;
   const current = () => !disposed && !denied && panel.isConnected && !document.hidden;
   const heading = make("div", null, "page-heading"), title = make("div"), actions = make("div", null, "actions");
   const checked = hint("Checking services…"), eligibility = hint(), counts = make("div", null, "health-counts");
@@ -103,7 +114,10 @@ function mountTenantHealth(panel, ui, tenant) {
   }
 
   function expiredGateway() {
-    return snapshot.services.find(s => s.id === "platform-tenant")?.instances.some(p => !p.stopped && lifetime(p) <= 0);
+    const gateways = snapshot.services.find(s => s.id === "platform-tenant")?.instances.filter(p => !p.stopped);
+    return !gateways?.length || gateways.some(p => !p.ready || p.controlV2 !== true || lifetime(p) <= 0 ||
+      !Array.isArray(p.profiles) || !p.profiles.includes(selected) ||
+      JSON.stringify(p.profiles) !== JSON.stringify(gateways[0].profiles));
   }
 
   // A report can expire before the next poll. Keep the filters and service
@@ -126,14 +140,20 @@ function mountTenantHealth(panel, ui, tenant) {
       facts.append(make("dt",key),make("dd",value ?? "Unknown"));
     }
     const blocked = hint();
-    const review = button("Review restart", () => {
-      if (review.disabled || !permitted()) return;
-      close();
-      form.hidden = false;
-      reason.focus();
-    }, "secondary health-review");
+    let operation, cancellable;
+    const review = button("Review restart", () => open("restart"), "secondary health-review");
+    const terminate = button("Review termination", () => open("terminate"), "secondary health-terminate");
+    const withdraw = button("Cancel request", () => {
+      const entry = cancellation();
+      if (loading || !entry || entry.requestId !== cancellable || withdraw.disabled) return;
+      void load({action:"cancel-" + entry.operation, service:selected, requestId:entry.requestId, reason:entry.reason,
+        podUid:pod.podUid, bootId:pod.bootId, impact:"all-tenants"});
+    }, "secondary health-withdraw");
+    const controls = make("div", null, "actions");
+    controls.append(review, terminate, withdraw);
     const form = make("form", null, "health-confirm");
-    const reason = make("select"), reasonLabel = make("label", "Restart reason");
+    const prompt = make("strong"), warning = hint();
+    const reason = make("select"), reasonLabel = make("label", "Reason");
     reason.required = true;
     reason.add(new Option("Choose a reason", ""));
     for (const [value, name] of Object.entries(reasons)) reason.add(new Option(name, value));
@@ -141,47 +161,80 @@ function mountTenantHealth(panel, ui, tenant) {
     const confirm = make("input"), agreement = make("label", null, "queue-option");
     confirm.type = "checkbox";
     confirm.required = true;
-    agreement.append(confirm, "I understand this can affect report downloads for all tenants.");
+    agreement.append(confirm, "I understand this may interrupt service for all tenants.");
     const submit = make("button", "Restart shared instance");
     submit.type = "submit";
-    const cancel = button("Cancel", () => { close(); review.focus(); });
+    const cancel = button("Back", () => {
+      const previous = operation === "terminate" ? terminate : review;
+      close();
+      previous.focus();
+    });
     const buttons = make("div", null, "actions");
     buttons.append(submit, cancel);
-    form.append(make("strong", "Restart " + pod.podName + " for all tenants?"),
-      hint("The instance will stop taking new requests while it drains. A restart may interrupt downloads."),
-      reasonLabel, agreement, buttons);
-    card.append(top, last, facts, blocked, review, form);
+    form.append(prompt, warning, reasonLabel, agreement, buttons);
+    card.append(top, last, facts, blocked, controls, form);
     replicas.append(card);
 
+    function open(action) {
+      if (!permitted(action)) return;
+      close();
+      operation = action;
+      const ending = action === "terminate";
+      prompt.textContent = (ending ? "Terminate " : "Restart ") + pod.podName + " for all tenants?";
+      warning.textContent = ending ?
+        "Only this process will end. It must finish active requests first. Kubernetes can immediately start a replacement. Check the new process before relying on this instance." :
+        "This instance will stop taking new requests while it drains. Kubernetes will restart it. Check for a new ready process in application history.";
+      submit.textContent = ending ? "Terminate shared instance" : "Restart shared instance";
+      form.hidden = false;
+      reason.focus();
+    }
     function close() {
       form.hidden = true;
       confirm.checked = false;
       reason.value = "";
       submit.disabled = true;
+      operation = null;
     }
-    function permitted() {
-      if (!current() || !snapshot || !card.isConnected || inspector.hidden || !ui.can("owner") || !globalThis.crypto?.randomUUID ||
-          !snapshot.active || snapshot.archived || pending || selected !== "report-exports" || expiredGateway() || performance.now() - sampled >= 10000 ||
-          !uuid.test(pod.bootId) || !uuid.test(pod.podUid)) return false;
+    function target() {
+      if (!current() || !snapshot || !card.isConnected || inspector.hidden || !ui.can("owner") ||
+          !controllable.has(selected) || pod.service !== selected || performance.now() - sampled >= 10000 ||
+          !uuid.test(pod.bootId) || !uuid.test(pod.podUid)) return;
+      return snapshot.services.find(s => s.id === selected)?.instances.find(p =>
+        p.service === selected && p.podUid === pod.podUid && p.bootId === pod.bootId &&
+        p.supervised && p.controlV2 === true && lifetime(p) > 0);
+    }
+    function permitted(action) {
+      const p = target();
+      if (!p?.ready || !globalThis.crypto?.randomUUID || !snapshot.active || snapshot.archived ||
+          pending.has(selected) || expiredGateway()) return false;
+      if (!(action === "restart" && p.canRestart === true || action === "terminate" && p.canTerminate === true)) return false;
       const service = snapshot.services.find(s => s.id === selected);
-      const fresh = p => p.service === selected && p.ready && lifetime(p) > 0;
-      return service?.scope === "shared" && service.instances.some(p => p.podUid === pod.podUid &&
-        p.bootId === pod.bootId && p.supervised && p.canRestart === true && fresh(p)) &&
-        service.instances.some(p => p.podUid !== pod.podUid && p.podName !== pod.podName && uuid.test(p.podUid) && fresh(p));
+      return service.scope === "shared" && !(snapshot.pending || []).some(e => e.service === selected) &&
+        service.instances.some(peer => peer.service === selected && peer.ready && peer.controlV2 === true &&
+        lifetime(peer) > 0 && peer.podUid !== pod.podUid && peer.podName !== pod.podName && uuid.test(peer.podUid));
+    }
+    function cancellation() {
+      // A draining target has already withdrawn readiness. Its owner can
+      // still withdraw the command until the final shutdown grant commits.
+      if (!target()) return;
+      return [...(snapshot.pending || []), snapshot.receipt].find(e =>
+        e?.canCancel === true && ["requested","draining"].includes(e.status) &&
+        ["restart","terminate"].includes(e.operation) && e.service === selected &&
+        e.podUid === pod.podUid && e.bootId === pod.bootId && uuid.test(e.requestId) && Object.hasOwn(reasons,e.reason));
     }
     function validate() {
-      submit.disabled = form.hidden || loading || !confirm.checked || !Object.hasOwn(reasons, reason.value) || !permitted();
+      submit.disabled = form.hidden || loading || !confirm.checked || !Object.hasOwn(reasons, reason.value) || !permitted(operation);
+      const entry = cancellation();
+      withdraw.disabled = loading || !entry || cancellable !== entry.requestId;
     }
     confirm.onchange = reason.onchange = validate;
     form.onsubmit = event => {
       event.preventDefault();
       validate();
       if (submit.disabled || loading) return;
-      pending = crypto.randomUUID();
-      const command = {action:"restart", service:selected, podUid:pod.podUid, bootId:pod.bootId,
-        requestId:pending, reason:reason.value, impact:"all-tenants"};
+      const command = {action:operation, service:selected, podUid:pod.podUid, bootId:pod.bootId,
+        requestId:crypto.randomUUID(), reason:reason.value, impact:"all-tenants"};
       close();
-      message.textContent = "Requesting a shared restart…";
       void load(command);
     };
     close();
@@ -190,13 +243,19 @@ function mountTenantHealth(panel, ui, tenant) {
       status.textContent = next.stopped ? "Stopped" : stale ? "Stale" : next.ready ? "Ready" : "Not ready";
       status.dataset.state = stale ? "stale" : next.ready ? "ready" : "unavailable";
       last.textContent = "Last check-in " + when(next.lastSeen);
-      review.disabled = !permitted();
-      review.hidden = !ui.can("owner");
-      blocked.textContent = review.hidden ? "Only a full administrator can request a restart." :
+      const entry = cancellation();
+      cancellable = entry?.requestId;
+      withdraw.hidden = !entry;
+      if (entry) withdraw.textContent = entry.operation === "terminate" ? "Cancel termination" : "Cancel restart";
+      review.disabled = !permitted("restart");
+      terminate.disabled = !permitted("terminate");
+      review.hidden = terminate.hidden = !ui.can("owner") || !controllable.has(selected) || !!entry;
+      blocked.textContent = !ui.can("owner") ? "Only a full administrator can manage an instance." :
+        entry ? "Request " + entry.requestId + " can be cancelled until shutdown is granted." :
         !globalThis.crypto?.randomUUID ? "Open System Admin over HTTPS in a supported browser." :
-        review.disabled ? pending ? "Check the pending restart in application history." :
+        review.disabled && terminate.disabled ? pending.has(selected) ? "Check the pending request in application history." :
           next.blocked || "A fresh, eligible shared instance and a ready peer are required." : "";
-      if (review.disabled) close();
+      if (operation && !permitted(operation)) close();
       validate();
     }};
   }
@@ -212,6 +271,8 @@ function mountTenantHealth(panel, ui, tenant) {
     const visible = services.filter(categories[filter][1]);
     const service = visible.find(s => s.id === selected) || visible.find(trouble) || visible[0];
     selected = service?.id;
+    const update = updates.get(selected) || "";
+    if (message.textContent !== update) message.textContent = update;
     for (const [id, row] of rows) if (!services.some(s => s.id === id)) { row.remove(); rows.delete(id); }
     for (const item of services) {
       if (!rows.has(item.id)) {
@@ -252,7 +313,7 @@ function mountTenantHealth(panel, ui, tenant) {
       historyTitle.textContent = "Application history (" + entries.length + ")";
       timeline.replaceChildren(...entries.map(e => {
         const event = make("li", null, "health-event");
-        event.append(make("strong", events[e.kind]), hint(when(e.at)));
+        event.append(make("strong", describe(e)), hint(when(e.at)));
         if (e.actor || e.reason) event.append(hint([e.actor, reasons[e.reason]].filter(Boolean).join(" · ")));
         if (e.podUid) event.append(hint("Pod " + e.podUid));
         if (e.bootId) event.append(hint("Boot " + e.bootId));
@@ -284,8 +345,15 @@ function mountTenantHealth(panel, ui, tenant) {
     const matches = () => current() && generation === epoch;
     loading = refresh.disabled = true;
     clearTimeout(poll);
-    if (command) show();
-    else for (const item of instances) item.validate();
+    if (command) {
+      // A draining instance leaves the Ready filter. Keep the submitted
+      // service visible for cancellation and progress checks.
+      filter = 0;
+      pending.set(command.service, command.requestId);
+      updates.set(command.service, command.action.startsWith("cancel-") ? "Requesting cancellation…" :
+        command.action === "terminate" ? "Requesting shared instance termination…" : "Requesting a shared restart…");
+      show();
+    } else for (const item of instances) item.validate();
     try {
       const result = await ui.api(path, command || {action:"inspect"});
       if (!matches()) return;
@@ -294,12 +362,16 @@ function mountTenantHealth(panel, ui, tenant) {
       snapshot = result;
       sampled = start;
       accountState(result);
-      const receipt = [result.receipt, ...result.events].find(e => pending && e?.requestId === pending);
-      if (receipt) {
-        const status = receipt.status || receipt.kind;
-        message.textContent = (events[status] || "Check application history") + " · Request " + pending;
-        if (["cancelled","recovered","unconfirmed"].includes(status)) pending = null;
-      } else if (pending) message.textContent = "No restart receipt yet. Check application history. Request " + pending;
+      for (const [id, request] of pending) {
+        const receipt = [result.receipt, ...(result.pending || []), ...result.events].find(e =>
+          e?.requestId === request && e.service === id);
+        if (receipt) {
+          updates.set(id, describe(receipt) + " · Request " + request);
+          if (["cancelled","recovered","terminated","unconfirmed"].includes(receipt.status || receipt.kind)) pending.delete(id);
+        } else {
+          updates.set(id, "No receipt yet. Check application history. Request " + request);
+        }
+      }
       checked.textContent = "Checked " + when(result.observedAt) + " · Refreshes automatically";
       const opening = toggle.hidden;
       toggle.hidden = counts.hidden = false;
@@ -318,15 +390,21 @@ function mountTenantHealth(panel, ui, tenant) {
       if ([401,403].includes(error.status)) {
         denied = refresh.disabled = true;
         message.textContent = "";
-        pending = null;
+        pending.clear();
+        updates.clear();
         checked.textContent = "Service access has changed. Sign in again to check your role.";
         return;
       }
       if (command) {
+        const action = command.action.startsWith("cancel-") ? "Cancellation" :
+          command.action === "terminate" ? "Termination" : "Restart";
         if ([400,404,409,422].includes(error.status)) {
-          pending = null;
-          message.textContent = "Restart refused. Refresh to check access, readiness and the current process.";
-        } else message.textContent = "Restart outcome unknown. Check application history. Request " + pending;
+          if (!command.action.startsWith("cancel-")) pending.delete(command.service);
+          updates.set(command.service, action + " refused. Refresh to check access, readiness and the current process.");
+        } else {
+          updates.set(command.service, action + " outcome unknown. Check application history. Request " + command.requestId);
+        }
+        message.textContent = updates.get(command.service);
       }
     } finally {
       if (matches()) {

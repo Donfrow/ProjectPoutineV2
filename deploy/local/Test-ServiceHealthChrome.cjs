@@ -27,6 +27,7 @@ async function until(read, stage) {
 async function main() {
   let host, child, socket, stale=false, delayed=false, inspected=0, revoked=false, release;
   const commands=[];
+  const receipts=new Map();
   const server=http.createServer(async (req,res) => {
     if (req.headers.host!==host || req.method==="POST" && req.headers.origin!=="http://"+host) return res.writeHead(403).end();
     const send=(out,code=200,type="application/json")=>{
@@ -63,21 +64,32 @@ async function main() {
       const now=new Date(), service="report-exports";
       const instances=[0,1].map(i=>({
         service, podName:"report-exports-abcdefgh-"+i, podUid:id(11+i), bootId:id(21+i), pid:321+i,
-        ready:!(stale && i===1), stale:stale && i===1, supervised:true, canRestart:role==="owner" && tenant.active && !stale,
+        ready:!(stale && i===1), stale:stale && i===1, supervised:true, controlV2:true,
+        canRestart:role==="owner" && tenant.active && !stale,canTerminate:role==="owner" && tenant.active && !stale,
         startedAt:new Date(+now-60000),lastSeen:stale && i===1?new Date(+now-30000):now
       }));
       const events=[
         {kind:"started",service,at:now,podUid:id(11),bootId:id(21),actor:tenant.slug,raw:"sensitive fixture"},
         {kind:"invalid",service,at:now,actor:"sensitive fixture"}
       ];
-      let receipt;
-      if (data.action==="restart") {
+      let receipt=receipts.get(tenant.id);
+      if (data.action==="restart" || data.action==="terminate") {
         commands.push({role,tenantId:tenant.id,...data});
-        receipt={requestId:data.requestId,status:"requested",at:now,service,podUid:data.podUid};
+        receipt={requestId:data.requestId,status:"requested",at:now,service,podUid:data.podUid,bootId:data.bootId,
+          operation:data.action,reason:data.reason,canCancel:true};
+        receipts.set(tenant.id,receipt);
+      } else if (receipt?.canCancel && data.action==="cancel-"+receipt.operation && data.requestId===receipt.requestId) {
+        commands.push({role,tenantId:tenant.id,...data});
+        receipt.status="cancelled";
+        receipt.canCancel=false;
       } else if (data.action!=="inspect") return send({},422);
       if (delayed && tenant.active) await new Promise(resolve=>{release=resolve});
       send({tenantId:tenant.id,active:tenant.active,quality:true,channels:["voice"],observedAt:now,events,receipt,
+        pending:receipt?.canCancel ? [receipt] : [],
         services:[
+          {id:"platform-tenant",name:"Tenant gateway",scope:"shared",status:"ready",summary:"Database ready.",
+           instances:[{service:"platform-tenant",podName:"platform-tenant-gateway",podUid:id(30),bootId:id(31),pid:100,
+             startedAt:now,lastSeen:now,ready:true,controlV2:true,profiles:[service]}]},
           {id:"workflow",name:"Workflow validator",scope:"shared",status:"unknown",summary:"No report.",instances:[]},
           {id:service,name:"Report exports",scope:"shared",status:stale?"degraded":"ready",summary:"Shared downloads.",instances}
         ]});
@@ -200,6 +212,25 @@ async function main() {
           const {requestId,...sent}=commands[0];
           assert.match(requestId,/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/);
           assert.deepEqual(sent,{role,tenantId:id(1),action:"restart",reason:"maintenance",service:"report-exports",podUid:id(11),bootId:id(21),impact:"all-tenants"});
+          await activate(".health-withdraw");
+          await wait("document.querySelector('.health-message').innerText.includes('Restart cancelled')");
+          assert.deepEqual(commands[1],{...commands[0],action:"cancel-restart"});
+          await activate(".health-terminate");
+          assert.ok(await read("document.querySelector('.health-confirm').innerText.includes('Kubernetes can immediately start a replacement')"));
+          assert.ok(await read(submit+".disabled"));
+          await key("ArrowDown",40);
+          await tab();
+          await key(" ",32);
+          await tab();
+          assert.ok(await read("document.activeElement==="+submit));
+          await fit(width);
+          await enter();
+          await wait("document.querySelector('.health-message').innerText.includes('Termination requested')");
+          assert.notEqual(commands[2].requestId,requestId);
+          assert.deepEqual(commands[2],{...commands[0],action:"terminate",requestId:commands[2].requestId});
+          await activate(".health-withdraw");
+          await wait("document.querySelector('.health-message').innerText.includes('Termination cancelled')");
+          assert.deepEqual(commands[3],{...commands[2],action:"cancel-terminate"});
           delayed=true;
           await activate("#health-refresh");
           await until(()=>release,"in-flight response");
@@ -213,10 +244,10 @@ async function main() {
           await pause(200);
           const second=await read("document.querySelector('#service-health').innerText");
           assert.ok(second.includes("Suspended") && second.includes("test1"));
-          assert.ok(!second.includes("test0") && !second.includes(requestId));
+          assert.ok(!second.includes("test0") && !second.includes(requestId) && !second.includes(commands[2].requestId));
           assert.ok(await read("document.querySelector('.health-review').disabled"));
         } else {
-          assert.ok(await read("[...document.querySelectorAll('.health-review')].every(b=>b.hidden && b.disabled)"));
+          assert.ok(await read("[...document.querySelectorAll('.health-review,.health-terminate,.health-withdraw')].every(b=>b.hidden && b.disabled)"));
           revoked=true;
           await activate("#health-refresh");
           await wait("document.querySelector('#service-health').innerText.includes('Service access has changed')");
@@ -229,7 +260,7 @@ async function main() {
       assert.ok(await read("!document.querySelector('#service-health') && !sessionStorage.length"));
       console.log("Passed",role,width+"px");
     }
-    assert.equal(commands.length,1);
+    assert.equal(commands.length,4);
     await send("Browser.close");
   } finally {
     release?.();

@@ -46,13 +46,15 @@ const uid = n => "abcdef01-0000-4000-a000-"+String(n).padStart(12,"0");
 const stamp = "2026-12-25T16:00:00Z";
 const instance = n => ({
   service:"report-exports",podUid:uid(n),bootId:uid(n+2),podName:"exports-"+n,pid:42,ready:true,
-  supervised:true,canRestart:true,stale:false,lastSeen:stamp,startedAt:stamp
+  supervised:true,controlV2:true,canRestart:true,canTerminate:true,stale:false,lastSeen:stamp,startedAt:stamp
 });
 const view = () => ({
   tenantId:"a",active:true,archived:false,quality:false,channels:["chat"],observedAt:stamp,workClear:true,
   services:[
     {id:"report-exports",name:"Report exports",scope:"shared",summary:"Shared reports.",status:"ready",instances:[instance(1),instance(2)]},
-    {id:"platform-tenant",name:"Tenant gateway",scope:"shared",summary:"Stale gateway.",status:"stale",instances:[]},
+    {id:"platform-tenant",name:"Tenant gateway",scope:"shared",summary:"Gateway.",status:"ready",
+      instances:[{...instance(4),service:"platform-tenant",profiles:["report-exports"]}]},
+    {id:"workflow",name:"Validator",scope:"shared",summary:"Stale validator.",status:"stale",instances:[]},
     {id:"reporting",name:"Reporting",scope:"embedded",summary:"Embedded.",status:"unknown",instances:[]},
     {id:"interaction-log",name:"Log",scope:"disabled",summary:"Off.",status:"disabled",instances:[]}
   ],
@@ -113,16 +115,18 @@ test("OPC-6 tenant directory gates service reads, reports unknown, disabled and 
   assert.deepEqual(p.calls,[{action:"inspect"}]);
   assert.match(p.get("service-health").text,/Quality disabled · Channels chat/);
   p.get("Needs attention (1)").onclick();
-  assert.equal(p.get("platform-tenant").hidden,false);
+  assert.equal(p.get("workflow").hidden,false);
   assert.equal(p.get("report-exports").hidden,true);
   assert.ok(p.get("Unknown (1)") && p.get("Disabled (1)"));
-  p.get("All services (4)").onclick();
+  p.get("All services (5)").onclick();
   p.show();
   assert.match(p.get("health-instance").text,/Process ID 42/);
   assert.ok(p.get("health-event").text.includes(uid(1)));
   assert.doesNotMatch(p.get("health-event").text,/private/);
   assert.equal(p.get("Review restart").hidden,true);
   assert.equal(p.get("Review restart").disabled,true);
+  assert.equal(p.get("Review termination").hidden,true);
+  assert.equal(p.get("Review termination").disabled,true);
 });
 
 function openForm(p) {
@@ -157,11 +161,104 @@ test("shared restart requires confirmation and binds the exact pod and boot once
   assert.match(p.root.text,/New process ready/);
 });
 
+test("OPC-6 termination binds the selected boot, resets restart consent and permits targeted cancellation during drain",async()=>{
+  const p=await setup();
+  const {reason,ack,form,send,submit}=openForm(p);
+  reason.value="maintenance";
+  ack.checked=true;
+  ack.onchange();
+  assert.equal(submit.disabled,false);
+  p.get("Review termination").onclick();
+  assert.ok(!form.hidden && submit.disabled && !ack.checked && !reason.value);
+  assert.match(form.text,/Kubernetes can immediately start a replacement/);
+  assert.equal(submit.textContent,"Terminate shared instance");
+  const cmd={action:"terminate",service:"report-exports",requestId:uid(9),podUid:uid(1),bootId:uid(3),
+    reason:"diagnostics",impact:"all-tenants"};
+  const receipt={...cmd,operation:"terminate",status:"draining",canCancel:true};
+  const draining=()=>{
+    const v=view();
+    Object.assign(v.services[0].instances[0],{ready:false,canRestart:false,canTerminate:false});
+    v.services[0].status="degraded";
+    v.pending=[receipt];
+    v.receipt={service:"reporting",requestId:uid(10),status:"requested"};
+    return v;
+  };
+  p.respond=draining;
+  reason.value="diagnostics";
+  ack.checked=true;
+  ack.onchange();
+  send();send();await turn();
+  assert.deepEqual(p.calls[1],cmd);
+  assert.match(p.root.text,/Draining before termination/);
+  const cancel=p.get("Cancel termination");
+  assert.equal(cancel.disabled,false);
+  p.respond=()=>({...view(),receipt:{...receipt,status:"cancelled",canCancel:false}});
+  cancel.onclick();cancel.onclick();await turn();
+  assert.equal(p.calls.length,3);
+  assert.deepEqual(p.calls[2],{...cmd,action:"cancel-terminate"});
+  assert.match(p.root.text,/Termination cancelled/);
+  assert.ok(cancel.disabled && cancel.hidden);
+  cancel.onclick();await turn();
+  assert.equal(p.calls.length,3);
+});
+
+test("cancellation gates exact request identity, state, access, freshness and receipt",async()=>{
+  const good={service:"report-exports",requestId:uid(9),podUid:uid(1),bootId:uid(3),reason:"recovery",
+    operation:"restart",status:"requested",canCancel:true};
+  for(const change of [{canCancel:false},{operation:"stop"},{service:"reporting"},{status:"restarting"},
+    {podUid:uid(4)},{bootId:uid(5)},{reason:"unsafe"},{requestId:"malformed"}]) {
+    const p=await setup();
+    p.show();
+    p.respond=()=>({...view(),pending:[{...good,...change}]});
+    await p.tick(6000);
+    const cancel=p.get("secondary health-withdraw");
+    assert.ok(cancel.hidden && cancel.disabled);
+    cancel.onclick();
+    assert.ok(p.calls.every(c=>c.action==="inspect"));
+  }
+  for(const role of ["auditor","owner"]){
+    const p=await setup(role);
+    p.show();
+    p.respond=()=>({...view(),pending:[good]});
+    await p.tick(6000);
+    const cancel=p.get("secondary health-withdraw");
+    assert.equal(cancel.disabled,role==="auditor");
+    p.ms=11000;
+    cancel.onclick();
+    assert.ok(p.calls.every(c=>c.action==="inspect"));
+  }
+});
+
+test("the nine supervised services have separate restart and termination permissions",async()=>{
+  for(const id of ["report-exports","reporting","admin-history","queue-position","live-supervision",
+    "workflow-preview","queue-insights","delivery-health","worker-health","directory","worker-pool"]) {
+    const p=await setup();
+    p.respond=()=>{
+      const v=view();
+      v.services=v.services.slice(0,2);
+      v.services[1].instances[0].profiles=[id];
+      v.services[0].id=id;
+      v.services[0].instances.forEach(row=>Object.assign(row,{service:id,canRestart:false}));
+      return v;
+    };
+    await p.tick(6000);
+    p.get("health-toggle").onclick();
+    const allowed=!["directory","worker-pool"].includes(id);
+    assert.equal(p.get("Review termination").disabled,!allowed,id);
+    assert.equal(p.get("Review restart").disabled,true,id);
+    p.get("Review termination").onclick();
+    assert.equal(p.get("health-confirm").hidden,!allowed,id);
+  }
+});
+
 test("restart refuses expired, inactive, disabled, stale, singleton or changed targets",async()=>{
   for(const mutate of [
     (v,rows)=>{rows.pop();},(v,rows)=>{rows[1].podUid=rows[0].podUid;},
     (v,rows)=>{rows[0].canRestart=false;rows[0].blocked="Wait for cooldown";},
     (v,rows)=>{rows[1].stale=true;},(v,rows)=>{rows[0].supervised=false;},
+    (v,rows)=>{delete rows[0].controlV2;},(v,rows)=>{rows[1].controlV2=false;},
+    v=>{v.services[1].instances=[];},v=>{v.services[1].instances[0].controlV2=false;},
+    v=>{v.services[1].instances[0].profiles=["reporting"];},
     (v)=>{v.active=false;},(v)=>{v.services[0].scope="embedded";}
   ]) {
     const p=await setup();
@@ -208,7 +305,7 @@ test("an expired gateway invalidates shared restart eligibility between refreshe
   p.respond=()=>{
     const v=view();
     Object.assign(v.services[1],{status:"ready",instances:[
-      {...instance(4),service:"platform-tenant",lastSeen:"2026-12-25T15:59:46Z"}
+      {...instance(4),service:"platform-tenant",profiles:["report-exports"],lastSeen:"2026-12-25T15:59:46Z"}
     ]});
     return v;
   };

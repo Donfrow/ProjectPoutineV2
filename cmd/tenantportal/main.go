@@ -27,6 +27,7 @@ import (
 	"strings"
 	"time"
 
+	"projectpoutinev2/internal/reportwire"
 	"projectpoutinev2/internal/wirejson"
 )
 
@@ -130,6 +131,8 @@ func main() {
 type portal struct{ client *http.Client }
 
 type account struct {
+	TenantID   string `json:"tenantId"`
+	UserID     string `json:"userId"`
 	TenantSlug string `json:"tenantSlug"`
 	Role       string `json:"role"`
 }
@@ -171,6 +174,9 @@ func (p portal) send(ctx context.Context, method, path, query string, body io.Re
 	}
 	if byteRange != "" {
 		req.Header.Set("Range", byteRange)
+	}
+	if strings.HasPrefix(path, reportwire.Path) {
+		reportwire.Prepare(req)
 	}
 	client := *p.client
 	client.Jar = nil
@@ -281,6 +287,11 @@ func (p portal) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	path := r.URL.Path
 	read := r.Method == "GET"
+	export := strings.HasPrefix(path, reportwire.Path)
+	if export && !reportwire.ValidRequest(r) {
+		fail(w, 403)
+		return
+	}
 	// Browser invitations are generated relative to the workspace origin.
 	// Keep the fragment in the browser and the visitor cookie on the chat host.
 	if read && path == "/chat" && r.URL.RawQuery == "" {
@@ -392,13 +403,21 @@ func (p portal) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		fail(w, 403)
 		return
 	}
+	if role == "reporting" && !reportwire.MatchesViewer(r.Header, a.TenantID, a.UserID) {
+		fail(w, 401)
+		return
+	}
 	if session {
 		copyResult(w, check, bytes.NewReader(data))
 		return
 	}
 	var body io.Reader
 	if !read {
-		payload, ok := readBounded(r.Body, 2<<20)
+		limit := int64(2 << 20)
+		if export {
+			limit = 16 << 10
+		}
+		payload, ok := readBounded(r.Body, limit)
 		if !ok {
 			fail(w, 413)
 			return
@@ -411,6 +430,12 @@ func (p portal) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer res.Body.Close()
+	if export {
+		if !reportwire.CopyResponse(w, r.Method, res) {
+			fail(w, 502)
+		}
+		return
+	}
 	if logout && res.StatusCode < 300 {
 		http.SetCookie(w, &http.Cookie{Name: sessionCookie, Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: -1})
 	}

@@ -24,6 +24,7 @@ var coreRoles = map[string]string{
 	"admin-history":    "v2_core_history",
 	"live-supervision": "v2_ops_supervisor",
 	"reporting":        "v2_ops_reporting",
+	"queue-position":   "v2_routing",
 }
 
 const (
@@ -127,6 +128,9 @@ func newCoreGateway(selection, dir string, alerts, lifecycle bool) (*coreGateway
 // Start the timer before the first session check. Leave room for the browser's
 // four-second renewal and board deadlines or its ten-second default.
 func coreBudget(mode string) time.Duration {
+	if mode == "queue-position" {
+		return 2500 * time.Millisecond
+	}
 	if mode == "agent-presence" || mode == "live-supervision" {
 		return 3 * time.Second
 	}
@@ -141,7 +145,11 @@ func forwardCore(w http.ResponseWriter, r *http.Request, mode string, transport 
 	target := url.URL{Scheme: "https", Host: coreHost(mode) + ":8443", Path: r.URL.Path, RawQuery: r.URL.RawQuery}
 	out := (&http.Request{Method: r.Method, URL: &target, Header: make(http.Header)}).WithContext(r.Context())
 	if r.Method == http.MethodPost {
-		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, coreRequestLimit))
+		limitBytes := int64(coreRequestLimit)
+		if mode == "media-library" && r.URL.Path == "/api/admin/media-library/upload" {
+			limitBytes = 2 << 20
+		}
+		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limitBytes))
 		if err != nil {
 			var limit *http.MaxBytesError
 			if errors.As(err, &limit) {

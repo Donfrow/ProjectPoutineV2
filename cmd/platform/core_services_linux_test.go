@@ -181,7 +181,7 @@ func TestCoreServices(t *testing.T) {
 		_, err := owner.ExecContext(ctx, query, args...)
 		check(err)
 	}
-	modes := []string{"task-initiator", "agent-presence", "admin-history", "live-supervision", "reporting"}
+	modes := []string{"task-initiator", "agent-presence", "admin-history", "live-supervision", "reporting", "interaction-log", "queue-position", "schedule", "worker-pool", "media-library"}
 	dirs := coreTestPKI(t, modes)
 	gateway, err := newCoreGateway(strings.Join(modes, ","), dirs["platform-tenant"], false, false)
 	check(err)
@@ -270,7 +270,9 @@ func TestCoreServices(t *testing.T) {
 	service := func(name string) string { return "https://" + coreHost(name) + ":8443" }
 	for _, mode := range modes {
 		for path, owner := range map[string]string{
-			"session": "", "agent": "", "admin": "", "reporting/exports": "", "supervisor/media": "",
+			"session": "", "agent": "", "admin": "", "reporting/exports": "", "supervisor/media": "", "admin/services": "",
+			"admin/schedules": "schedule", "admin/jobs": "worker-pool", "admin/media-library": "media-library",
+			"admin/interaction-log/id": "interaction-log", "agent/position": "queue-position",
 			"admin/history": "admin-history", "supervisor": "live-supervision", "reporting": "reporting",
 			"admin/intake/id": "task-initiator", "admin/interactions": "task-initiator",
 			"agent/availability": "agent-presence", "agent/presence": "agent-presence",
@@ -279,7 +281,7 @@ func TestCoreServices(t *testing.T) {
 				continue
 			}
 			payload := ""
-			if path == "admin/interactions" || owner == "agent-presence" {
+			if path == "admin/interactions" || owner == "agent-presence" || owner == "queue-position" {
 				payload = "{}"
 			}
 			res, err := direct.Do(coreQARequest(service(mode), admin, path, payload))
@@ -379,10 +381,10 @@ func TestCoreServices(t *testing.T) {
 	// ready via independently verified TLS before releasing the held row.
 	replica := probes.Clone()
 	replica.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
-		return (&net.Dialer{}).DialContext(ctx, network, "127.0.0.1:18448")
+		return (&net.Dialer{}).DialContext(ctx, network, "127.0.0.1:18499")
 	}
 	defer replica.CloseIdleConnections()
-	stopReplica := launchCore(t, "task-initiator", "127.0.0.1:18448", dirs["task-initiator"], &http.Client{Transport: replica, Timeout: time.Second})
+	stopReplica := launchCore(t, "task-initiator", "127.0.0.1:18499", dirs["task-initiator"], &http.Client{Transport: replica, Timeout: time.Second})
 	execSQL("DROP TRIGGER hold_handoff ON v2_routing.outbox")
 	execSQL("UPDATE v2_routing.intake_outbox SET dispatch_after=clock_timestamp() WHERE id=$1", first.ID)
 	until := time.Now().Add(5 * time.Second)
@@ -432,6 +434,11 @@ func TestCoreServices(t *testing.T) {
 	if len(rows.Events) != 0 {
 		t.Fatal("history crossed tenant boundary")
 	}
+	fixture := coreFixture{admin: admin, foreign: foreign, member: member, tenant: primary, other: other, task: first.ID, queue: q.ID, db: owner, call: call}
+	testInteractionLog(t, fixture)
+	testSchedule(t, fixture)
+	testWorkerPool(t, fixture)
+	testMediaLibrary(t, fixture)
 	// Exercise revalidation at the private boundary with an otherwise valid
 	// cookie, even when the gateway's earlier lookup would have succeeded.
 	recheck := func(want int) {
@@ -509,6 +516,19 @@ func TestCoreServices(t *testing.T) {
 	renew := fmt.Sprintf(`{"generation":"%s"}`, available.Presence.Generation)
 	call(member, "agent/presence", renew, 200, nil)
 	call(login("core-first", "agent"), "agent/presence", renew, 409, nil)
+	positionBody := fmt.Sprintf(`{"taskId":"%s"}`, first.ID)
+	var position struct {
+		Position int
+		Wait     *struct{ Available bool }
+	}
+	call(member, "agent/position", positionBody, 200, &position)
+	if position.Position != 1 || position.Wait == nil || position.Wait.Available {
+		t.Fatalf("wrong position or invented estimate %#v", position)
+	}
+	call(admin, "agent/position", positionBody, 403, nil)
+	execSQL("DELETE FROM v2_routing.queue_members WHERE tenant_id=$1 AND agent_id=$2", primary, agent.ID)
+	call(member, "agent/position", positionBody, 404, nil)
+	call(admin, "admin/members", fmt.Sprintf(`{"queueId":"%s","agentId":"%s"}`, q.ID, agent.ID), 200, nil)
 	var board operations.SupervisorSnapshot
 	call(boss, "supervisor", "", 200, &board)
 	if len(board.Agents) != 1 || !board.Agents[0].Available || len(board.Queues) != 1 || board.Queues[0].Pending != 1 {
@@ -541,6 +561,10 @@ func TestCoreServices(t *testing.T) {
 	checkProbe("task-initiator", "/readyz", 503)
 	execSQL("GRANT INSERT(revision) ON v2_routing.outbox TO v2_routing")
 	checkProbe("task-initiator", "/readyz", 200)
+	execSQL("GRANT SELECT ON v2_history.events TO v2_worker_pool")
+	checkProbe("worker-pool", "/readyz", 503)
+	execSQL("REVOKE SELECT ON v2_history.events FROM v2_worker_pool")
+	checkProbe("worker-pool", "/readyz", 200)
 	execSQL("DROP POLICY tenant_scope ON v2_routing.interactions")
 	checkProbe("live-supervision", "/readyz", 503)
 	execSQL(`CREATE POLICY tenant_scope ON v2_routing.interactions
@@ -579,6 +603,11 @@ func TestCoreServices(t *testing.T) {
 		{"reporting", analyst, report, "", 10 * time.Second},
 		{"live-supervision", boss, "supervisor", "", 4 * time.Second},
 		{"agent-presence", member, "agent/presence", renew, 4 * time.Second},
+		{"queue-position", member, "agent/position", positionBody, 3 * time.Second},
+		{"interaction-log", admin, "admin/interaction-log/" + first.ID, "", 10 * time.Second},
+		{"schedule", admin, "admin/schedules", "", 10 * time.Second},
+		{"worker-pool", admin, "admin/jobs", "", 10 * time.Second},
+		{"media-library", admin, "admin/media-library", "", 10 * time.Second},
 	} {
 		stop[target.mode](syscall.SIGTERM)
 		since := time.Now()

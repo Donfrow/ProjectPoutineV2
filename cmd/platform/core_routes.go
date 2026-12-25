@@ -12,7 +12,9 @@ import (
 	"projectpoutinev2/internal/routing"
 )
 
-// The tenant gateway registers the complete catalogue. Each private server
+type coreBinder func(mode, pattern, role string, handler signedHandler)
+
+// The tenant gateway registers the selected catalogue. Each private server
 // registers only its own operations. Both use the same authorization checks.
 func (app *application) coreRoutes(mux *http.ServeMux, only string) {
 	bind := func(mode, pattern, role string, handler signedHandler) {
@@ -20,6 +22,9 @@ func (app *application) coreRoutes(mux *http.ServeMux, only string) {
 			return
 		}
 		remote := app.core.uses(mode)
+		if _, privateOnly := privateServices[mode]; privateOnly && only == "" && !remote {
+			return
+		}
 		if remote {
 			handler = func(w http.ResponseWriter, r *http.Request, _ identity.Session) {
 				forwardCore(w, r, mode, app.core.transport)
@@ -58,6 +63,26 @@ func (app *application) coreRoutes(mux *http.ServeMux, only string) {
 			authorized(w, r.WithContext(ctx))
 		})
 	}
+	if only == "" {
+		mux.HandleFunc("GET /api/admin/services", app.authorized("admin", func(w http.ResponseWriter, _ *http.Request, _ identity.Session) {
+			enabled := make(map[string]bool)
+			for mode := range privateServices {
+				if app.core.uses(mode) {
+					enabled[mode] = true
+				}
+			}
+			write(w, http.StatusOK, enabled)
+		}))
+	}
+	for _, svc := range privateServices {
+		svc.routes(app, bind)
+	}
+	type positionInput struct {
+		TaskID string `json:"taskId"`
+	}
+	bind("queue-position", "POST /api/agent/position", "agent", jsonMutation(http.StatusOK, func(r *http.Request, s identity.Session, input positionInput) (any, error) {
+		return app.router.AgentPosition(r.Context(), s.TenantID, s.UserID, input.TaskID, sha256.Sum256([]byte(tokenFrom(r))))
+	}))
 	bind("admin-history", "GET /api/admin/history", "admin", app.adminHistory)
 	type intakeInput struct {
 		QueueID    string `json:"queueId"`

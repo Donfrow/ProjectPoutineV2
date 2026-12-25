@@ -33,6 +33,27 @@ const (
 
 var errCoreDB = errors.New("core database unavailable or permissions invalid")
 
+// These services have no embedded store on the tenant process. Their migrations
+// define the only writes that each non-owner login may perform.
+type privateService struct {
+	role, check string
+	routes      func(*application, coreBinder)
+	run         func(context.Context, *sql.DB)
+}
+
+var privateServices = map[string]privateService{
+	"interaction-log": {"v2_interaction_log", interactionLogCheck, (*application).interactionLogRoutes, runInteractionLog},
+	"schedule":        {"v2_schedule", scheduleCheck, (*application).scheduleRoutes, nil},
+	"worker-pool":     {"v2_worker_pool", workerPoolCheck, (*application).workerPoolRoutes, runWorkerPool},
+	"media-library":   {"v2_media_library", mediaLibraryCheck, (*application).mediaLibraryRoutes, nil},
+}
+
+func init() {
+	for mode, service := range privateServices {
+		coreRoles[mode] = service.role
+	}
+}
+
 // TOP-2. A core process has no tenant platform, connector or operator setup.
 func coreRuntimeEnv(mode string, env []string) bool {
 	if coreRoles[mode] == "" {
@@ -70,7 +91,7 @@ func coreDBConfig(dsn, role string) (*pgx.ConnConfig, error) {
 	}
 	cfg.ConnectTimeout = 2 * time.Second
 	cfg.RuntimeParams = map[string]string{"synchronous_commit": "on", "statement_timeout": "7000", "lock_timeout": "2000", "application_name": "core-" + role}
-	if role != "v2_routing" {
+	if role == coreSessionRole || role == "v2_core_history" || role == "v2_ops_supervisor" || role == "v2_ops_reporting" {
 		cfg.RuntimeParams["default_transaction_read_only"] = "on"
 	}
 	return cfg, nil
@@ -80,6 +101,15 @@ func coreDBConfig(dsn, role string) (*pgx.ConnConfig, error) {
 // readiness probe. Missing scope policies must not look like an empty board.
 // Only these compiled values are interpolated into the catalog query.
 var coreReads = map[string]string{
+	"queue-position": `
+ ('v2_identity.users','users_read','tenant_id id role active'),
+ ('v2_routing.interactions','tenant_scope','tenant_id id queue_id assigned_agent_id revision state callback_source_id work_kind enqueued_at external_id voice_call_id voice_deadline offer_expires_at'),
+ ('v2_routing.agent_state','tenant_scope','tenant_id agent_id available'),
+ ('v2_routing.queue_members','tenant_scope','tenant_id queue_id agent_id'),
+ ('v2_routing.outbox','tenant_scope','tenant_id interaction_id agent_id revision event_kind occurred_at'),
+ ('v2_voice.calls','tenant_scope','tenant_id id queue_id routed_queue_id deadline state interaction_id'),
+ ('v2_voice.voicemail_assets','tenant_scope','tenant_id interaction_id sealed expires_at'),
+ ('v2_voice.callback_requests','tenant_scope','tenant_id id queue_id call_id callback_task source_task binding booked_for booking_admitted_at booking_cancelled_at recipient_kind inbound_ended_at')`,
 	"session": `
  ('v2_identity.sessions','tenant_scope','tenant_id token_hash user_id expires_at'),
  ('v2_identity.users','core_session_user','tenant_id id role active')`,
@@ -119,11 +149,15 @@ var coreReads = map[string]string{
 }
 
 func corePermissionCheck(mode string) string {
-	query := `WITH required(rel,policy,fields) AS (VALUES ` + coreReads[mode] + `)
- SELECT current_user=$1::name AND current_user=session_user
+	const login = ` SELECT current_user=$1::name AND current_user=session_user
  AND current_setting('synchronous_commit')='on' AND current_setting('row_security')='on'
  AND r.rolcanlogin AND NOT (r.rolsuper OR r.rolinherit OR r.rolreplication OR r.rolcreatedb OR r.rolcreaterole OR r.rolbypassrls)
- AND NOT EXISTS (SELECT FROM pg_auth_members WHERE r.oid IN (member,roleid))
+ AND NOT EXISTS (SELECT FROM pg_auth_members WHERE r.oid IN (member,roleid))`
+	const source = ` FROM pg_roles r WHERE r.rolname=current_user`
+	if svc, ok := privateServices[mode]; ok {
+		return login + " AND (" + svc.check + ")" + source
+	}
+	query := `WITH required(rel,policy,fields) AS (VALUES ` + coreReads[mode] + `)` + login + `
  AND NOT EXISTS (
   SELECT FROM required q JOIN pg_class c ON c.oid=q.rel::regclass
   WHERE NOT has_schema_privilege(c.relnamespace,'USAGE')
@@ -139,7 +173,14 @@ func corePermissionCheck(mode string) string {
       SELECT FROM pg_policy p WHERE p.polrelid=c.oid AND p.polname='tenant_scope'
        AND p.polcmd IN ('*','r') AND (0=ANY(p.polroles) OR r.oid=ANY(p.polroles)) AND p.polpermissive))
  )`
-	if mode == "agent-presence" || mode == "task-initiator" {
+	if mode == "queue-position" {
+		query += ` AND current_setting('transaction_read_only')='on'
+		AND has_function_privilege('v2_identity.position_online(uuid,uuid,bytea)','EXECUTE')
+		AND has_function_privilege('v2_voice.position_due(uuid,uuid,bigint)','EXECUTE')
+		AND has_function_privilege('v2_identity.routing_session(uuid,boolean)','EXECUTE')
+		AND has_function_privilege('v2_routing.private_recipient(uuid,uuid,uuid)','EXECUTE')
+		AND has_table_privilege('v2_voice.bindings','SELECT')`
+	} else if mode == "agent-presence" || mode == "task-initiator" {
 		query += ` AND NOT EXISTS (
     SELECT FROM unnest(ARRAY['tenant_id','interaction_id','revision','event_kind','agent_id']) AS field
     WHERE NOT has_column_privilege('v2_routing.outbox',field,'INSERT'))
@@ -186,7 +227,7 @@ func corePermissionCheck(mode string) string {
 	case "live-supervision":
 		query += ` AND has_function_privilege('v2_operations.agent_online(uuid)','EXECUTE')`
 	}
-	return query + ` FROM pg_roles r WHERE r.rolname=current_user`
+	return query + source
 }
 
 type corePool struct {
@@ -277,6 +318,9 @@ func runCoreService(mode string) error {
 	if err != nil || sessions.Host != domain.Host || sessions.Port != domain.Port || sessions.Database != domain.Database {
 		return errCoreDB
 	}
+	if mode == "queue-position" {
+		domain.RuntimeParams["default_transaction_read_only"] = "on"
+	}
 	auth := newCorePool(sessions, "session", coreSessionPool)
 	defer auth.Close()
 	db := newCorePool(domain, mode, coreDomainPool)
@@ -294,9 +338,9 @@ func runCoreService(mode string) error {
 		return errCoreDB
 	}
 
-	app := &application{identity: identity.NewSessionReader(auth.DB)}
+	app := &application{identity: identity.NewSessionReader(auth.DB), coreDB: db.DB}
 	switch mode {
-	case "task-initiator", "agent-presence":
+	case "task-initiator", "agent-presence", "queue-position":
 		app.router = routing.NewSessionRouter(db.DB, nil)
 	case "admin-history":
 		app.routingDB = db.DB
@@ -326,9 +370,13 @@ func runCoreService(mode string) error {
 
 	// Start recovery only after credentials, grants and socket have been checked.
 	// Keep both pools open until the last recovery transaction has exited.
+	run := privateServices[mode].run
 	if mode == "task-initiator" {
+		run = func(ctx context.Context, _ *sql.DB) { app.router.RelayIntake(ctx) }
+	}
+	if run != nil {
 		joined := make(chan struct{})
-		go func() { defer close(joined); app.router.RelayIntake(ctx) }()
+		go func() { defer close(joined); run(ctx, db.DB) }()
 		defer func() { stop(); <-joined }()
 	}
 	done := make(chan error, 1)

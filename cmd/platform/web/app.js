@@ -216,6 +216,7 @@ function navigation(items) {
 }
 
 function welcome(moveFocus = false) {
+  if (typeof clearCoreTools === "function") clearCoreTools();
   stopBrowserRecovery();
   stopBrowserVoice();
   stopCallbackBrowser();
@@ -465,6 +466,8 @@ async function openSystem(account, moveFocus) {
 function adminSection(section, moveFocus = false) {
   clearSMSSigningKey();
   adminPage = section;
+  if (section === "history") void openCoreTools();
+  else clearCoreTools();
   for (const key of Object.keys(adminSections)) find("admin-" + key).hidden = key !== section;
   for (const button of find("navigation").children) {
     if (button.dataset.section === section) button.setAttribute("aria-current", "page");
@@ -1061,7 +1064,10 @@ bindForm("callback-alert-form", async data => {
 
 function refreshCurrentAdmin() {
   if (adminPage === "callbacks") return refreshCallbackPolicy();
-  if (adminPage === "history") return refreshHistory();
+  if (adminPage === "history") {
+    void openCoreTools();
+    return refreshHistory();
+  }
   if (adminPage === "workflows") return refreshWorkflows();
   if (adminPage === "operations") return refreshOperations();
   if (adminPage === "local-sms") return refreshSMS();

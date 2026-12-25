@@ -55,6 +55,7 @@ var (
 
 type application struct {
 	core             *coreGateway
+	coreDB           *sql.DB
 	systemAccounts   systemAccounts
 	system           bool
 	host             string
@@ -588,6 +589,11 @@ func (app *application) routes() http.Handler {
 	}
 	mux.HandleFunc("GET /assets/app.css", serveAsset("app.css", "text/css; charset=utf-8"))
 	mux.HandleFunc("GET /assets/app.js", serveAsset("app.js", "text/javascript; charset=utf-8"))
+	if !app.system {
+		mux.HandleFunc("GET /assets/core-tools.js", serveAsset("core-tools.js", "text/javascript; charset=utf-8"))
+		mux.HandleFunc("GET /assets/schedules.js", serveAsset("schedules.js", "text/javascript; charset=utf-8"))
+		mux.HandleFunc("GET /assets/media-library.js", serveAsset("media-library.js", "text/javascript; charset=utf-8"))
+	}
 	mux.HandleFunc("GET /assets/recording.js", serveAsset("recording.js", "text/javascript; charset=utf-8"))
 	if app.lifecycleEnabled {
 		app.lifecycleRoutes(mux)
@@ -917,12 +923,6 @@ func (app *application) tenantRoutes(mux *http.ServeMux) {
 		mux.HandleFunc("POST /api/agent/voice"+route, app.authorized("agent", app.transferAction(action)))
 	}
 	mux.HandleFunc("POST /api/agent/voice/hold", app.authorized("agent", app.holdAgent))
-	type positionInput struct {
-		TaskID string `json:"taskId"`
-	}
-	mux.HandleFunc("POST /api/agent/position", mutation(app, "agent", http.StatusOK, func(r *http.Request, s identity.Session, input positionInput) (any, error) {
-		return app.router.AgentPosition(r.Context(), s.TenantID, s.UserID, input.TaskID, sha256.Sum256([]byte(tokenFrom(r))))
-	}))
 	mux.HandleFunc("POST /api/agent/next", mutation(app, "agent", http.StatusOK, func(r *http.Request, s identity.Session, _ struct{}) (any, error) {
 		return app.router.Next(r.Context(), s.TenantID, s.UserID)
 	}))

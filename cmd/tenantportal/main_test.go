@@ -153,6 +153,22 @@ func TestIntakeAndPresenceAuthorization(t *testing.T) {
 	f.execute(portalRequest(shared, "/api/agent/presence", "{}"), 403)
 }
 
+func TestPrivateServicePaths(t *testing.T) {
+	f := fakeTenantService{t: t, tenant: "acme", role: "admin"}
+	const shared = "acme.portal.localhost:28445"
+	for _, path := range []string{"interaction-log/" + testTenant, "services", "schedules", "jobs", "media-library", "media-library/" + testTenant} {
+		f.execute(portalRequest(shared, "/api/admin/"+path, ""), 200)
+	}
+	for _, path := range []string{"schedules", "schedules/evaluate", "schedules/remove", "jobs/" + testTenant + "/retry", "media-library/upload", "media-library/assign", "media-library/remove"} {
+		f.execute(portalRequest(shared, "/api/admin/"+path, "{}"), 200)
+	}
+	f.execute(portalRequest(shared, "/api/admin/jobs/"+testTenant+"/retry", ""), 403)
+	f.execute(portalRequest(shared, "/api/admin/interaction-log/"+testTenant, "{}"), 403)
+	f.role = "agent"
+	f.execute(portalRequest(shared, "/api/admin/jobs", ""), 403)
+	f.execute(portalRequest(shared, "/api/agent/position", "{}"), 200)
+}
+
 func TestPortalAuthenticatedRoutes(t *testing.T) {
 	f := fakeTenantService{t: t, tenant: "acme", role: "agent"}
 	for _, role := range []string{"agent", "admin", "supervisor", "reporting", "quality"} {

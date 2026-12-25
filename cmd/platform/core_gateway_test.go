@@ -43,6 +43,11 @@ func TestCoreBusinessRoutes(t *testing.T) {
 		"admin-history":    {"GET /api/admin/history"},
 		"live-supervision": {"GET /api/supervisor"},
 		"reporting":        {"GET /api/reporting"},
+		"interaction-log":  {"GET /api/admin/interaction-log/id"},
+		"queue-position":   {"POST /api/agent/position"},
+		"schedule":         {"GET /api/admin/schedules", "POST /api/admin/schedules", "POST /api/admin/schedules/evaluate", "POST /api/admin/schedules/remove"},
+		"worker-pool":      {"GET /api/admin/jobs", "POST /api/admin/jobs/id/retry"},
+		"media-library":    {"GET /api/admin/media-library", "GET /api/admin/media-library/id", "POST /api/admin/media-library/upload", "POST /api/admin/media-library/assign", "POST /api/admin/media-library/remove"},
 	}
 	if len(coreRoles) != len(patterns) {
 		t.Fatal("unexpected profile count")
@@ -141,6 +146,30 @@ func TestCoreForwarding(t *testing.T) {
 }
 
 func TestCoreLimits(t *testing.T) {
+	for _, tc := range []struct {
+		mode, path string
+		size, want int
+	}{
+		{"media-library", "/api/admin/media-library/upload", 16385, 200},
+		{"media-library", "/api/admin/media-library/upload", 2<<20 + 1, 413},
+		{"media-library", "/api/admin/media-library/assign", 16385, 413},
+		{"schedule", "/api/admin/media-library/upload", 16385, 413},
+	} {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest("POST", tc.path, strings.NewReader(strings.Repeat("x", tc.size)))
+		forwardCore(w, r, tc.mode, coreTrip(func(req *http.Request) (*http.Response, error) {
+			if tc.want == 413 || req.ContentLength != int64(tc.size) {
+				t.Fatal("incorrect upload boundary")
+			}
+			return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader("{}"))}, nil
+		}))
+		if w.Code != tc.want {
+			t.Fatalf("%s returned %d", tc.path, w.Code)
+		}
+	}
+	if coreBudget("queue-position") >= 3*time.Second {
+		t.Fatal("position request exceeds workspace budget")
+	}
 	if coreBudget("agent-presence") >= 4*time.Second || coreBudget("live-supervision") >= 4*time.Second || coreBudget("reporting") >= 10*time.Second {
 		t.Fatal("gateway exceeds browser budget")
 	}

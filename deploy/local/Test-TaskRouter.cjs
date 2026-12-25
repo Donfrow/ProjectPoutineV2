@@ -65,7 +65,8 @@ try {
   }
   const binaries = builds.map(([name])=>name);
   if (withCore) {
-    const grants = fs.readFileSync(path.join(__dirname,"CoreServices.sql"),"utf8");
+    const grants = ["CoreServices","InteractionLog","Schedules","WorkerPool","MediaLibrary"]
+      .map(name=>fs.readFileSync(path.join(__dirname,name+".sql"),"utf8")).join("\n");
     sql(db,"SET client_min_messages=warning; CREATE ROLE v2_ops_reporting LOGIN NOINHERIT; "+
       "ALTER ROLE v2_ops_supervisor LOGIN NOINHERIT; ALTER ROLE v2_routing NOINHERIT; "+
       "CREATE ROLE v2_event_relay NOLOGIN; CREATE ROLE v2_event_projector NOLOGIN; SET ROLE v2_schema_owner;\n"+

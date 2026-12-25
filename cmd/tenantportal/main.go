@@ -310,7 +310,8 @@ func (p portal) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Write(data)
 		return
 	}
-	if read && (path == "/" || path == "/assets/app.css" || path == "/assets/app.js" || path == "/assets/recording.js") {
+	if read && (path == "/" || path == "/assets/app.css" || path == "/assets/app.js" || path == "/assets/recording.js" ||
+		path == "/assets/core-tools.js" || path == "/assets/schedules.js" || path == "/assets/media-library.js") {
 		if r.URL.RawQuery != "" {
 			fail(w, 403)
 			return

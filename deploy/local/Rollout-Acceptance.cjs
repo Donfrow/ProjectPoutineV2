@@ -76,7 +76,7 @@ function protect(raw,op){
 function backup(){
  const inventory=idle(),templates=original(),archive=sql(fingerprint);
  assert.match(archive,/^83\|[0-9a-f]{64}$/);
- const raw=kube(["exec","postgres-0","--","pg_dump","-Fc","-U","v2_bootstrap","poutine_v2"]);
+ const raw=kube(["exec","postgres-0","--","pg_dump","--exclude-table-data=v2_exports.slots","--exclude-table-data=v2_exports.snapshots","-Fc","-U","v2_bootstrap","poutine_v2"]);
  assert.equal(raw.subarray(0,5).toString(),"PGDMP");
  const encrypted=protect(raw,"Protect");
  fs.mkdirSync(dir,{recursive:true});
@@ -103,7 +103,7 @@ function rehearse(standalone=false){
  // A tenant image-only upgrade must read the already migrated catalog.
  // Keep the new snapshot in memory, never rerun the old migration.
  const b=standalone?{archive:sql(fingerprint)}:baseline();
- const raw=standalone?kube(["exec","postgres-0","--","pg_dump","-Fc","-U","v2_bootstrap","poutine_v2"],undefined,true):protect(read("before.dump.dpapi"),"Unprotect");
+ const raw=standalone?kube(["exec","postgres-0","--","pg_dump","--exclude-table-data=v2_exports.slots","--exclude-table-data=v2_exports.snapshots","-Fc","-U","v2_bootstrap","poutine_v2"],undefined,true):protect(read("before.dump.dpapi"),"Unprotect");
  if(!standalone)assert.equal(sha(raw),b.backup);
  else {
    assert.equal(sql(idleSQL),"0|0|0|4|0|0|0");

@@ -9,6 +9,7 @@ import (
 
 	"projectpoutinev2/internal/identity"
 	"projectpoutinev2/internal/operations"
+	"projectpoutinev2/internal/reportwire"
 	"projectpoutinev2/internal/routing"
 )
 
@@ -31,7 +32,7 @@ func (app *application) coreRoutes(mux *http.ServeMux, only string) {
 			}
 		}
 		authorized := app.authorized(role, handler)
-		if only == "" && !remote {
+		if only == "" && !remote && mode != "report-exports" {
 			mux.HandleFunc(pattern, authorized)
 			return
 		}
@@ -50,7 +51,7 @@ func (app *application) coreRoutes(mux *http.ServeMux, only string) {
 				writeError(w, identity.ErrSession)
 				return
 			}
-			if r.URL.EscapedPath() != r.URL.Path {
+			if r.URL.EscapedPath() != r.URL.Path || mode == "report-exports" && !reportwire.ValidRequest(r) {
 				writeError(w, routing.ErrNotFound)
 				return
 			}
@@ -82,6 +83,9 @@ func (app *application) coreRoutes(mux *http.ServeMux, only string) {
 	}
 	for _, svc := range privateServices {
 		svc.routes(app, bind)
+	}
+	if only == "" || only == "report-exports" {
+		app.reportRoutes(bind, only != "")
 	}
 	if only == "task-initiator" || app.core.uses("task-initiator") {
 		app.campaignRoutes(bind)

@@ -52,25 +52,10 @@ type workerList struct {
 	Truncated bool        `json:"truncated"`
 }
 
-func workerTx(ctx context.Context, db *sql.DB, tenant string, run func(*sql.Tx) error) error {
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if _, err = tx.ExecContext(ctx, "SELECT set_config('app.current_tenant',$1,true)", tenant); err != nil {
-		return err
-	}
-	if err = run(tx); err != nil {
-		return err
-	}
-	return tx.Commit()
-}
-
 func (app *application) workerPoolRoutes(bind coreBinder) {
 	bind("worker-pool", "GET /api/admin/jobs", "admin", func(w http.ResponseWriter, r *http.Request, s identity.Session) {
 		result := workerList{Jobs: []workerJob{}}
-		err := workerTx(r.Context(), app.coreDB, s.TenantID, func(tx *sql.Tx) error {
+		err := tenantTx(r.Context(), app.coreDB, s.TenantID, func(tx *sql.Tx) error {
 			rows, err := tx.QueryContext(r.Context(), "SELECT * FROM v2_worker.inspect()")
 			if err != nil {
 				return err
@@ -108,7 +93,7 @@ func (app *application) workerPoolRoutes(bind coreBinder) {
 			return
 		}
 		var revision int64
-		err := workerTx(r.Context(), app.coreDB, s.TenantID, func(tx *sql.Tx) error {
+		err := tenantTx(r.Context(), app.coreDB, s.TenantID, func(tx *sql.Tx) error {
 			return tx.QueryRowContext(r.Context(), "SELECT v2_worker.retry($1,$2,$3)", id, input.Revision, s.UserID).Scan(&revision)
 		})
 		switch {
@@ -133,7 +118,7 @@ func pollWorkerTenant(ctx context.Context, db *sql.DB, tenant string) error {
 	intake, stop := context.WithTimeout(ctx, 15*time.Second)
 	defer stop()
 	var batch []workerClaim
-	err := workerTx(intake, db, tenant, func(tx *sql.Tx) error {
+	err := tenantTx(intake, db, tenant, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(intake, "SELECT v2_worker.stage()"); err != nil {
 			return err
 		}
@@ -172,7 +157,7 @@ func deliverWrapup(parent context.Context, db *sql.DB, tenant string, item worke
 	defer cancel()
 	attemptCtx, stop := context.WithTimeout(ctx, 5*time.Second)
 	var accepted bool
-	err := workerTx(attemptCtx, db, tenant, func(tx *sql.Tx) error {
+	err := tenantTx(attemptCtx, db, tenant, func(tx *sql.Tx) error {
 		return tx.QueryRowContext(attemptCtx, "SELECT v2_worker.receive($1,$2)", item.id, item.attempt).Scan(&accepted)
 	})
 	stop()
@@ -183,7 +168,7 @@ func deliverWrapup(parent context.Context, db *sql.DB, tenant string, item worke
 		return
 	} // stale owner
 	var settled bool
-	err = workerTx(ctx, db, tenant, func(tx *sql.Tx) error {
+	err = tenantTx(ctx, db, tenant, func(tx *sql.Tx) error {
 		return tx.QueryRowContext(ctx, "SELECT v2_worker.settle($1,$2,$3)", item.id, item.attempt, outcome).Scan(&settled)
 	})
 	if err != nil && parent.Err() == nil {

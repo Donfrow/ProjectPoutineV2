@@ -157,7 +157,7 @@ func coreQAResponse(t *testing.T, client *http.Client, req *http.Request, code i
 	return resp.Header
 }
 
-// TOP-2/5/6, INT-4/5, ACD-7/9. Five actual server processes, a real HTTPS
+// TOP-2/5/6, INT-4/5, ACD-7/9. Independent server processes, a real HTTPS
 // tenant gateway and PostgreSQL, all inside one disposable network namespace.
 func TestCoreServices(t *testing.T) {
 	password := os.Getenv("V2_TASKROUTER_QA")
@@ -182,7 +182,10 @@ func TestCoreServices(t *testing.T) {
 		_, err := owner.ExecContext(ctx, query, args...)
 		check(err)
 	}
-	modes := []string{"task-initiator", "agent-presence", "admin-history", "live-supervision", "reporting", "interaction-log", "queue-position", "schedule", "worker-pool", "media-library"}
+	modes := []string{"task-initiator", "agent-presence", "admin-history", "live-supervision", "reporting", "interaction-log", "queue-position", "schedule", "worker-pool", "media-library", "report-exports"}
+	if len(modes) != len(coreRoles) {
+		t.Fatal("missing private profile in integration test")
+	}
 	dirs := coreTestPKI(t, modes)
 	gateway, err := newCoreGateway(strings.Join(modes, ","), dirs["platform-tenant"], false, false)
 	check(err)
@@ -272,7 +275,8 @@ func TestCoreServices(t *testing.T) {
 	service := func(name string) string { return "https://" + coreHost(name) + ":8443" }
 	for _, mode := range modes {
 		for path, owner := range map[string]string{
-			"session": "", "agent": "", "admin": "", "reporting/exports": "", "supervisor/media": "", "admin/services": "",
+			"session": "", "agent": "", "admin": "", "supervisor/media": "", "admin/services": "",
+			"reporting/exports": "report-exports", "reporting/exports/ABCDEFGHIJKLMNOPQRSTUVWXYZ": "report-exports",
 			"admin/schedules": "schedule", "admin/jobs": "worker-pool", "admin/media-library": "media-library",
 			"admin/interaction-log/id": "interaction-log", "agent/position": "queue-position",
 			"admin/history": "admin-history", "supervisor": "live-supervision", "reporting": "reporting",
@@ -284,7 +288,7 @@ func TestCoreServices(t *testing.T) {
 				continue
 			}
 			payload := ""
-			if path == "admin/interactions" || owner == "agent-presence" || owner == "queue-position" {
+			if path == "admin/interactions" || path == "reporting/exports" || owner == "agent-presence" || owner == "queue-position" {
 				payload = "{}"
 			}
 			res, err := direct.Do(coreQARequest(service(mode), admin, path, payload))
@@ -494,6 +498,10 @@ func TestCoreServices(t *testing.T) {
 		return "reporting?from=" + start.Format(time.RFC3339Nano) + "&to=" + end.Format(time.RFC3339Nano)
 	}
 	report := when(enqueue, enqueue.Add(time.Hour))
+	viewer := coreQARequest(app.origin, analyst, report, "")
+	viewer.Header.Set("X-Report-Tenant", primary)
+	viewer.Header.Set("X-Report-User", agent.ID)
+	coreQAResponse(t, client, viewer, 401, nil)
 	var counts operations.Report
 	call(analyst, when(enqueue.Add(-time.Hour), enqueue), "", 200, &counts)
 	if counts.Entered != 0 {
@@ -516,6 +524,16 @@ func TestCoreServices(t *testing.T) {
 	call(analyst, report+"&to=invalid", "", 422, nil)
 	call(admin, report, "", 403, nil)
 	t.Log("INV-3, EVT-3 scoped readers, redacted history and report cohorts passed")
+
+	testExportStorage(t, owner)
+	_, err = auth.CreateStaff(ctx, primary, account("peer"), "reporting")
+	check(err)
+	_, err = auth.CreateStaff(ctx, other, account("reporting"), "reporting")
+	check(err)
+	testExportReplicas(t, fixture, app, dirs, day, analyst, login("core-first", "reporting"),
+		login("core-first", "peer"), login("core-second", "reporting"), func() {
+			stop["report-exports"](syscall.SIGKILL)
+		}, func() { stop["report-exports"] = start("report-exports") }, lost)
 
 	const acquire = `{"available":true}`
 	var available routing.AgentSnapshot
@@ -579,6 +597,14 @@ func TestCoreServices(t *testing.T) {
 	checkProbe("worker-pool", "/readyz", 503)
 	execSQL("REVOKE SELECT ON v2_history.events FROM v2_worker_pool")
 	checkProbe("worker-pool", "/readyz", 200)
+	execSQL("GRANT SELECT ON v2_exports.snapshots TO v2_report_export")
+	checkProbe("report-exports", "/readyz", 503)
+	execSQL("REVOKE SELECT ON v2_exports.snapshots FROM v2_report_export")
+	checkProbe("report-exports", "/readyz", 200)
+	execSQL("REVOKE EXECUTE ON FUNCTION v2_exports.claim(bytea,uuid,bytea) FROM v2_report_export")
+	checkProbe("report-exports", "/readyz", 503)
+	execSQL("GRANT EXECUTE ON FUNCTION v2_exports.claim(bytea,uuid,bytea) TO v2_report_export")
+	checkProbe("report-exports", "/readyz", 200)
 	execSQL("DROP POLICY tenant_scope ON v2_routing.interactions")
 	checkProbe("live-supervision", "/readyz", 503)
 	execSQL(`CREATE POLICY tenant_scope ON v2_routing.interactions
@@ -602,12 +628,13 @@ func TestCoreServices(t *testing.T) {
 	check(err)
 	partial.transport.DialContext = gateway.transport.DialContext
 	defer partial.transport.CloseIdleConnections()
-	rolling := &application{identity: auth, router: app.router, routingDB: db, core: partial}
+	rolling := &application{identity: auth, router: app.router, routingDB: db, core: partial, operations: app.operations}
 	restored := httptest.NewUnstartedServer(rolling.routes())
 	rolling.host = restored.Listener.Addr().String()
 	rolling.origin = "https://" + rolling.host
 	restored.StartTLS()
 	defer restored.Close()
+	testExportRollback(t, restored, analyst, day)
 	for _, target := range []struct {
 		mode, cookie, path, body string
 		budget                   time.Duration

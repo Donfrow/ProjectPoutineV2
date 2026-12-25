@@ -149,6 +149,11 @@ var coreReads = map[string]string{
  ('v2_history.review_facts','scoped_reviews','tenant_id task_id leg_id segment_id evaluator_id card_id revision recorded_at submitted_at score'),
  ('v2_routing.interactions','tenant_scope','tenant_id id queue_id work_kind'),
  ('v2_routing.queues','tenant_scope','tenant_id id name')`,
+	"report-exports": `
+ ('v2_history.events','export_history_read','tenant_id interaction_id revision kind occurred_at received_at'),
+ ('v2_history.review_facts','export_reviews','tenant_id task_id leg_id segment_id evaluator_id card_id revision recorded_at submitted_at score'),
+ ('v2_routing.interactions','tenant_scope','tenant_id id queue_id work_kind'),
+ ('v2_routing.queues','tenant_scope','tenant_id id name')`,
 }
 
 func corePermissionCheck(mode string) string {
@@ -234,8 +239,27 @@ func corePermissionCheck(mode string) string {
    AND has_table_privilege('v2_routing.agent_state','INSERT')`
 	case "live-supervision":
 		query += ` AND has_function_privilege('v2_operations.agent_online(uuid)','EXECUTE')`
+	case "report-exports":
+		// The report is read in a read-only transaction. Only the snapshot
+		// routines may mutate state, with no direct access to those tables.
+		query += " AND (" + exportCheck + ")"
 	}
 	return query + source
+}
+
+func tenantTx(ctx context.Context, db *sql.DB, tenant string, run func(*sql.Tx) error) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.ExecContext(ctx, "SELECT set_config('app.current_tenant',$1,true)", tenant); err != nil {
+		return err
+	}
+	if err = run(tx); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 type corePool struct {
@@ -306,6 +330,10 @@ func coreGuard(mode string, api http.Handler, ready func(context.Context) bool) 
 			writeError(w, errCoreDB)
 			return
 		}
+		if mode == "report-exports" && exportRedirect(r) {
+			writeError(w, routing.ErrNotFound)
+			return
+		}
 		api.ServeHTTP(w, r)
 	})
 }
@@ -354,7 +382,7 @@ func runCoreService(mode string) error {
 		app.routingDB = db.DB
 	case "live-supervision":
 		app.operations = operations.New(nil, db.DB, nil)
-	case "reporting":
+	case "reporting", "report-exports":
 		app.operations = operations.New(nil, nil, db.DB)
 	}
 	mux := http.NewServeMux()
@@ -381,6 +409,8 @@ func runCoreService(mode string) error {
 	run := privateServices[mode].run
 	if mode == "task-initiator" {
 		run = func(ctx context.Context, _ *sql.DB) { app.router.RelayIntake(ctx) }
+	} else if mode == "report-exports" {
+		run = runReportExports
 	}
 	if run != nil {
 		joined := make(chan struct{})

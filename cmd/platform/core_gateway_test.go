@@ -9,6 +9,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"projectpoutinev2/internal/operations"
+	"projectpoutinev2/internal/reportwire"
 )
 
 // TOP-2, INV-1. No opt-in means the original tenant handler remains authoritative.
@@ -43,6 +46,7 @@ func TestCoreBusinessRoutes(t *testing.T) {
 		"admin-history":    {"GET /api/admin/history"},
 		"live-supervision": {"GET /api/supervisor"},
 		"reporting":        {"GET /api/reporting"},
+		"report-exports":   {"POST /api/reporting/exports", "GET /api/reporting/exports/ABCDEFGHIJKLMNOPQRSTUVWXYZ"},
 		"interaction-log":  {"GET /api/admin/interaction-log/id"},
 		"queue-position":   {"POST /api/agent/position"},
 		"schedule":         {"GET /api/admin/schedules", "POST /api/admin/schedules", "POST /api/admin/schedules/evaluate", "POST /api/admin/schedules/remove"},
@@ -74,6 +78,7 @@ func TestCoreBusinessRoutes(t *testing.T) {
 						t.Errorf("HEAD %s returned %d", path, denied.Code)
 					}
 				} else {
+					req.Header.Set("Content-Type", "application/json")
 					req.Header.Add("Origin", "https://tenant")
 					req.Header.Add("Origin", "https://other")
 					denied := httptest.NewRecorder()
@@ -96,6 +101,60 @@ func TestCoreBusinessRoutes(t *testing.T) {
 }
 
 type coreTrip func(*http.Request) (*http.Response, error)
+
+func TestCoreExportBoundary(t *testing.T) {
+	const id = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+	const claim = reportwire.Path + "/" + id
+	const ticket = `{"id":"` + id + `"}`
+	from, to, err := operations.CivilRange("2026-11-01", "2026-11-02", "America/New_York")
+	if err != nil {
+		t.Fatal(err)
+	}
+	report := operations.Report{Version: "3.44.1", From: from, To: to, Zone: "America/New_York", AsOf: to,
+		Queues: []operations.QueueReport{{Name: "=Risk, Sales"}}, Daily: []operations.DayReport{{Date: "2026-11-01"}}}
+	data, err := report.DailyCSV(report.Zone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		mode, path, body string
+		status, want     int
+	}{
+		{"report-exports", reportwire.Path, ticket, 201, 201},
+		{"report-exports", reportwire.Path, "{}", 201, 503},
+		{"report-exports", claim, string(data), 200, 200},
+		{"report-exports", claim, "invalid", 200, 503},
+		{"report-exports", claim + "?other=1", string(data), 200, 403},
+		{"report-exports", claim, `{"error":"expired"}`, 404, 404},
+		{"reporting", "/api/reporting", string(data), 200, 503},
+	} {
+		method := "GET"
+		if tc.path == reportwire.Path {
+			method = "POST"
+		}
+		req := httptest.NewRequest(method, tc.path, nil)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Cookie", sessionCookie+"=abc")
+		w := httptest.NewRecorder()
+		calls := 0
+		forwardCore(w, req, tc.mode, coreTrip(func(out *http.Request) (*http.Response, error) {
+			calls++
+			if tc.mode == "report-exports" && (out.Body == nil || out.GetBody != nil || out.Header.Get("Cookie") != sessionCookie+"=abc" || out.URL.Host != coreHost(tc.mode)+":8443") {
+				t.Fatal("wrong host, cookie or replayable request")
+			}
+			h := http.Header{"Content-Type": {"application/json"}, "Cache-Control": {"no-store"}, "Set-Cookie": {"secret=1"}}
+			if tc.status == 200 {
+				h.Set("Content-Type", reportwire.ContentType)
+				h.Set("Content-Disposition", reportwire.Disposition)
+				h.Set("Cache-Control", "private, no-store")
+			}
+			return &http.Response{StatusCode: tc.status, Header: h, Body: io.NopCloser(strings.NewReader(tc.body))}, nil
+		}))
+		if w.Code != tc.want || calls > 1 || (tc.want == 403) != (calls == 0) || w.Header().Get("Set-Cookie") != "" || tc.want == tc.status && w.Body.String() != tc.body {
+			t.Errorf("%s status %d, got %d want %d, attempts %d", tc.mode, tc.status, w.Code, tc.want, calls)
+		}
+	}
+}
 
 func (f coreTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 

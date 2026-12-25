@@ -35,7 +35,7 @@ function inventory(){
  return hash(rows.sort().join("\n"));
 }
 function backup(){
- const raw=run("kubectl",[...scope,"exec","postgres-0","--","pg_dump","-Fc","-U","v2_bootstrap","poutine_v2"]);
+ const raw=run("kubectl",[...scope,"exec","postgres-0","--","pg_dump","--exclude-table-data=v2_exports.slots","--exclude-table-data=v2_exports.snapshots","-Fc","-U","v2_bootstrap","poutine_v2"]);
  assert.equal(raw.subarray(0,5).toString(),"PGDMP");
  const protect=(input,op)=>run("powershell.exe",["-NoProfile","-Command","Add-Type -AssemblyName System.Security; $b=New-Object System.IO.MemoryStream; [Console]::OpenStandardInput().CopyTo($b); $p=[Security.Cryptography.ProtectedData]::"+op+"($b.ToArray(),$null,'CurrentUser'); if(!$p){exit 1}; [Console]::OpenStandardOutput().Write($p,0,$p.Length)"],input);
  const encrypted=protect(raw,"Protect");

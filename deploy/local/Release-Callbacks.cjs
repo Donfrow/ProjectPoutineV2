@@ -41,7 +41,7 @@ assert.equal(current.spec.strategy.type,"Recreate");
 const inv=idle();
 if(mode==="backup"){
  const before=ready(prior,pin);
- const raw=run("kubectl",[...scope,"exec","postgres-0","--","pg_dump","-Fc","-U","v2_bootstrap","poutine_v2"]);
+ const raw=run("kubectl",[...scope,"exec","postgres-0","--","pg_dump","--exclude-table-data=v2_exports.slots","--exclude-table-data=v2_exports.snapshots","-Fc","-U","v2_bootstrap","poutine_v2"]);
  assert.equal(raw.subarray(0,5).toString(),"PGDMP");
  put("before.dump.dpapi",protect(raw,"Protect"));
  assert.equal(hash(protect(fs.readFileSync(file("before.dump.dpapi")),"Unprotect")),hash(raw));

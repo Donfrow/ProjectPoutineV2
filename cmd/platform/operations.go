@@ -10,7 +10,6 @@ import (
 
 func (app *application) operationsRoutes(mux *http.ServeMux) {
 	app.monitorRoutes(mux)
-	app.reportRoutes(mux)
 	mux.HandleFunc("GET /api/admin/operations", app.authorized("admin", func(w http.ResponseWriter, r *http.Request, s identity.Session) {
 		ctx := r.Context()
 		people, err := app.identity.Staff(ctx, s.TenantID)

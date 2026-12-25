@@ -19,7 +19,7 @@ async function main(){
   const roles = source("psql","-XqAt","-U","v2_bootstrap","-d","poutine_v2","-c",
     "SELECT oid,rolname FROM pg_roles WHERE rolname LIKE 'v2_%' ORDER BY oid").toString().trim().split(/\s+/);
   if (!roles.every(role=>/^\d+\|v2_[a-z0-9_]+$/.test(role))) throw Error("Unexpected role");
-  const dump = source("pg_dump","-U","v2_bootstrap","--no-owner","--no-comments","--exclude-table-data=v2_identity.sessions","poutine_v2");
+  const dump = source("pg_dump","--exclude-table-data=v2_exports.slots","--exclude-table-data=v2_exports.snapshots","-U","v2_bootstrap","--no-owner","--no-comments","--exclude-table-data=v2_identity.sessions","poutine_v2");
   docker(["run","--pull=never","--rm","-d","--name",id,"--memory=1g","--tmpfs","/var/lib/postgresql/data:rw,size=512m",
     "-e","POSTGRES_PASSWORD="+randomBytes(32).toString("hex"),"-e","POSTGRES_DB="+db,"-p","127.0.0.1:29343:29343","postgres:16","-c","listen_addresses="]);
   try {

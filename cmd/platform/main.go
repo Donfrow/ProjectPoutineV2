@@ -34,6 +34,7 @@ import (
 	"projectpoutinev2/internal/operations"
 	"projectpoutinev2/internal/quality"
 	"projectpoutinev2/internal/redismatch"
+	"projectpoutinev2/internal/reportwire"
 	"projectpoutinev2/internal/routing"
 	"projectpoutinev2/internal/sms"
 	"projectpoutinev2/internal/voice"
@@ -647,6 +648,10 @@ func (app *application) routes() http.Handler {
 			writeError(w, errAccess)
 			return
 		}
+		if exportRedirect(r) {
+			writeError(w, routing.ErrNotFound)
+			return
+		}
 		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 		defer cancel()
 		mux.ServeHTTP(w, r.WithContext(ctx))
@@ -822,6 +827,10 @@ func (app *application) authorized(role string, handle signedHandler) http.Handl
 		}
 		if role != "" && role != session.Role {
 			writeError(w, errAccess)
+			return
+		}
+		if role == "reporting" && !reportwire.MatchesViewer(r.Header, session.TenantID, session.UserID) {
+			writeError(w, identity.ErrSession)
 			return
 		}
 		if session.Role == "agent" {

@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"projectpoutinev2/internal/reportwire"
 )
 
 // TOP-2. Membership here selects the same single-purpose startup path in
@@ -24,6 +26,7 @@ var coreRoles = map[string]string{
 	"admin-history":    "v2_core_history",
 	"live-supervision": "v2_ops_supervisor",
 	"reporting":        "v2_ops_reporting",
+	"report-exports":   "v2_report_export",
 	"queue-position":   "v2_routing",
 }
 
@@ -142,6 +145,10 @@ var errCoreUnavailable = errors.New("core service unavailable")
 // RoundTrip never follows redirects. The non-rewindable POST body and fresh
 // headers prevent a transport retry after an ambiguous write (INT-4).
 func forwardCore(w http.ResponseWriter, r *http.Request, mode string, transport http.RoundTripper) {
+	if mode == "report-exports" && !reportwire.ValidRequest(r) {
+		writeError(w, errAccess)
+		return
+	}
 	target := url.URL{Scheme: "https", Host: coreHost(mode) + ":8443", Path: r.URL.Path, RawQuery: r.URL.RawQuery}
 	out := (&http.Request{Method: r.Method, URL: &target, Header: make(http.Header)}).WithContext(r.Context())
 	if r.Method == http.MethodPost {
@@ -164,6 +171,9 @@ func forwardCore(w http.ResponseWriter, r *http.Request, mode string, transport 
 		out.Header.Set("Content-Type", r.Header.Get("Content-Type"))
 		out.Header.Set("Origin", "https://"+target.Host)
 	}
+	if mode == "report-exports" {
+		reportwire.Prepare(out)
+	}
 	out.AddCookie(&http.Cookie{Name: sessionCookie, Value: tokenFrom(r)})
 	response, err := transport.RoundTrip(out)
 	if err != nil {
@@ -171,6 +181,12 @@ func forwardCore(w http.ResponseWriter, r *http.Request, mode string, transport 
 		return
 	}
 	defer response.Body.Close()
+	if mode == "report-exports" {
+		if !reportwire.CopyResponse(w, r.Method, response) {
+			writeError(w, errCoreUnavailable)
+		}
+		return
+	}
 	status := response.StatusCode
 	if response.Header.Get("Content-Type") != "application/json" || status < 200 || status >= 300 && status < 400 || status >= 500 {
 		writeError(w, errCoreUnavailable)

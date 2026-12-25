@@ -55,7 +55,7 @@ function backup(){
   const pending=db(pendingSQL).split("\n");
   assert.equal(pending.length,16);
   assert.ok(pending.every(id=>/^[0-9a-f-]{36}$/.test(id)));
-  const raw=kube(["exec","postgres-0","--","pg_dump","-Fc","-U","v2_bootstrap","poutine_v2"]);
+  const raw=kube(["exec","postgres-0","--","pg_dump","--exclude-table-data=v2_exports.slots","--exclude-table-data=v2_exports.snapshots","-Fc","-U","v2_bootstrap","poutine_v2"]);
   assert.equal(raw.subarray(0,5).toString(),"PGDMP");
   kube(["exec","-i","postgres-0","--","pg_restore","-f","/dev/null"],raw,true);
   const protect="Add-Type -AssemblyName System.Security; $b=New-Object System.IO.MemoryStream; [Console]::OpenStandardInput().CopyTo($b); $p=[Security.Cryptography.ProtectedData]::Protect($b.ToArray(),$null,'CurrentUser'); if(!$p){exit 1}; [Console]::OpenStandardOutput().Write($p,0,$p.Length)";

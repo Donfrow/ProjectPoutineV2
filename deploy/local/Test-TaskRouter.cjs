@@ -78,6 +78,23 @@ try {
       "CREATE ROLE v2_event_relay NOLOGIN; CREATE ROLE v2_event_projector NOLOGIN; SET ROLE v2_schema_owner;\n"+
       ["history/schema","operations/history_grants","identity/system_accounts","identity/console"].map(name=>fs.readFileSync(path.join(root,"internal",name+".sql"),"utf8")).join("\n")+
       "\nRESET ROLE;\n"+grants+"\n"+grants);
+    // Race two first installs. Both must commit a complete, reusable schema.
+    docker(["exec","-i",pg,"sh","-ec",`
+      cat >/tmp/exports.sql
+      migrate() { PGOPTIONS="-c client_min_messages=warning" psql -XqAt -U postgres -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -f /tmp/exports.sql; }
+      migrate & first=$!
+      migrate
+      wait "$first"
+    `],fs.readFileSync(path.join(__dirname,"ReportExports.sql"),"utf8"));
+    // Reapplying common history grants must leave the export login usable.
+    sql(db,"SET client_min_messages=warning; SET ROLE v2_schema_owner;\n"+
+      fs.readFileSync(path.join(root,"internal/operations/history_grants.sql"),"utf8"));
+    docker(["exec",pg,"pg_dump","-U","postgres","-Fc","--exclude-table-data=v2_exports.slots",
+      "--exclude-table-data=v2_exports.snapshots","-f","/tmp/exports.dump",db]);
+    const archive=docker(["exec",pg,"pg_restore","--list","/tmp/exports.dump"]);
+    if (/TABLE DATA v2_exports (slots|snapshots) /.test(archive) || !archive.includes("TABLE DATA v2_exports audit ")) {
+      throw Error("Check report data exclusions and audit retention");
+    }
   }
   if (withHistory) {
     const guard = path.join(__dirname,"Require-IntakeDrained.sql");

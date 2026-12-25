@@ -13,6 +13,7 @@ const expected = {
   "admin-history": ["core-history-db", "dsn"],
   "live-supervision": ["platform-operations-db", "supervisor"],
   reporting: ["platform-operations-db", "reporting"],
+  "report-exports": ["core-report-exports-db","dsn"],
   "interaction-log": ["core-interaction-log-db","dsn"],
   "queue-position": ["platform-tenant-db","routing"],
   schedule: ["core-schedule-db","dsn"],
@@ -24,6 +25,19 @@ const tenant = {"app.kubernetes.io/name":"platform-tenant", "projectpoutine.vers
 const postgres = {"app.kubernetes.io/name":"postgres", "app.kubernetes.io/component":"foundation-data"};
 const port = number => [{protocol:"TCP", port:number}];
 const peer = matchLabels => ({podSelector:{matchLabels}});
+
+test("INV-5 release backups and clones omit temporary export data", () => {
+  for (const file of ["Release-Callbacks.cjs","Release-VoiceControls.cjs","Rollout-Acceptance.cjs",
+    "Rollout-Callback334.cjs","../voice/callback332/test-callback334-clone.cjs"]) {
+    const lines = fs.readFileSync(path.resolve(__dirname,file),"utf8").split("\n").filter(line=>line.includes('"pg_dump"'));
+    assert.ok(lines.length, file);
+    for (const line of lines) {
+      for (const table of ["slots","snapshots"]) {
+        assert.ok(line.includes('"--exclude-table-data=v2_exports.'+table+'"'), file);
+      }
+    }
+  }
+});
 
 test("TOP-2 private profiles bind only their own credentials and declared network paths", () => {
   const base = fs.readFileSync(path.join(__dirname, "platform.yaml"), "utf8");
@@ -41,6 +55,7 @@ test("TOP-2 private profiles bind only their own credentials and declared networ
       x.kind === item.kind && x.metadata.name === item.metadata.name)));
     assert.deepEqual(single.map(r=>r.kind), ["NetworkPolicy","NetworkPolicy","NetworkPolicy","Service","Deployment"]);
     const [privateNet, tenantNet, dbNet, service, deployment] = single.map(r=>r.spec);
+    assert.equal(deployment.replicas, name==="report-exports"?2:1);
     const pod = deployment.template.spec;
     const labels = deployment.template.metadata.labels;
     assert.equal(single[3].metadata.name, name);

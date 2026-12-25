@@ -15,6 +15,7 @@ const db = new Map([
   ["admin-history", ["core-history-db","dsn"]],
   ["live-supervision", ["platform-operations-db","supervisor"]],
   ["reporting", ["platform-operations-db","reporting"]],
+  ["report-exports", ["core-report-exports-db","dsn"]],
   ["interaction-log", ["core-interaction-log-db","dsn"]],
   ["queue-position", ["platform-tenant-db","routing"]],
   ["schedule", ["core-schedule-db","dsn"]],
@@ -68,7 +69,7 @@ function resources(name, image) {
     {apiVersion:"v1",kind:"Service",metadata:metadata(name),
       spec:{type:"ClusterIP",selector:labels,ports:[{name:"https",port:8443,targetPort:"https"}]}},
     {apiVersion:"apps/v1",kind:"Deployment",metadata:metadata(name),spec:{
-      replicas:1,revisionHistoryLimit:2,selector:{matchLabels:labels},
+      replicas:name==="report-exports"?2:1,revisionHistoryLimit:2,selector:{matchLabels:labels},
       strategy:{type:"RollingUpdate",rollingUpdate:{maxSurge:1,maxUnavailable:0}},
       template:{metadata:{labels},spec:{
         automountServiceAccountToken:false,enableServiceLinks:false,terminationGracePeriodSeconds:30,

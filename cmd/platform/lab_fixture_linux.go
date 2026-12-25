@@ -126,6 +126,16 @@ func fixtureSeed() (labConfig, error) {
 				}
 				*dest = staff.ID
 			}
+			if i == 0 {
+				t.PeerPassword = rand.Text()
+				peer, err := identity.New(login).CreateStaff(ctx, t.ID, identity.AccountInput{
+					Email: "peer@example.org", DisplayName: "Independent reviewer", Password: t.PeerPassword,
+				}, "quality")
+				if err != nil {
+					return config, err
+				}
+				t.QualityPeer = peer.ID
+			}
 		}
 		if err = router.AddMember(ctx, t.ID, t.Queue, agent.ID); err != nil {
 			return config, err

@@ -92,16 +92,32 @@ node $w admin whatsapp stop $id
 node $w agent whatsapp finish $id
 ~~~
 
-## Evaluate evidence and settle an appeal
+## Compare two reviews and settle an appeal
+
+Use `node deploy/local/Install-Workbench.cjs --test quality` for a disposable
+run with the updated launcher and synthetic accounts. The following example
+requires a workbench provisioned from this version. Earlier installations lack
+the second reviewer. The example replaces the tenant process, so run it while
+the workbench is idle.
 
 ~~~powershell
+$w = 'bin/projectpoutine-v2/workbench/current/Workbench.cjs'
 $id = [guid]::NewGuid().ToString('N')
 node $w admin quality create $id
 node $w admin quality grant $id
+node $w admin quality grant-peer $id
+node $w admin quality grant-calibration $id
 node $w quality quality listen $id
+node $w peer quality listen $id
 node $w quality quality publish $id 0
 node $w quality quality start $id 1
+node $w peer quality start $id 1
 node $w quality quality submit $id 1 yes
+node $w peer quality submit $id 1 no
+node $w replace
+node $w quality quality calibrate $id 1
+node $w admin quality revoke-calibration $id
+node $w admin quality revoke-peer $id
 node $w quality quality share $id 2
 node $w agent quality dispute $id 3 review_tone
 node $w quality quality uphold $id 4 verified
@@ -115,15 +131,24 @@ node $w admin quality purge $id
 node $w admin quality audit $id
 ~~~
 
-The first word selects the role and the second selects the module. Listen checks access to 8,000 synthetic samples and returns the count. Purge permanently removes this case's sample data. Feedback and audit remain. If login throttling occurs, wait one minute before retrying.
+The first word selects the account and the second selects the module.
+`quality` and `peer` sign in separately as Quality reviewers. Listen checks
+access to 8,000 synthetic samples and returns the count. Both reviewers start
+on the same form version. The peer can score only their own review.
+
+Calibration requires a separate grant, current recording access and at least
+two independent submissions on the same segment and form version. Open or
+accepted disputes exclude a submission. The example returns two submissions
+with scores ranging from 0 to 100 and a disagreement on `tone`. The Agent sees
+only the shared primary review. Revoking the primary grant also removes
+calibration access. Withdrawing consent or purging audio blocks listening and
+calibration. Purging permanently removes the samples but preserves feedback
+and audit history.
 
 Coaching requires a shared submission with no unresolved or accepted dispute.
 The original agent acknowledges the plan before the evaluator can follow up.
-The score remains unchanged. These commands require the updated candidate.
-Use `node deploy/local/Install-Workbench.cjs --test quality` for a disposable
-run. Calibration compares submitted reviews from two or more reviewers on
-the same segment and form version with current media access. Its Go tests
-use multiple reviewers. This single-reviewer workbench cannot run calibration.
+The score remains unchanged. If login throttling occurs, wait one minute
+before retrying.
 
 ## Release and recovery
 

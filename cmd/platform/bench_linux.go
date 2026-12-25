@@ -90,6 +90,11 @@ func benchCall(h labHTTP, c labConfig, args []string) error {
 	}
 	switch role {
 	case "agent", "admin", "quality", "reporting", "station":
+	case "peer":
+		if args[1] != "quality" || t.QualityPeer == "" || t.QualityPeer == t.Quality || t.PeerPassword == "" {
+			return errConnector
+		}
+		t.Password = t.PeerPassword
 	default:
 		return errConnector
 	}

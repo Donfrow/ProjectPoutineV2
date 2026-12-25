@@ -16,6 +16,7 @@ const labRoot = "/lab"
 type labTenant struct {
 	Slug, ID, Queue, Binding, Account, KeyHex, Password string
 	Agent, Quality, Reporting, Station                  string
+	QualityPeer, PeerPassword                           string
 }
 type labConfig struct {
 	Control string

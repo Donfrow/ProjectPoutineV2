@@ -9,7 +9,7 @@ function run(root,args){
   const base=require("./ConnectorLab.cjs");
   const lock=path.join(root,"busy"),fd=fs.openSync(lock,"wx");
   try{
-    if(!["agent","admin","quality","reporting","foreign","mailadmin","station"].includes(args[0]))return base.main(r,args);
+    if(!["agent","admin","quality","peer","reporting","foreign","mailadmin","station"].includes(args[0]))return base.main(r,args);
     if(args.length<3 || args.length>9 || !args.every(x=>/^[a-zA-Z0-9_-]{1,64}$/.test(x)))throw Error("Invalid role command");
     base.guard(r);
     assert.equal(base.exec(r,"sha256sum","/usr/local/bin/connectorlab").split(" ")[0],r.release);

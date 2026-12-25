@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -20,8 +21,27 @@ import (
 )
 
 // Synthetic cases have separate immutable handling identities, a fixed
-// original agent and an explicit per-case grant to one reviewer.
+// original agent and explicit per-case grants to independent reviewers.
 var benchReviewLock sync.Mutex
+
+type benchReviewGrant struct {
+	Reviewer, Queue string
+	Calibrate       bool
+}
+
+func readBenchReviewGrant(path string, reviewer, queue string) (benchReviewGrant, bool) {
+	raw, err := os.ReadFile(filepath.Join(labRoot, path))
+	var grant benchReviewGrant
+	if err != nil || reviewer == "" || queue == "" {
+		return grant, false
+	}
+	if string(raw) == reviewer+"/"+queue {
+		// The previous fixture's grant never included calibration rights.
+		return benchReviewGrant{Reviewer: reviewer, Queue: queue}, true
+	}
+	ok := json.Unmarshal(raw, &grant) == nil && grant.Reviewer == reviewer && grant.Queue == queue
+	return grant, ok
+}
 
 func caseUUID(seed string) string {
 	b := sha256.Sum256([]byte(seed))
@@ -43,7 +63,14 @@ func benchQuality(app *application, r *http.Request, s identity.Session, t labTe
 	seed := t.ID + "/" + args[1] + "/"
 	scope := rec.Scope{TenantID: t.ID, TaskID: caseUUID(seed + "task"), LegID: caseUUID(seed + "leg"), SegmentID: caseUUID(seed + "segment"), MediaVersionID: caseUUID(seed + "version")}
 	root := filepath.Join(labRoot, "quality", scope.TaskID)
-	grant := filepath.Join(root, "reviewer")
+	grantPath := filepath.Join("quality", scope.TaskID, "reviewer")
+	target := t.Quality
+	if s.UserID == t.QualityPeer || s.Role == "admin" && (action == "grant-peer" || action == "revoke-peer") {
+		if t.QualityPeer == "" || t.QualityPeer == t.Quality {
+			return nil, denied
+		}
+		target, grantPath = t.QualityPeer, grantPath+"-peer"
+	}
 	dir := filepath.Join(root, "media")
 	owner, err := rec.NewOwner(dir, time.Now)
 	if err != nil {
@@ -62,12 +89,29 @@ func benchQuality(app *application, r *http.Request, s identity.Session, t labTe
 			if owner.Register(seg, consent, now.Add(24*time.Hour)) != nil || owner.Finalize(scope, sample) != nil {
 				return nil, denied
 			}
-		case "grant":
-			if err = os.WriteFile(grant, []byte(t.Quality+"/"+t.Queue), 0600); err != nil {
+		case "grant", "grant-peer", "grant-calibration", "revoke-calibration":
+			prior, exists := readBenchReviewGrant(grantPath, target, t.Queue)
+			if (action == "grant-calibration" || action == "revoke-calibration") && !exists {
 				return nil, denied
 			}
-		case "revoke":
-			if err = os.Remove(grant); err != nil && !os.IsNotExist(err) {
+			if action == "revoke-calibration" {
+				prior.Calibrate = false
+			} else {
+				staff, e := app.identity.Staff(r.Context(), s.TenantID)
+				if e != nil || !slices.ContainsFunc(staff, func(p identity.Staff) bool { return p.Role == "quality" && p.ID == target }) {
+					return nil, denied
+				}
+				record, e := benchQualityRecord(root, scope, t)
+				if e != nil || (action != "grant" && (record.Media.Tombstoned || !record.Consent.Granted || !record.Consent.RevokedAt.IsZero() || !record.Media.RetainedUntil.After(now) || len(record.Audio) == 0)) {
+					return nil, denied
+				}
+				prior = benchReviewGrant{Reviewer: target, Queue: t.Queue, Calibrate: action == "grant-calibration" || exists && prior.Calibrate}
+			}
+			if fixtureSave(grantPath, prior) != nil {
+				return nil, denied
+			}
+		case "revoke", "revoke-peer":
+			if err = os.Remove(filepath.Join(labRoot, grantPath)); err != nil && !os.IsNotExist(err) {
 				return nil, denied
 			}
 		case "purge":
@@ -85,7 +129,7 @@ func benchQuality(app *application, r *http.Request, s identity.Session, t labTe
 		}
 		return map[string]any{"action": action, "ok": true}, nil
 	}
-	reviewer := s.Role == "quality" && s.UserID == t.Quality
+	reviewer := s.Role == "quality" && s.UserID == target
 	if !reviewer && !(s.Role == "agent" && s.UserID == t.Agent) {
 		return nil, denied
 	}
@@ -94,13 +138,16 @@ func benchQuality(app *application, r *http.Request, s identity.Session, t labTe
 	facts := rec.Facts{Session: rec.Session{TenantID: t.ID, UserID: s.UserID, ID: req.SessionID, Role: rec.Role(s.Role), UserActive: true, Window: window, Observation: obs}, Segment: rec.Segment{Scope: scope}}
 	rights := quality.ReviewRights{ViewOwn: true, Dispute: true}
 	if reviewer {
-		b, e := os.ReadFile(grant)
-		if e != nil || string(b) != s.UserID+"/"+t.Queue {
+		grant, ok := readBenchReviewGrant(grantPath, s.UserID, t.Queue)
+		if !ok {
 			return nil, denied
 		}
 		facts.QueueGrant = rec.QueueGrant{TenantID: t.ID, UserID: s.UserID, QueueID: t.Queue, Role: rec.Quality, Window: window, Observation: obs}
 		facts.Listen = rec.ListenGrant{TenantID: t.ID, UserID: s.UserID, Allowed: true, Window: window, Observation: obs}
-		rights = quality.ReviewRights{Publish: true, Score: true, Share: true, Resolve: true, Coach: true}
+		rights = quality.ReviewRights{Score: true}
+		if s.UserID == t.Quality {
+			rights = quality.ReviewRights{Publish: true, Score: true, Share: true, Resolve: true, Coach: true, Calibrate: grant.Calibrate}
+		}
 	}
 	owner.SetAccess(facts)
 	if action == "listen" && len(args) == 2 {
@@ -115,7 +162,9 @@ func benchQuality(app *application, r *http.Request, s identity.Session, t labTe
 		return nil, denied
 	}
 	reviews.Grant(req, rights)
-	cmd := quality.ReviewCommand{CardID: caseUUID(seed + "form"), EvaluatorID: t.Quality, Action: action}
+	// The client cannot select an evaluator. Agent feedback always addresses
+	// the original shared review, never the peer's independent score.
+	cmd := quality.ReviewCommand{CardID: caseUUID(seed + "form"), EvaluatorID: target, Action: action}
 	var rev int64
 	if len(args) >= 3 {
 		rev, err = strconv.ParseInt(args[2], 10, 64)
@@ -124,6 +173,15 @@ func benchQuality(app *application, r *http.Request, s identity.Session, t labTe
 		}
 	}
 	switch action {
+	case "calibrate":
+		if len(args) != 3 || !rights.Calibrate {
+			return nil, denied
+		}
+		out, e := reviews.Calibrate(req, cmd.CardID, rev)
+		if e != nil {
+			return nil, denied
+		}
+		return map[string]any{"version": out.Version, "submissions": out.Submissions, "minimum": out.Minimum, "maximum": out.Maximum, "disagreements": out.Disagreements}, nil
 	case "publish", "start":
 		if len(args) != 3 {
 			return nil, denied
@@ -163,42 +221,65 @@ func benchQuality(app *application, r *http.Request, s identity.Session, t labTe
 	return map[string]any{"version": out.Form.Number, "revision": out.Revision, "score": out.Score, "shared": out.Shared, "submitted": out.Submitted, "appeal": out.Dispute, "coaching": out.Coaching.State, "plan": out.Coaching.Plan, "followUp": out.Coaching.FollowUp}, nil
 }
 
+type benchRecording struct {
+	Segment rec.Segment
+	Media   rec.Media
+	Consent rec.Consent
+	Listens []rec.AuditIdentity
+	Audio   []byte
+}
+
+func benchQualityRecord(root string, scope rec.Scope, t labTenant) (benchRecording, error) {
+	data, _ := json.Marshal(scope)
+	raw, err := os.ReadFile(filepath.Join(root, "media", fmt.Sprintf("%x.json", sha256.Sum256(data))))
+	var record benchRecording
+	if err != nil || json.Unmarshal(raw, &record) != nil || record.Segment.Scope != scope || record.Media.Scope != scope ||
+		record.Consent.Scope != scope || record.Segment.AgentID != t.Agent || record.Segment.OriginalQueueID != t.Queue ||
+		!record.Media.Synthetic || !record.Media.Finalized || record.Media.Tombstoned && len(record.Audio) != 0 {
+		return benchRecording{}, rec.ErrUnavailable
+	}
+	return record, nil
+}
+
 // Restrict the operator projection to counts, scope and actor verification.
 // Never return raw media, session IDs, scores, appeal notes or caller data.
 func benchQualityAudit(root string, scope rec.Scope, t labTenant) (any, error) {
-	data, _ := json.Marshal(scope)
-	raw, err := os.ReadFile(filepath.Join(root, "media", fmt.Sprintf("%x.json", sha256.Sum256(data))))
-	var record struct {
-		Segment rec.Segment
-		Media   rec.Media
-		Listens []rec.AuditIdentity
-		Audio   []byte
-	}
-	if err != nil || json.Unmarshal(raw, &record) != nil || record.Segment.Scope != scope || record.Media.Scope != scope || record.Media.Tombstoned && len(record.Audio) != 0 {
+	record, err := benchQualityRecord(root, scope, t)
+	if err != nil {
 		return nil, rec.ErrUnavailable
 	}
 	for _, a := range record.Listens {
-		if a.Scope != scope || a.UserID != t.Quality || a.Role != rec.Quality || a.OriginalQueueID != t.Queue || a.SessionID == "" || a.At.IsZero() {
+		if a.Scope != scope || a.UserID == "" || (a.UserID != t.Quality && a.UserID != t.QualityPeer) || a.Role != rec.Quality || a.OriginalQueueID != t.Queue || a.SessionID == "" || a.At.IsZero() {
 			return nil, rec.ErrUnavailable
 		}
 	}
 	var history struct {
 		Events []struct {
-			Scope                      rec.Scope
-			ActorID, SessionID, Action string
-			At                         time.Time
+			Scope                                   rec.Scope
+			ActorID, SessionID, Action, EvaluatorID string
+			At                                      time.Time
 		}
 	}
-	raw, err = os.ReadFile(filepath.Join(root, "reviews", t.ID+".json"))
+	raw, err := os.ReadFile(filepath.Join(root, "reviews", t.ID+".json"))
 	if !os.IsNotExist(err) && (err != nil || json.Unmarshal(raw, &history) != nil) {
 		return nil, rec.ErrUnavailable
 	}
 	for _, e := range history.Events {
-		expected := t.Quality
-		if e.Action == "dispute" || e.Action == "withdraw" || e.Action == "acknowledge" {
+		expected, evaluator := t.Quality, t.Quality
+		switch e.Action {
+		case "dispute", "withdraw", "acknowledge":
 			expected = t.Agent
+		case "start", "save", "submit":
+			if t.QualityPeer != "" && e.ActorID == t.QualityPeer {
+				expected, evaluator = t.QualityPeer, t.QualityPeer
+			}
+		case "publish", "calibrate":
+			evaluator = ""
+		case "share", "uphold", "accept", "coach", "follow-up":
+		default:
+			return nil, rec.ErrUnavailable
 		}
-		if e.Scope != scope || e.ActorID != expected || e.SessionID == "" || e.At.IsZero() {
+		if e.Scope != scope || e.ActorID != expected || e.EvaluatorID != evaluator || e.SessionID == "" || e.At.IsZero() {
 			return nil, rec.ErrUnavailable
 		}
 	}

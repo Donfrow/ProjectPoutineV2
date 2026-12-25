@@ -2,6 +2,8 @@
 
 See the [Task Router deployment guide](task-router.md) for automatic matching, session prerequisites, recovery checks and rollback.
 
+See [private core services](core-services.md) for optional Task Initiator, Agent Presence, Admin History, Live Supervision and Reporting deployments.
+
 Omit development tools from a base installation. See the [optional Docker profiles](verification/README.md) for the System Admin verifier, one-shot validation and removal. Never register Poutine sign-in tasks.
 
 **Build for production here.** The [production implementation standard](../../build_docs_v2/SYSTEM_BUILD_SPEC.md#production-implementation-standard) applies to all local services and deployment work. Keep the installed system usable across restarts. Run disposable tests separately and preserve the installed configuration and business data.

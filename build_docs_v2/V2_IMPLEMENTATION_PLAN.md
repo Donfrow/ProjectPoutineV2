@@ -161,6 +161,24 @@ The isolated Docker checks cover FIFO past a blocked head, competing requests, o
 
 The tradeoff is a bounded SQL snapshot per matching pass and periodic scans across active tenants. Candidate selection uses Redis. The daemon does not implement a continuously maintained Redis-only index, independent storage failover or a new transfer protocol. Measure sweep delay and contention under load, verify current presence, reconcile voice legs on recovery and qualify the deployed revision before claiming full DR-1 or production readiness.
 
+## Five private core services
+
+**C3 v1, iteration 1, December 25, approved for implementation at 84/100.** Security 21/25, scalability 15/20, architecture 22/25, user experience 13/15 and functionality 13/15. This increment gives the following existing API operations independent deployment and failure boundaries (TOP-2, TOP-5, TOP-6). Each process runs one profile of the platform image.
+
+| Profile and owner | Private HTTPS contract, same JSON and status as the tenant API | Domain role |
+| --- | --- | --- |
+| `task-initiator`, Routing | Admin POST `/api/admin/interactions` with queueId, externalId and subject returns a 201 or 202 receipt with Location. GET `/api/admin/intake/{id}` reads that receipt. Own the retry loop while selected (INT-4, INT-5, EVT-3). | `v2_routing` |
+| `agent-presence`, Routing | Agent POST `/api/agent/availability` with available returns the session snapshot. POST `/api/agent/presence` with generation renews its lease (ACD-7, ACD-9). | `v2_routing` |
+| `admin-history`, History | Admin GET `/api/admin/history` returns the latest 50 redacted events. Keep embedded with callback alerts. | `v2_core_history` |
+| `live-supervision`, Operations | Supervisor GET `/api/supervisor` returns the currently authorized board. Keep embedded with callback lifecycle. | `v2_ops_supervisor` |
+| `reporting`, Operations | Reporting GET `/api/reporting` with from, to and optional zone returns the existing UTC or calendar cohort. Keep embedded with callback lifecycle. | `v2_ops_reporting` |
+
+**Flow and decisions.** Only the tenant gateway can opt into these fixed destinations. Both hops authenticate the session. The internal hop requires the tenant client certificate, passes only the session cookie, generates its own origin for writes and has no fallback or POST retry. Ambiguous writes require an identical intake retry or a fresh Agent snapshot. Identity owns session verification through its existing store with a dedicated read-only role. History owns event reads. No new tables, event types or public endpoints. The embedded handlers remain the rollback path.
+
+**Gaps and release dependencies.** The two routing profiles share a write role. All five still depend on PostgreSQL and the tenant gateway. Independent database failure isolation and complete service separation remain open. Qualify certificate provisioning, least privilege, network policy, rolling replacement, session pool capacity, overload and installed recovery before rollout. Local process recovery is partial evidence for DR-9 through DR-11.
+
+**Verified locally.** The [deployment and recovery guide](../deploy/local/core-services.md) records owners, limits, dependencies, retry and rollback procedures. The isolated Docker suite exercised the seven operations against five Linux processes, including an interrupted receipt handoff, concurrent retries, partial rollback, unavailable targets, independent restarts, denied cross-tenant access, expired sessions and lost supervisor grants. The first fault tests exposed excess directory access and missing readiness checks. The corrected session role cannot read the tenant directory or staff contact details. Removing outbox revision insertion or the permissive routing policy now fails the affected readiness probe. Deployment patch and rollback tests used local manifests. Installed verification remains pending.
+
 ## Admin intake history
 
 **C2 v1, iteration 1, December 25, approved for implementation at 87/100.** Security 22/25, scalability 16/20, architecture 23/25, user experience 13/15 and functionality 13/15. This increment covers synthetic Admin intake under INT-4, INT-5 and EVT-3. It lets a tenant Admin verify receipt during a delayed Router handoff. Each new receipt costs one extra publication to the bounded history stream and requires a coordinated upgrade.

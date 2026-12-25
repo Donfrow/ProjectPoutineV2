@@ -161,6 +161,20 @@ The isolated Docker checks cover FIFO past a blocked head, competing requests, o
 
 The tradeoff is a bounded SQL snapshot per matching pass and periodic scans across active tenants. Candidate selection uses Redis. The daemon does not implement a continuously maintained Redis-only index, independent storage failover or a new transfer protocol. Measure sweep delay and contention under load, verify current presence, reconcile voice legs on recovery and qualify the deployed revision before claiming full DR-1 or production readiness.
 
+## Second group of private services
+
+**C4 v1, iteration 1.** Approved for implementation at 82/100 on December 25 (security 21/25, scalability 15/20, architecture 22/25, experience 12/15, functionality 12/15). Extends the C3 private TLS boundary with separate database logins and opt-in deployment. Engineering owns migrations, grant and readiness checks, recovery, tests and rollback. The tenant platform keeps the existing Agent position route when that split is disabled. The other four require explicit activation. No new customer-facing network listener.
+
+| Order and engineering owner | Contract and acceptance |
+| --- | --- |
+| 1 · History and Identity, `interaction-log` | Admin `GET /api/admin/interaction-log/{id}` with an explicit log grant. Translate durable History events into an ordered redacted timeline, audit access, restrict retention to 90 days. No unscoped Supervisor results (LOG-1, ILG-6, ILG-9, ILG-11). |
+| 2 · Routing, `queue-position` | Agent `POST /api/agent/position` with taskId. Check the current session, membership and assignment scope. Rebuild position and advisory wait from a consistent Router snapshot. Only leased idle capacity contributes to the estimate. Withhold unavailable estimates. Existing IVR authorization stays separate (TOP-2, TOP-5, ACD-7). |
+| 3 · Workflow, `schedule` | Admin schedule list, versioned changes and evaluation under `/api/admin/schedules`. Weekly hours, exceptions, overnight windows and expiring overrides in the configured zone. Reject stale revisions (SCH-1, SCH-5, SCH-8). |
+| 4 · Operations, `worker-pool` | Consume durable completion facts, lease wrap-up jobs, track attempts and deduplicate at a controlled local recipient. Admin job status under `/api/admin/jobs`. Reclaim lost leases, reject stale completions and surface terminal failures (BWP-1, BWP-2). |
+| 5 · Media, `media-library` | Admin prompt upload, list, read, assignment and removal under `/api/admin/media-library`. Validate bounded mono 8 kHz µ-law WAV, immutable content and reference safety. Keep recording and voicemail access under their existing grants (INV-10, REF-5). |
+
+**Local checks.** The [ten-process test](../cmd/platform/core_services_linux_test.go) exercises independent outages and restarts, grant drift, cross-tenant denial, lost acknowledgements, concurrent changes and suspended-tenant purge guards. See the [deployment guide](../deploy/local/core-services.md) for reproduction and rollback. Shared PostgreSQL and gateway failure domains remain. Installed changes, capacity qualification, provider delivery, station commissioning and site recovery need separate evidence.
+
 ## Five private core services
 
 **C3 v1, iteration 1, December 25, approved for implementation at 84/100.** Security 21/25, scalability 15/20, architecture 22/25, user experience 13/15 and functionality 13/15. This increment gives the following existing API operations independent deployment and failure boundaries (TOP-2, TOP-5, TOP-6). Each process runs one profile of the platform image.

@@ -1,10 +1,12 @@
-# Five private core services for local Kubernetes
+# Private core services for local Kubernetes
 
-C3 is opt-in. The [base installer](Start-Platform.ps1) leaves these handlers
-inside the tenant process on a fresh install. [CoreServices.cjs](CoreServices.cjs)
+C3 and C4 are opt-in. The [base installer](Start-Platform.ps1) keeps the
+original handlers embedded. The new log, schedules, jobs and prompt APIs
+require their respective services. [CoreServices.cjs](CoreServices.cjs)
 renders Kubernetes JSON offline. It never connects to the cluster. The
 [contract catalogue](../../build_docs_v2/V2_IMPLEMENTATION_PLAN.md#five-private-core-services)
-lists the seven authenticated operations. Existing workspace URLs stay the same.
+lists the original operations and the [second group](../../build_docs_v2/V2_IMPLEMENTATION_PLAN.md#second-group-of-private-services).
+Existing workspace URLs stay the same.
 
 ## Local verification
 
@@ -15,11 +17,11 @@ the repository root run each check and stop on a nonzero exit.
 ```powershell
 node deploy/local/Test-TaskRouter.cjs --core-services
 node deploy/local/Test-TaskRouter.cjs --history
-node --test --test-isolation=none deploy/local/CoreServices.test.cjs cmd/platform/workspace.test.mjs cmd/platform/callbackconnectedv2.test.cjs
+node --test --test-isolation=none deploy/local/CoreServices.test.cjs cmd/platform/workspace.test.mjs cmd/platform/callbackconnectedv2.test.cjs cmd/platform/core-tools.test.cjs cmd/platform/schedules.test.mjs cmd/platform/medialibrary.test.cjs
 node postman/collection.mjs
 ```
 
-The first test boots five Linux processes from the same binary, a TLS test
+The first test boots ten Linux processes from the same binary, a TLS test
 server running the tenant routes and disposable PostgreSQL. Only cluster DNS
 resolution is substituted on the HTTPS client. Test certificates and database
 credentials stay inside the fixture. The test kills Task Initiator while a
@@ -47,16 +49,17 @@ to the tenant directory, staff email or password fields.
 | History | Admin History reads the latest 50 projected events. Existing relay and projector processes retain their own durable checkpoints. Retry reads after recovery. A delayed projection never authorizes another intake. |
 | Operations | Live Supervision checks current queue scope on every read. Reporting uses the existing projected cohorts, an exclusive end and a maximum of 31 days. Retry against the same window after an outage. Neither profile maintains a local copy. |
 
-No new tenant data store or purge worker is introduced. On tenant removal,
+The first five profiles use existing stores. On tenant removal,
 use the existing Identity lifecycle and owner purge procedures. On restore,
 keep writes fenced, reconcile lifecycle denials and sessions, verify the
 existing Routing and History checkpoints, then start the private services.
 Check lease expiry and pending receipts before resuming traffic. Do not
 restore service-local process state.
 
-The gateway budgets three seconds for Presence and Live Supervision, eight
+The gateway budgets 2.5 seconds for Queue Position, three seconds for Presence and Live Supervision, eight
 for other operations, including its first authorization check. A POST accepts
-at most 16 KiB. Upstream JSON is limited to 4 MiB. The gateway permits 16
+at most 16 KiB except the specific Media Library upload which accepts 2 MiB
+including base64. Upstream JSON is limited to 4 MiB. The gateway permits 16
 connections per destination and never replays a POST. The service checks
 its database roles and grants on connect and readiness. Each readiness
 check has 1.5 seconds. After loss of a dependency, restore that dependency
@@ -73,7 +76,7 @@ policies, images, backups and rollback assets. Stop on unexpected owners,
 conflicting names or a policy that permits extra traffic. NetworkPolicies are
 additive. Keep the default V2 platform and PostgreSQL policies in place.
 
-Use one verified C3 build for the tenant and all selected services. Verify the
+Use one verified build supporting every selected service for both tenant and private deployments. Verify the
 local manifest digest on each target node and the running tenant image ID.
 An older platform can ignore the gateway configuration. A digest alone cannot
 prove C3 support. Keep the [intake history migration](task-router.md#intake-history-upgrade)
@@ -82,7 +85,21 @@ Operations, History, the relay and projector are current. Run
 [CoreServices.sql](CoreServices.sql) as `v2_bootstrap` against `poutine_v2`
 with `psql -X -v ON_ERROR_STOP=1`. It includes its own transaction.
 
-Provision independent passwords for both new login roles through the site's
+For C4 apply the selected scripts below after the base grant migration.
+Each is a separate transaction. Use the same bootstrap connection and
+stop on any failure. The Queue Position API uses the Router's existing
+identity, voice position and deferral migrations. Its connection starts
+read-only, though the shared routing login still has write privileges.
+
+| Profile | Additional migration | Service state |
+| --- | --- | --- |
+| `interaction-log` | [InteractionLog.sql](InteractionLog.sql) | Log grants, access audit and installation boundary. Reads projected events since that boundary within a rolling 90 days. Deletes expired audits hourly. |
+| `queue-position` | None after the Router prerequisites | Rebuilds a fresh advisory projection per Agent request. Rechecks session and membership after restart. |
+| `schedule` | [Schedules.sql](Schedules.sql) | Versioned calendars and owner references. Use the stored time zone for DST. Retire only after all required references have been removed. |
+| `worker-pool` | [WorkerPool.sql](WorkerPool.sql) | Completion jobs, claims, attempt results, local receipts and manual retry audit. Starting the process selects existing completion events too. |
+| `media-library` | [MediaLibrary.sql](MediaLibrary.sql) | Immutable prompt bytes with a digest, version and slot assignments. Clear active assignments before removal. |
+
+Provision independent passwords for new login roles through the site's
 secret manager. Use the same direct PostgreSQL host
 `postgres.projectpoutine-v2.svc.cluster.local`, port 5432 and database
 `poutine_v2` in both DSNs. Specify the transport mode explicitly. The runtime
@@ -99,6 +116,11 @@ Keep credentials out of commands, manifests, logs and source control.
 | `admin-history` | `core-history-db` / `dsn` | `v2_core_history` |
 | `live-supervision` | `platform-operations-db` / `supervisor` | `v2_ops_supervisor` |
 | `reporting` | `platform-operations-db` / `reporting` | `v2_ops_reporting` |
+| `interaction-log` | `core-interaction-log-db` / `dsn` | `v2_interaction_log` |
+| `queue-position` | `platform-tenant-db` / `routing` | `v2_routing` |
+| `schedule` | `core-schedule-db` / `dsn` | `v2_schedule` |
+| `worker-pool` | `core-worker-pool-db` / `dsn` | `v2_worker_pool` |
+| `media-library` | `core-media-library-db` / `dsn` | `v2_media_library` |
 
 Each profile also reads `core-session-db` / `dsn` as `v2_core_session`.
 Use a dedicated CA for this hop. Mount a unique Secret per workload containing
@@ -116,8 +138,45 @@ incompatible names from the selection. Launching Task Initiator starts the
 receipt recovery loop for **all active tenants**, even before cutover.
 Allow overlap with the existing relay during a controlled handoff only.
 Account for up to two session and three domain connections per replica,
-including surge and draining pods. The five single replicas can add 25
+including surge and draining pods. Ten single replicas can add 50
 connections at steady state. Each replica admits 16 concurrent API requests.
+
+## Admin and Agent verification
+
+Open **History** as a tenant administrator. Only activated tools appear.
+Interaction Log starts with access denied. The authorized database administrator
+uses the parameterized statement `SELECT v2_interaction_log.set_access($1,$2,$3)`
+with the verified tenant UUID, active Admin UUID and boolean permission.
+Pass false to revoke. Test with an interaction received after installation.
+Confirm the audit is written and that revocation prevents the next lookup.
+The timeline contains no customer text. Supervisor linkage and explicit
+workflow diagnostics require separate scope controls.
+
+Preview a schedule, save it and reload after a concurrent edit. Upload a mono
+8 kHz µ-law WAV file up to 1 MiB. Assign and unassign a prompt and verify
+removal is blocked while referenced. This library does not change existing
+recording, voicemail or playback permissions. Query Queue Position in the
+Agent workspace as a current member of the task's queue.
+
+The worker polls projected completions in pages of 32 tenants. It stages
+up to 64 jobs and claims up to eight per tenant per turn. A two-minute
+lease fences each attempt. Five unsuccessful attempts require review before
+manual retry. The recipient is a durable local fixture with no external
+delivery. Stopping the process pauses dispatch. Restarting preserves job
+identity and allows expired leases to be reclaimed. Inspect failed jobs
+before using Retry. Avoid a second request while the outcome is unknown.
+
+For tenant removal, suspend intake, drain workers and fence restoration first.
+The authorized lifecycle operator must include `v2_interaction_log.purge`,
+`v2_schedule.purge`, `v2_worker.purge_tenant` and `v2_media_library.purge`
+for the installed profiles. Use a transaction per owner with
+`SELECT set_config('app.current_tenant',$1,true)` and the same tenant UUID for
+the purge argument. Remove owner references under the applicable lifecycle
+contract before purging. Fence upstream writers and purge History completions
+before deleting worker receipts. The worker refuses to retire receipts while
+those completions can replay. Check all owner tables and the log registry. Keep
+the tenant suspended if an owner is unavailable. These procedures do not
+constitute an automated tenant deletion or restore system.
 
 ## Render and switch
 
@@ -126,7 +185,7 @@ Run from the repository root. Set `$image` to the approved full reference
 Choose the complete desired subset. No spaces or trailing comma.
 
 ```powershell
-$profiles = 'task-initiator,agent-presence,admin-history,live-supervision,reporting'
+$profiles = 'task-initiator,agent-presence,admin-history,live-supervision,reporting,interaction-log,queue-position,schedule,worker-pool,media-library'
 $renderer = '.\deploy\local\CoreServices.cjs'
 node --test --test-isolation=none deploy/local/CoreServices.test.cjs
 if ($LASTEXITCODE) { throw 'Core deployment checks failed' }
@@ -181,8 +240,8 @@ external ID or reconcile the Agent snapshot before trying another change.
 
 ## Rollback and rotation
 
-Keep the C3 tenant image. Re-render `gateway` with a smaller complete list
-to return individual profiles to embedded handling. For full rollback replace
+Keep the compatible tenant image. Re-render `gateway` with a smaller complete list
+to return existing routes to embedded handling and disable private-only APIs. For full rollback replace
 `node $renderer gateway $image $profiles` in the pipeline with
 `node $renderer embedded $image`. Dry-run and apply the guarded patch,
 wait for tenant rollout, then verify the restored routes and receipt backlog.

@@ -15,6 +15,11 @@ const db = new Map([
   ["admin-history", ["core-history-db","dsn"]],
   ["live-supervision", ["platform-operations-db","supervisor"]],
   ["reporting", ["platform-operations-db","reporting"]],
+  ["interaction-log", ["core-interaction-log-db","dsn"]],
+  ["queue-position", ["platform-tenant-db","routing"]],
+  ["schedule", ["core-schedule-db","dsn"]],
+  ["worker-pool", ["core-worker-pool-db","dsn"]],
+  ["media-library", ["core-media-library-db","dsn"]],
 ]);
 
 function profiles(selection) {

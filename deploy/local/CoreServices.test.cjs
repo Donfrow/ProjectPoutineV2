@@ -13,6 +13,11 @@ const expected = {
   "admin-history": ["core-history-db", "dsn"],
   "live-supervision": ["platform-operations-db", "supervisor"],
   reporting: ["platform-operations-db", "reporting"],
+  "interaction-log": ["core-interaction-log-db","dsn"],
+  "queue-position": ["platform-tenant-db","routing"],
+  schedule: ["core-schedule-db","dsn"],
+  "worker-pool": ["core-worker-pool-db","dsn"],
+  "media-library": ["core-media-library-db","dsn"],
 };
 const all = Object.keys(expected).join(",");
 const tenant = {"app.kubernetes.io/name":"platform-tenant", "projectpoutine.version":"v2"};
@@ -25,7 +30,7 @@ test("TOP-2 private profiles bind only their own credentials and declared networ
   assert.doesNotMatch(base, /CORE_|core-tls/);
   const rendered = manifests(all, image);
   assert.equal(rendered.kind, "List");
-  assert.equal(rendered.items.length, 25);
+  assert.equal(rendered.items.length, Object.keys(expected).length*5);
   for (const item of rendered.items) {
     assert.equal(item.metadata.namespace, "projectpoutine-v2");
     assert.equal(item.metadata.labels["projectpoutine.version"], "v2");

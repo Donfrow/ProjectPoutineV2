@@ -1,5 +1,36 @@
 # ProjectPoutine V2 implementation plan
 
+## C10 digital channel capacity contract
+
+CAP-1/2, ACD-2/3/5/6 and QPW-2/10. The tenant gateway forwards the existing
+`GET` and `POST /api/admin/priority/{id}` to the private Task Initiator
+when enabled. Routing owns `v2_routing.agent_state.channel_limits`. A member's
+`channelLimits` maps exactly `chat`, `sms`, `email`, `whatsapp`, `customapi` and
+`synthetic` to objects with Boolean `ready` and integer `max` from 1 to 4.
+The default for each is ready with a limit of four. The shared `digitalMax`
+still defaults to one. Writes require current routing authority, queue
+`revision`, `digitalMax` and agent-wide `capacityRevision` when specifying
+channel settings. Omitting the map preserves it. A stale edit returns 409.
+
+Agent Presence includes `channelLimits` and a `channelOccupied` count per
+digital channel in the signed-in agent snapshot. Supervisor counts retain
+their existing queue scope. Task Router classifies standard digital work by
+the reserved chat, SMS, mailbox (email), WhatsApp and Custom API prefixes.
+Other standard digital work including campaigns is synthetic. Voice,
+voicemail and callbacks require exclusive capacity. Offers count until
+release. Pausing or reducing capacity affects only future admissions.
+PostgreSQL owns the admission decision and wakes Router and workspace readers.
+Redis receives temporary queue and channel identifiers in a bounded snapshot.
+Queue Position ignores readiness and headroom for competition and applies
+both limits when estimating wait. No new service, user permission or event
+subject is required.
+
+The Admin editor resolves members beyond the first directory page with
+`GET /api/admin?agentIds=<comma-separated UUIDs>`. Identity returns only
+the requested active agents in the signed-in tenant, in batches of up to
+100. A response contains `agents` only. Routing receives no additional
+access to staff names or email addresses.
+
 [C28 callback acceptance](CALLBACK_C28_ACCEPTANCE.md) updates the C26 and C27 release limits. Use the C28 retry verifier for both installed migrations. Live commissioning and operational acceptance remain open.
 
 [C27 callback follow-up](CALLBACK_C27_ACCEPTANCE.md) records the C27 implementation, deployment boundary and outstanding qualifications.

@@ -15,6 +15,7 @@ import (
 	"log"
 	"mime"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"regexp"
@@ -933,6 +934,23 @@ func (app *application) tenantRoutes(mux *http.ServeMux) {
 		write(w, http.StatusOK, app.workspaceSession(s))
 	}))
 	mux.HandleFunc("GET /api/admin", app.authorized("admin", func(w http.ResponseWriter, r *http.Request, s identity.Session) {
+		if r.URL.RawQuery != "" {
+			query, err := url.ParseQuery(r.URL.RawQuery)
+			if err != nil || len(query) != 1 || len(query["agentIds"]) != 1 {
+				write(w, http.StatusBadRequest, map[string]string{"error": "send one list of agent IDs"})
+				return
+			}
+			requested := strings.SplitN(query.Get("agentIds"), ",", identity.AgentPageSize+1)
+			agents, err := app.identity.AgentsByID(r.Context(), s.TenantID, requested)
+			if errors.Is(err, identity.ErrInvalid) {
+				write(w, http.StatusBadRequest, map[string]string{"error": "send 1 to 100 valid agent IDs"})
+			} else if err != nil {
+				writeError(w, err)
+			} else {
+				write(w, http.StatusOK, map[string][]identity.User{"agents": agents})
+			}
+			return
+		}
 		agents, err := app.identity.Agents(r.Context(), s.TenantID)
 		if err != nil {
 			writeError(w, err)

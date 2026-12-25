@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"os/exec"
@@ -74,6 +75,7 @@ VALUES($1,$2,sha256($2::uuid::text::bytea),clock_timestamp()+interval '5 minutes
 	const addr = "127.0.0.1:6379"
 	matcher := redismatch.New(addr, password)
 	defer matcher.Close()
+	testChannelFanout(t, matcher, tenant)
 	store := routing.NewSessionRouter(work, matcher)
 	acquire := func(id string) routing.Presence {
 		t.Helper()
@@ -225,8 +227,27 @@ VALUES($1,$2,sha256($2::uuid::text::bytea),clock_timestamp()+interval '5 minutes
 	_, err = routing.InTenant(ctx, work, tenant, func(*sql.Tx) (bool, error) { return true, nil })
 	must(err)
 	expect(first, "pending::1")
+	// CAP-1. A policy written while all dispatchers are down must be
+	// observed before the first post-replacement offer.
+	setSynthetic := func(enabled bool) {
+		run(`UPDATE v2_routing.agent_state SET capacity_revision=capacity_revision+1,
+			channel_limits=jsonb_set(channel_limits,'{synthetic,ready}',to_jsonb($3::boolean))
+			WHERE tenant_id=$1 AND agent_id=$2`, tenant, agent, enabled)
+	}
+	setSynthetic(false)
 	stopA := start("18081")
 	stopB := start("18082")
+	paused, err := store.Next(ctx, tenant, agent)
+	must(err)
+	if paused.Work != nil || *paused.ChannelLimits["synthetic"].Ready {
+		t.Fatal("restarted workers or Next ignored paused channel")
+	}
+	expect(first, "pending::1")
+	run("ALTER TABLE v2_routing.agent_state DISABLE TRIGGER validate_channel_limits")
+	ready("18081", 503)
+	run("ALTER TABLE v2_routing.agent_state ENABLE TRIGGER validate_channel_limits")
+	ready("18081", 204)
+	setSynthetic(true)
 	wait(func() bool { return state(first) == "offered:"+agent+":2" }, "queued work not recovered on startup")
 	expect(head, "pending::1")
 	expect(next, "pending::1")
@@ -317,4 +338,35 @@ VALUES($1,$2,sha256($2::uuid::text::bytea),clock_timestamp()+interval '5 minutes
 	must(admin.Do(ctx, "ACL", "SETUSER", "v2_matcher", "+eval").Err())
 	wait(func() bool { return state(next) == "offered:"+backup+":4" }, "missing reassignment after Redis recovery")
 	t.Log("expiry during matcher failure and automatic reassignment passed")
+}
+
+// D-8. Exercise the real Redis script at the same fan-out as the wire
+// budget test. Use distinct agent and task identities and a blocked head.
+func testChannelFanout(t *testing.T, matcher routing.CandidateMatcher, tenant string) {
+	snapshot := routing.CandidateSnapshot{}
+	lanes := []string{}
+	for i := range 2000 {
+		id := fmt.Sprintf("00000000-0000-4000-8000-%012d", i+1)
+		snapshot.Tasks = append(snapshot.Tasks, routing.PendingCandidate{ID: id, QueueID: id, Revision: "9223372036854775807"})
+		if i >= 1986 {
+			lanes = append(lanes, id)
+		}
+	}
+	for i := range 4096 {
+		id := fmt.Sprintf("10000000-0000-4000-8000-%012d", i+1)
+		snapshot.Agents = append(snapshot.Agents, routing.ReadyCandidate{ID: id, QueueIDs: lanes})
+	}
+	start := time.Now()
+	ctx, cancel := context.WithTimeout(t.Context(), 250*time.Millisecond)
+	defer cancel()
+	got, err := matcher.Prepare(ctx, tenant, snapshot, 16)
+	if err != nil || ctx.Err() != nil || len(got) != 14 {
+		t.Fatalf("maximum Redis snapshot returned %d candidates: %v, %v", len(got), err, ctx.Err())
+	}
+	for i, candidate := range got {
+		if candidate.ID != lanes[i] || candidate.AgentID != snapshot.Agents[i].ID || candidate.Revision != "9223372036854775807" {
+			t.Fatal("large snapshot changed queue ordering or identity")
+		}
+	}
+	t.Logf("CAP-1 maximum Redis fan-out, 14 eligible tasks after 1986 blocked, %v", time.Since(start))
 }

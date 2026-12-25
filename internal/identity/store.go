@@ -278,6 +278,26 @@ func (s *Store) Staff(ctx context.Context, tenant string) ([]Staff, error) {
 }
 
 func (s *Store) Agents(ctx context.Context, tenant string) ([]User, error) {
+	return s.agents(ctx, tenant, nil)
+}
+
+// CAP-1. Resolve a bounded set of policy members beyond the first directory
+// page without granting any additional identity columns to Routing.
+const AgentPageSize = 100
+
+func (s *Store) AgentsByID(ctx context.Context, tenant string, ids []string) ([]User, error) {
+	if len(ids) == 0 || len(ids) > AgentPageSize {
+		return nil, ErrInvalid
+	}
+	for _, id := range ids {
+		if !idPattern.MatchString(id) {
+			return nil, ErrInvalid
+		}
+	}
+	return s.agents(ctx, tenant, ids)
+}
+
+func (s *Store) agents(ctx context.Context, tenant string, ids []string) ([]User, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -287,7 +307,9 @@ func (s *Store) Agents(ctx context.Context, tenant string) ([]User, error) {
 		return nil, err
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT id::text,email,display_name FROM v2_identity.users
-		WHERE tenant_id=$1 AND role='agent' AND active ORDER BY display_name,id LIMIT 100`, tenant)
+		WHERE tenant_id=$1 AND role='agent' AND active
+		AND ($2::text[] IS NULL OR id=ANY($2::text[]::uuid[]))
+		ORDER BY display_name,id LIMIT $3`, tenant, ids, AgentPageSize)
 	if err != nil {
 		return nil, err
 	}

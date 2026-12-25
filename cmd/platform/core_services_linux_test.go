@@ -601,6 +601,15 @@ func TestCoreServices(t *testing.T) {
 	checkProbe("task-initiator", "/readyz", 503)
 	execSQL("GRANT UPDATE(routing_skills) ON v2_routing.queue_members TO v2_routing")
 	checkProbe("task-initiator", "/readyz", 200)
+	capacityProfiles := []string{"task-initiator", "agent-presence", "queue-position"}
+	execSQL("REVOKE EXECUTE ON FUNCTION v2_routing.channel_open(jsonb,text,text[]) FROM v2_routing")
+	for _, mode := range capacityProfiles {
+		checkProbe(mode, "/readyz", 503)
+	}
+	execSQL("GRANT EXECUTE ON FUNCTION v2_routing.channel_open(jsonb,text,text[]) TO v2_routing")
+	for _, mode := range capacityProfiles {
+		checkProbe(mode, "/readyz", 200)
+	}
 	execSQL("GRANT SELECT ON v2_history.events TO v2_worker_pool")
 	checkProbe("worker-pool", "/readyz", 503)
 	execSQL("REVOKE SELECT ON v2_history.events FROM v2_worker_pool")
@@ -688,7 +697,10 @@ func TestCoreServices(t *testing.T) {
 		t.Logf("TOP-5/6 %s isolated outage and restart passed", target.mode)
 	}
 	fixture.foreign = login("core-second", "admin")
-	testPriority(t, fixture)
+	testPriority(t, fixture, func(mode string) {
+		stop[mode](syscall.SIGTERM)
+		stop[mode] = start(mode)
+	})
 	testCampaigns(t, fixture)
 	testServicePurge(t, fixture)
 	// Backpressure from the real bounded intake queue must survive both hops.

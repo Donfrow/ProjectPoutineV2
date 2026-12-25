@@ -123,7 +123,7 @@ var coreReads = map[string]string{
  ('v2_routing.queues','tenant_scope','tenant_id id policy_revision required_skill overflow_seconds'),
  ('v2_identity.users','users_read','tenant_id id role active'),
  ('v2_routing.interactions','tenant_scope','tenant_id id queue_id assigned_agent_id revision state callback_source_id work_kind enqueued_at external_id voice_call_id voice_deadline offer_expires_at'),
- ('v2_routing.agent_state','tenant_scope','tenant_id agent_id available digital_max'),
+ ('v2_routing.agent_state','tenant_scope','tenant_id agent_id available digital_max channel_limits'),
  ('v2_routing.queue_members','tenant_scope','tenant_id queue_id agent_id routing_skills reserve_agent slot_enabled dispatch_priority'),
  ('v2_routing.outbox','tenant_scope','tenant_id interaction_id agent_id revision event_kind occurred_at'),
  ('v2_voice.calls','tenant_scope','tenant_id id queue_id routed_queue_id deadline state interaction_id'),
@@ -136,7 +136,7 @@ var coreReads = map[string]string{
  ('v2_history.events','core_history_reader','tenant_id event_id interaction_id revision kind occurred_at')`,
 	"task-initiator": `
  ('v2_identity.users','users_read','tenant_id id active role'),
- ('v2_routing.agent_state','tenant_scope','tenant_id agent_id available digital_max capacity_revision'),
+ ('v2_routing.agent_state','tenant_scope','tenant_id agent_id available digital_max capacity_revision channel_limits'),
  ('v2_routing.queues','tenant_scope','tenant_id id name policy_revision required_skill overflow_seconds'),
  ('v2_routing.queue_members','tenant_scope','tenant_id queue_id agent_id routing_skills reserve_agent slot_enabled dispatch_priority'),
  ('v2_routing.intake_outbox','tenant_scope','tenant_id id queue_id subject external_id event_id dispatch_after delivered_at received_at history_required'),
@@ -144,7 +144,7 @@ var coreReads = map[string]string{
  ('v2_routing.outbox','tenant_scope','tenant_id interaction_id event_kind')`,
 	"agent-presence": `
  ('v2_identity.users','users_read','tenant_id id active role'),
- ('v2_routing.agent_state','tenant_scope','tenant_id agent_id available idle_since digital_max'),
+ ('v2_routing.agent_state','tenant_scope','tenant_id agent_id available idle_since digital_max channel_limits'),
  ('v2_routing.interactions','tenant_scope','tenant_id id queue_id assigned_agent_id subject state revision offer_expires_at voice_deadline voice_can_answer voice_end_pending voice_browser_media work_kind callback_source_id external_id slot_number'),
  ('v2_routing.queue_members','tenant_scope','tenant_id queue_id agent_id'),
  ('v2_routing.queue_disposition_groups','tenant_scope','tenant_id queue_id group_id'),
@@ -203,6 +203,9 @@ func corePermissionCheck(mode string) string {
       SELECT FROM pg_policy p WHERE p.polrelid=c.oid AND p.polname='tenant_scope'
        AND p.polcmd IN ('*','r') AND (0=ANY(p.polroles) OR r.oid=ANY(p.polroles)) AND p.polpermissive))
  )`
+	if mode == "queue-position" || mode == "agent-presence" || mode == "task-initiator" {
+		query += " AND (" + routing.ChannelCapacityCheck + ")"
+	}
 	if mode == "queue-position" {
 		query += ` AND current_setting('transaction_read_only')='on'
 		AND has_function_privilege('v2_identity.position_online(uuid,uuid,bytea)','EXECUTE')
@@ -236,10 +239,7 @@ func corePermissionCheck(mode string) string {
 		query += ` AND has_table_privilege('v2_routing.agent_state','INSERT')
 		 AND has_column_privilege('v2_routing.agent_state','digital_max','UPDATE')
 		 AND has_column_privilege('v2_routing.agent_state','capacity_revision','UPDATE')
-		 AND EXISTS (SELECT FROM pg_trigger WHERE tgrelid='v2_routing.interactions'::regclass
-		   AND tgname='allocate_slot' AND tgenabled IN ('O','A') AND tgfoid='v2_routing.allocate_slot()'::regprocedure)
-		 AND EXISTS (SELECT FROM pg_index WHERE indexrelid='v2_routing.agent_one_open_with_callback_delivery'::regclass
-		   AND indisvalid AND indisunique AND indnkeyatts=3 AND pg_get_indexdef(indexrelid,3,false)='slot_number')`
+		 AND has_column_privilege('v2_routing.agent_state','channel_limits','UPDATE')`
 		query += ` AND has_function_privilege('v2_routing.intake_due(uuid)','EXECUTE')
    AND NOT EXISTS (SELECT FROM unnest(ARRAY['policy_revision','required_skill','overflow_seconds']) AS field
        WHERE NOT has_column_privilege('v2_routing.queues',field,'UPDATE'))

@@ -44,6 +44,13 @@ func run(parent context.Context) error {
 	matcher := redismatch.New(addr, password)
 	defer matcher.Close()
 	store := routing.NewSessionRouter(db, matcher)
+	var capacityReady bool
+	startup, done := context.WithTimeout(parent, 6*time.Second)
+	err = db.QueryRowContext(startup, "SELECT "+routing.ChannelCapacityCheck).Scan(&capacityReady)
+	done()
+	if err != nil || !capacityReady {
+		return errors.New("routing capacity migration or privileges missing")
+	}
 	ctx, cancel := context.WithCancel(parent)
 	var workers sync.WaitGroup
 	defer func() { cancel(); workers.Wait() }()
@@ -54,6 +61,10 @@ func run(parent context.Context) error {
 		scan(ctx, func(c context.Context, after any) ([]string, error) { return page(c, db, after) }, store.Dispatch, hints, time.Second)
 	})
 	ready := func(c context.Context) bool {
+		var ok bool
+		if err := db.QueryRowContext(c, "SELECT "+routing.ChannelCapacityCheck).Scan(&ok); err != nil || !ok {
+			return false
+		}
 		_, err := page(c, db, nil)
 		return err == nil && probe(c, matcher)
 	}

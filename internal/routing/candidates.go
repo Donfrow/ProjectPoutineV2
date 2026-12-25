@@ -18,22 +18,27 @@ const (
 	matchRank               = `i.enqueued_at,coalesce(i.callback_source_id,i.id),i.id`
 	occupiedStates          = `('offered','connecting','active','wrap_up','callback_offered','callback_reserved','callback_active','callback_wrap_up')`
 	digitalTask             = `(i.voice_deadline IS NULL AND i.work_kind='standard')`
+	taskChannel             = `v2_routing.task_channel(i.work_kind,i.voice_deadline,i.external_id)`
 	exclusiveLane           = ":exclusive"
 	// One row per membership, with occupancy across all queues. Voice,
 	// voicemail and callbacks each need exclusive ownership of the agent.
 	occupancyJoin = ` CROSS JOIN LATERAL (
 		SELECT count(*) AS occupied, coalesce(bool_or(voice_deadline IS NOT NULL OR work_kind<>'standard'),false) AS exclusive_work,
-		       coalesce(bool_or(state IN ('wrap_up','callback_wrap_up')),false) AS wrapping
+		       coalesce(bool_or(state IN ('wrap_up','callback_wrap_up')),false) AS wrapping,
+		       coalesce(array_agg(v2_routing.task_channel(work_kind,voice_deadline,external_id)),'{}') AS channels
 		FROM v2_routing.interactions current_work
 		WHERE current_work.tenant_id=m.tenant_id AND current_work.assigned_agent_id=m.agent_id
 		AND current_work.state IN ` + occupiedStates + `
 	) AS capacity `
 	digitalRoom = `(NOT capacity.exclusive_work AND capacity.occupied < a.digital_max)`
-	roomForTask = digitalRoom + ` AND (capacity.occupied=0 OR ` + digitalTask + `)`
+	roomForTask = digitalRoom + ` AND CASE WHEN ` + digitalTask + `
+		THEN v2_routing.channel_open(a.channel_limits,` + taskChannel + `,capacity.channels)
+		ELSE capacity.occupied=0 END`
 )
 
 func actualQueue(lane string) string {
-	return strings.TrimSuffix(strings.TrimSuffix(lane, primaryOnly), exclusiveLane)
+	queue, _, _ := strings.Cut(lane, ":")
+	return queue
 }
 
 type PendingCandidate struct {
@@ -70,7 +75,8 @@ type preparedOffer struct {
 }
 
 func pendingCandidates(ctx context.Context, tx *sql.Tx, tenant string) ([]PendingCandidate, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT i.id,i.queue_id,i.revision::text,`+overflowReady+`,`+digitalTask+` FROM v2_routing.interactions AS i
+	rows, err := tx.QueryContext(ctx, `SELECT i.id,i.queue_id,i.revision::text,`+overflowReady+`,
+		CASE WHEN `+digitalTask+` THEN ':'||`+taskChannel+` ELSE '`+exclusiveLane+`' END FROM v2_routing.interactions AS i
 		JOIN v2_routing.queues q ON q.tenant_id=i.tenant_id AND q.id=i.queue_id
 		WHERE i.tenant_id = $1 AND `+matchableWork+`
 		ORDER BY `+matchRank+` LIMIT $2`, tenant, maxMatchCandidates+1)
@@ -84,13 +90,12 @@ func pendingCandidates(ctx context.Context, tx *sql.Tx, tenant string) ([]Pendin
 			return nil, ErrMatcherUnavailable
 		}
 		var task PendingCandidate
-		var overflow, digital bool
-		if err := rows.Scan(&task.ID, &task.QueueID, &task.Revision, &overflow, &digital); err != nil {
+		var overflow bool
+		var suffix string
+		if err := rows.Scan(&task.ID, &task.QueueID, &task.Revision, &overflow, &suffix); err != nil {
 			return nil, err
 		}
-		if !digital {
-			task.QueueID += exclusiveLane
-		}
+		task.QueueID += suffix
 		if !overflow {
 			task.QueueID += primaryOnly
 		}
@@ -112,7 +117,13 @@ func (s *Store) readyCandidates(ctx context.Context, tx *sql.Tx, tenant string, 
 	if s.requireSession {
 		session = " AND v2_identity.routing_session(a.agent_id,false)"
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT a.agent_id,m.queue_id,m.reserve_agent,capacity.occupied=0 FROM v2_routing.agent_state AS a
+	// CAP-1. Split the ephemeral snapshot by eligible channel so a blocked
+	// head cannot hide other work in the same queue. The validation trigger
+	// restricts keys to the six fixed channel names (no ',' or ':').
+	rows, err := tx.QueryContext(ctx, `SELECT a.agent_id,m.queue_id,m.reserve_agent,capacity.occupied=0,
+		ARRAY_TO_STRING(ARRAY(SELECT channel FROM jsonb_object_keys(a.channel_limits) AS k(channel)
+			WHERE v2_routing.channel_open(a.channel_limits,channel,capacity.channels)),',')
+		FROM v2_routing.agent_state AS a
 		JOIN v2_identity.users AS u ON u.tenant_id = a.tenant_id AND u.id = a.agent_id
 		JOIN v2_routing.queue_members AS m ON m.tenant_id = a.tenant_id AND m.agent_id = a.agent_id
 		JOIN v2_routing.queues q ON q.tenant_id=m.tenant_id AND q.id=m.queue_id
@@ -133,18 +144,15 @@ func (s *Store) readyCandidates(ctx context.Context, tx *sql.Tx, tenant string, 
 			return nil, ErrMatcherUnavailable
 		}
 		rowsRead++
-		var agent, queue string
+		var agent, queue, channels string
 		var reserve, empty bool
-		if err := rows.Scan(&agent, &queue, &reserve, &empty); err != nil {
+		if err := rows.Scan(&agent, &queue, &reserve, &empty, &channels); err != nil {
 			return nil, err
 		}
-		for _, lane := range []string{queue, queue + exclusiveLane} {
-			if lane != queue && !empty {
-				continue
-			}
+		addLane := func(lane string) {
 			primary := !reserve && requested[lane+primaryOnly]
 			if !primary && !requested[lane] {
-				continue
+				return
 			}
 			if len(agents) == 0 || agents[len(agents)-1].ID != agent {
 				agents = append(agents, ReadyCandidate{ID: agent})
@@ -155,6 +163,14 @@ func (s *Store) readyCandidates(ctx context.Context, tx *sql.Tx, tenant string, 
 			}
 			if primary {
 				current.QueueIDs = append(current.QueueIDs, lane+primaryOnly)
+			}
+		}
+		if empty {
+			addLane(queue + exclusiveLane)
+		}
+		if channels != "" {
+			for channel := range strings.SplitSeq(channels, ",") {
+				addLane(queue + ":" + channel)
 			}
 		}
 	}

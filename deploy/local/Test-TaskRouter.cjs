@@ -2,7 +2,7 @@
 // Run with node deploy/local/Test-TaskRouter.cjs from a warmed Go checkout.
 // All servers share a loopback-only namespace. Nothing connects to the installed stack.
 const {execFileSync} = require("node:child_process");
-const {randomBytes, randomUUID} = require("node:crypto");
+const {createHash, randomBytes, randomUUID} = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 const {schema} = require("./Build-RecoveryKit.cjs");
@@ -32,6 +32,101 @@ function start(name, ...args) {
   if (!/^[a-f0-9]{64}$/.test(id)) throw Error("Missing disposable container ID");
   containers.unshift(id);
 }
+
+// CAP-1/2, D-19. Use an isolated tenant and the runtime routing role for
+// policy writes. Run after the other suites so no live worker can intervene.
+function checkChannelCapacity(sql) {
+  const tenant = randomUUID(), agent = randomUUID(), queue = randomUUID();
+  const seed = `
+    SET app.current_tenant='${tenant}';
+    INSERT INTO v2_identity.tenants(id,slug,name,provision_digest)
+      VALUES ('${tenant}','capacity-upgrade','Capacity QA',decode('00','hex'));
+    INSERT INTO v2_identity.users(tenant_id,id,email,display_name,role,salt,password_hash)
+      VALUES ('${tenant}','${agent}','capacity@example.invalid','QA','agent',decode('00','hex'),decode('00','hex'));
+    SET ROLE v2_routing;
+    INSERT INTO v2_routing.agent_state(tenant_id,agent_id,available,digital_max,capacity_revision)
+      VALUES ('${tenant}','${agent}',true,3,7);
+  `;
+  const change = `
+    UPDATE v2_routing.agent_state SET channel_limits=jsonb_set(channel_limits,'{chat}','{"ready":false,"max":1}'),
+      capacity_revision=capacity_revision+1 WHERE tenant_id='${tenant}' AND agent_id='${agent}';
+  `;
+  if (withCore) {
+    // Start listening only after the seed commits. A channel-only edit must
+    // wake both consumers, exposing only the recipient hash to the workspace.
+    const recipient = createHash("sha256").update(tenant+":"+agent).digest("hex");
+    const hints = sql(db, seed+`
+      \\set QUIET off
+      LISTEN v2_router_wake;
+      LISTEN v2_workspace_changes;
+      ${change}
+      SELECT 1;
+    `);
+    if (!hints.includes('"v2_router_wake" received') ||
+        !hints.includes('"v2_workspace_changes" with payload "'+recipient+'"') ||
+        hints.includes(tenant) || hints.includes(agent)) {
+      throw Error("Missing or unsafe channel capacity notification");
+    }
+    console.log("CAP-1 channel edit woke Router and the scoped workspace");
+    return;
+  }
+  const migration = fs.readFileSync(path.join(root,"internal/routing/schema.sql"),"utf8");
+  const defaults = Object.fromEntries(["chat","sms","email","whatsapp","customapi","synthetic"]
+    .map(channel=>[channel,{ready:true,max:4}]));
+  const retained = {...defaults,chat:{ready:false,max:1}};
+  const check = (revision,limits)=>`
+    SET ROLE v2_routing;
+    DO $$ BEGIN
+      IF NOT EXISTS (SELECT FROM v2_routing.agent_state a JOIN v2_routing.interactions i
+          ON i.tenant_id=a.tenant_id AND i.assigned_agent_id=a.agent_id
+          WHERE a.tenant_id='${tenant}' AND a.agent_id='${agent}' AND a.digital_max=3 AND a.available
+          AND a.capacity_revision=${revision} AND a.channel_limits='${JSON.stringify(limits)}'::jsonb
+          AND i.external_id='chat:upgrade' AND i.state='active' AND i.slot_number=1)
+      THEN RAISE EXCEPTION 'Channel capacity upgrade lost settings or active work'; END IF;
+      BEGIN
+        UPDATE v2_routing.agent_state SET channel_limits=channel_limits-'chat' WHERE agent_id='${agent}';
+        RAISE EXCEPTION 'Incomplete channel policy accepted';
+      EXCEPTION WHEN check_violation THEN NULL;
+      END;
+    END $$;
+  `;
+  sql(db,`
+    SET client_min_messages=warning;
+    BEGIN;
+    SET ROLE v2_schema_owner;
+    DROP TRIGGER task_router_available ON v2_routing.agent_state;
+    DROP TRIGGER validate_channel_limits ON v2_routing.agent_state;
+    DROP TRIGGER allocate_slot ON v2_routing.interactions;
+    ALTER TABLE v2_routing.agent_state DROP COLUMN channel_limits;
+    RESET ROLE;
+    ${seed}
+    INSERT INTO v2_routing.queues(tenant_id,id,name) VALUES ('${tenant}','${queue}','QA');
+    INSERT INTO v2_routing.interactions(tenant_id,queue_id,external_id,subject,state,assigned_agent_id)
+      VALUES ('${tenant}','${queue}','chat:upgrade','QA','active','${agent}');
+    SET ROLE v2_schema_owner;
+    ${migration}
+    ${check(7,defaults)}
+    ${change}
+    SET ROLE v2_schema_owner;
+    ${migration}
+    ${check(8,retained)}
+    -- Callback owners with only a column grant must still be able to
+    -- release work without reading or editing the agent's channel policy.
+    RESET ROLE;
+    CREATE ROLE capacity_idle_writer NOLOGIN;
+    GRANT USAGE ON SCHEMA v2_routing TO capacity_idle_writer;
+    GRANT SELECT(tenant_id,agent_id),UPDATE(idle_since) ON v2_routing.agent_state TO capacity_idle_writer;
+    SET ROLE capacity_idle_writer;
+    DO $$ BEGIN
+      UPDATE v2_routing.agent_state SET idle_since=clock_timestamp()
+        WHERE tenant_id='${tenant}' AND agent_id='${agent}';
+      IF NOT FOUND THEN RAISE EXCEPTION 'Restricted idle update missed the agent'; END IF;
+    END $$;
+    ROLLBACK;
+  `);
+  console.log("CAP-1/2 upgrade and replay retained active work, revisions and channel limits");
+}
+
 try {
   const builds = [["api",["test","-c"],"./cmd/platform"]];
   if (withCore) builds.push(["platform",["build"],"./cmd/platform"]);
@@ -170,6 +265,7 @@ try {
   }
   for (const name of binaries) docker(["cp",path.join(dir,name),pg+":/tmp/"+name]);
   docker(["exec",pg,"chmod","755",...binaries.map(name=>"/tmp/"+name)]);
+  console.log("Deployed Linux binaries (SHA-256)\n"+docker(["exec",pg,"sha256sum",...binaries.map(name=>"/tmp/"+name)]));
   const tests = withCore ? [["api","TestCoreServices"]]
     : withHistory ? [["api","TestRouterJSON"],["qa","TestIntakeHistoryGrants"],["history","TestIntakeHistoryRelay"]]
     : [["qa","TestTaskRouterRecovery"],["qa","TestIntakeRecovery"],["api","TestRouterJSON"],["qa","TestCoreScale"]];
@@ -179,6 +275,7 @@ try {
     console.log(result);
     if (!result.includes("--- PASS: "+test+" ")) throw Error("Missing successful "+test);
   }
+  if (withHistory || withCore) checkChannelCapacity(sql);
 } catch (error) {
   console.error(String(error.stdout || error.message).replaceAll(password,"[redacted]"));
   process.exitCode=1;

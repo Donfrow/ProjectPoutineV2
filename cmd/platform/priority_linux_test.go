@@ -13,7 +13,7 @@ import (
 	"projectpoutinev2/internal/routing"
 )
 
-func testPriority(t *testing.T, f coreFixture) {
+func testPriority(t *testing.T, f coreFixture, restart func(string)) {
 	t.Helper()
 	var queue routing.Queue
 	f.call(f.admin, "admin/queues", `{"name":"Overflow QA"}`, 201, &queue)
@@ -23,6 +23,22 @@ func testPriority(t *testing.T, f coreFixture) {
 	f.call(f.admin, "admin/members", fmt.Sprintf(`{"queueId":"%s","agentId":"%s"}`, queue.ID, agent.ID), 200, nil)
 	h := f.call("", "login", fmt.Sprintf(`{"tenant":"core-first","email":"reserve@core.invalid","password":"%s"}`, password), 200, nil)
 	cookie, _, _ := strings.Cut(h.Get("Set-Cookie"), ";")
+	lookup := "admin?agentIds=" + agent.ID
+	var members struct {
+		Agents []identity.User `json:"agents"`
+	}
+	f.call(f.admin, lookup, "", 200, &members)
+	if len(members.Agents) != 1 || members.Agents[0].ID != agent.ID || members.Agents[0].DisplayName != "Reserve" {
+		t.Fatal("agent name lookup did not select only the requested agent")
+	}
+	f.call(f.foreign, lookup, "", 200, &members)
+	if len(members.Agents) != 0 {
+		t.Fatal("foreign directory leaked a member")
+	}
+	f.call(cookie, lookup, "", 403, nil)
+	for _, bad := range []string{"admin?agentIds=", lookup + "&agentIds=" + agent.ID, lookup + ",bad", lookup + strings.Repeat(","+agent.ID, 100)} {
+		f.call(f.admin, bad, "", 400, nil)
+	}
 	f.call(cookie, "agent/availability", `{"available":true}`, 200, nil)
 	var receipt routing.IntakeReceipt
 	f.call(f.admin, "admin/interactions", fmt.Sprintf(`{"queueId":"%s","externalId":"overflow-test","subject":"Synthetic"}`, queue.ID), 201, &receipt)
@@ -124,6 +140,62 @@ func testPriority(t *testing.T, f coreFixture) {
 	if slots.DigitalMax != 2 || len(slots.Assignments) != 2 || slots.Assignments[0].Work.ID == slots.Assignments[1].Work.ID {
 		t.Fatal("agent did not receive both assignments")
 	}
+	// CAP-1/2. A paused channel still holds its existing assignments. Both
+	// limits belong to the agent, even when each task is in a different queue.
+	if len(slots.ChannelOccupied) != 6 || slots.ChannelOccupied["synthetic"] != 2 || len(slots.ChannelLimits) != 6 {
+		t.Fatal("incomplete agent channel snapshot")
+	}
+	for _, ch := range []string{"chat", "sms", "email", "customapi", "whatsapp", "synthetic"} {
+		limit := slots.ChannelLimits[ch]
+		if limit.Max != 4 || limit.Ready == nil || !*limit.Ready {
+			t.Fatalf("unexpected %s default", ch)
+		}
+	}
+	const limits = `{"chat":{"ready":true,"max":2},"sms":{"ready":true,"max":4},"email":{"ready":true,"max":4},"whatsapp":{"ready":true,"max":4},"customapi":{"ready":true,"max":4},"synthetic":{"ready":false,"max":1}}`
+	const channels = `"digitalMax":2,"capacityRevision":2,"channelLimits":`
+	body := withCapacity(policy.Revision, channels+limits)
+	for _, bad := range []string{"null", "[]", strings.Replace(limits, `"max":2`, `"max":1.5`, 1),
+		strings.Replace(limits, `"ready":true`, `"ready":true,"ready":false`, 1),
+		strings.Replace(limits, `"max":2`, `"max":2,"active":0`, 1)} {
+		f.call(f.admin, path, withCapacity(policy.Revision, channels+bad), 400, nil)
+	}
+	for _, bad := range []string{"{}", strings.Replace(limits, `"chat"`, `"other"`, 1),
+		strings.Replace(limits, `"ready":true,`, "", 1), strings.Replace(limits, `"max":2`, `"max":0`, 1),
+		strings.Replace(limits, `"max":2`, `"max":5`, 1)} {
+		f.call(f.admin, path, withCapacity(policy.Revision, channels+bad), 422, nil)
+	}
+	f.call(f.admin, path, withCapacity(policy.Revision, `"channelLimits":`+limits), 422, nil)
+	f.call(cookie, path, body, 403, nil)
+	f.call(delegate, path, body, 403, nil)
+	f.call(f.foreign, path, body, 404, nil)
+	f.call(f.admin, path, body, 200, &policy)
+	f.call(f.admin, path, withCapacity(policy.Revision, channels+limits), 409, nil)
+	// An older caller omitting the map must preserve the committed policy.
+	f.call(f.admin, path, withCapacity(policy.Revision, `"digitalMax":2,"capacityRevision":3`), 200, nil)
+	for _, profile := range []string{"task-initiator", "agent-presence", "queue-position"} {
+		restart(profile)
+	}
+	var recovered routing.QueuePriority
+	f.call(f.admin, path, "", 200, &recovered)
+	if len(recovered.Members) != 1 || recovered.Members[0].CapacityRevision == nil || *recovered.Members[0].CapacityRevision != 3 {
+		t.Fatal("lost policy version across restart")
+	}
+	var fresh routing.AgentSnapshot
+	f.call(cookie, "agent", "", 200, &fresh)
+	for _, data := range []routing.ChannelLimits{recovered.Members[0].ChannelLimits, fresh.ChannelLimits} {
+		if len(data) != 6 || data["chat"].Max != 2 || data["synthetic"].Max != 1 || data["synthetic"].Ready == nil || *data["synthetic"].Ready {
+			t.Fatal("legacy write or restart lost nondefault channel settings")
+		}
+	}
+	if fresh.ChannelOccupied["synthetic"] != 2 || len(fresh.Assignments) != 2 || fresh.Assignments[0].Work.ID != slots.Assignments[0].Work.ID || fresh.Assignments[1].Work.ID != slots.Assignments[1].Work.ID {
+		t.Fatal("reduction or restart changed live assignments")
+	}
+	var paused queueposition.Result
+	f.call(cookie, "agent/position", fmt.Sprintf(`{"taskId":"%s"}`, receipt.ID), 200, &paused)
+	if paused.State != queueposition.Pending || paused.Wait == nil || paused.Wait.Reason != queueposition.NoServingAgents {
+		t.Fatalf("paused channel altered static eligibility or counted as serving: %+v", paused)
+	}
+	t.Log("CAP-1/2 QPW-2/10 signed-in policy validation, scoped writes, legacy preservation and three profile restarts passed")
 	var board operations.SupervisorSnapshot
 	f.call(f.boss, "supervisor", "", 200, &board)
 	if len(board.Agents) != 1 || board.Agents[0].DigitalMax != 2 || board.Agents[0].Occupied != 1 {

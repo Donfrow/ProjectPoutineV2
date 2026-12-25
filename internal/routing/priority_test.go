@@ -1,6 +1,37 @@
 package routing
 
-import "testing"
+import (
+	"testing"
+
+	"projectpoutinev2/internal/wirejson"
+)
+
+func TestCAP1ChannelPolicy(t *testing.T) {
+	for _, body := range []string{
+		`{"channelLimits":null}`, `{"channelLimits":{}}`,
+		`{"channelLimits":{"chat":{"ready":true,"max":2}}}`,
+		`{"channelLimits":{"sms":{"ready":false,"ready":true,"max":2}}}`,
+	} {
+		var member MemberPriority
+		if wirejson.Decode([]byte(body), &member) && (member.ChannelLimits == nil || member.ChannelLimits.valid()) {
+			t.Fatalf("unsafe channel policy accepted: %s", body)
+		}
+	}
+}
+
+func TestACD6ChannelLanes(t *testing.T) {
+	snap := CandidateSnapshot{
+		Tasks:  []PendingCandidate{{ID: "head", QueueID: "q:chat", Revision: "1"}, {ID: "next", QueueID: "q:sms:primary", Revision: "1"}},
+		Agents: []ReadyCandidate{{ID: "a", QueueIDs: []string{"q:sms:primary"}}},
+	}
+	if _, err := validateCandidates(snap, []Candidate{{ID: "head", AgentID: "a", Revision: "1"}}); err == nil {
+		t.Fatal("accepted a different channel in the same queue")
+	}
+	got, err := validateCandidates(snap, []Candidate{{ID: "next", AgentID: "a", Revision: "1"}})
+	if err != nil || got[0].queue != "q" {
+		t.Fatal("virtual lane leaked into the queue identity", err)
+	}
+}
 
 func TestPriorityValidation(t *testing.T) {
 	if !validRoutingSkills([]string{"spanish", "returns-2"}) || !validRoutingSkills([]string{}) {

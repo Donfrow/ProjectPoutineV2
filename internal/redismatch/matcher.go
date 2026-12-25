@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -42,7 +43,7 @@ func (m *Matcher) Prepare(ctx context.Context, tenant string, snapshot routing.C
 		return nil, err
 	}
 	key := "poutine:v2:match:" + tenant + ":" + hex.EncodeToString(generation[:])
-	input, err := json.Marshal(snapshot)
+	input, err := marshalSnapshot(snapshot)
 	if err != nil {
 		return nil, err
 	}
@@ -60,6 +61,36 @@ func (m *Matcher) Prepare(ctx context.Context, tenant string, snapshot routing.C
 		return nil, errors.New("invalid matching result")
 	}
 	return candidates, nil
+}
+
+// CAP-1, D-8. A membership can serve fourteen channel/overflow lanes.
+// Alias only the lane keys within this disposable generation. Leave the
+// original snapshot untouched for validation against the SQL identities.
+func marshalSnapshot(snapshot routing.CandidateSnapshot) ([]byte, error) {
+	aliases := make(map[string]string)
+	wire := routing.CandidateSnapshot{
+		Tasks:  make([]routing.PendingCandidate, len(snapshot.Tasks)),
+		Agents: make([]routing.ReadyCandidate, len(snapshot.Agents)),
+	}
+	for i, task := range snapshot.Tasks {
+		if _, ok := aliases[task.QueueID]; !ok {
+			aliases[task.QueueID] = strconv.FormatInt(int64(len(aliases)), 36)
+		}
+		task.QueueID = aliases[task.QueueID]
+		wire.Tasks[i] = task
+	}
+	for i, agent := range snapshot.Agents {
+		lanes := make([]string, len(agent.QueueIDs))
+		for j, lane := range agent.QueueIDs {
+			alias, ok := aliases[lane]
+			if !ok {
+				return nil, errors.New("unknown matching lane")
+			}
+			lanes[j] = alias
+		}
+		wire.Agents[i] = routing.ReadyCandidate{ID: agent.ID, QueueIDs: lanes}
+	}
+	return json.Marshal(wire)
 }
 
 // Input arrays carry canonical database ordering. IDs and revisions are

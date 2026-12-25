@@ -236,4 +236,24 @@ func testDispatchPriority(t *testing.T, owner, work *sql.DB, matcher routing.Can
 	expectState(err, "23505")
 	must(tx.Rollback())
 	t.Log("CAP-1/2 agent-wide slots, admission fencing, expiry, concurrency and safe reduction passed")
+
+	// CAP-1. The database must reject incomplete or malformed maps even when
+	// a writer bypasses the API. Include missing fields and explicit nulls.
+	for _, expression := range []string{
+		"'{}'::jsonb", "'null'::jsonb", "channel_limits - 'chat'",
+		"channel_limits || jsonb_build_object('other',channel_limits->'sms')",
+		"channel_limits #- '{sms,ready}'", "channel_limits #- '{chat,max}'",
+		"jsonb_set(channel_limits,'{email,ready}','null')",
+		"jsonb_set(channel_limits,'{email,ready}','1')",
+		"jsonb_set(channel_limits,'{email,max}','null')",
+		"jsonb_set(channel_limits,'{email,max}','1.5')",
+		"jsonb_set(channel_limits,'{email,max}','5')",
+		"jsonb_set(channel_limits,'{email,max}','0')",
+		"jsonb_set(channel_limits,'{email,max}','\"2\"')",
+		"jsonb_set(channel_limits,'{chat,active}','1')",
+	} {
+		_, err = owner.ExecContext(ctx, "UPDATE v2_routing.agent_state SET channel_limits="+expression+" WHERE tenant_id=$1 AND agent_id=$2", tenant, second)
+		expectState(err, "23514")
+	}
+	testChannelCapacity(t, owner, work, store, admin)
 }

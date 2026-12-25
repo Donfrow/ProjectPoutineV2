@@ -58,7 +58,7 @@ $$;
 REVOKE ALL ON FUNCTION v2_identity.signal_workspace() FROM PUBLIC;
 CREATE OR REPLACE TRIGGER workspace_changes AFTER INSERT OR UPDATE OF state,assigned_agent_id,queue_id,revision OR DELETE
  ON v2_routing.interactions FOR EACH ROW EXECUTE FUNCTION v2_identity.signal_workspace();
-CREATE OR REPLACE TRIGGER workspace_changes AFTER INSERT OR UPDATE OF available,digital_max OR DELETE
+CREATE OR REPLACE TRIGGER workspace_changes AFTER INSERT OR UPDATE OF available,digital_max,channel_limits OR DELETE
  ON v2_routing.agent_state FOR EACH ROW EXECUTE FUNCTION v2_identity.signal_workspace();
 CREATE OR REPLACE TRIGGER workspace_changes AFTER INSERT OR UPDATE OR DELETE
  ON v2_routing.queue_members FOR EACH ROW EXECUTE FUNCTION v2_identity.signal_workspace();

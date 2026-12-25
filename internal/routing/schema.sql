@@ -138,16 +138,68 @@ CREATE INDEX IF NOT EXISTS live_work_including_connecting ON v2_routing.interact
 WHERE state IN ('pending', 'offered', 'connecting', 'active', 'wrap_up');
 CREATE INDEX IF NOT EXISTS callback_work_for_routing ON v2_routing.interactions (tenant_id)
 WHERE state IN ('callback_waiting','callback_offered','callback_reserved');
+-- CAP-1/2. Classify trusted routing identities once for dispatch, admission,
+-- Agent snapshots and Queue Position. No subject or customer data is used.
+CREATE OR REPLACE FUNCTION v2_routing.task_channel(kind text, deadline timestamptz, external_key text)
+RETURNS text LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $channel$
+    SELECT CASE WHEN kind='callback' OR deadline IS NOT NULL THEN 'voice'
+        WHEN kind='voicemail' THEN 'voicemail'
+        WHEN external_key LIKE 'chat:%' THEN 'chat'
+        WHEN external_key LIKE 'sms:%' THEN 'sms'
+        WHEN external_key LIKE 'mailbox:%' THEN 'email'
+        WHEN external_key LIKE 'whatsapp:%' THEN 'whatsapp'
+        WHEN external_key LIKE 'customapi:%' THEN 'customapi'
+        ELSE 'synthetic' END
+$channel$;
+CREATE OR REPLACE FUNCTION v2_routing.default_channel_limits() RETURNS jsonb
+LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $defaults$
+    SELECT '{"chat":{"ready":true,"max":4},"sms":{"ready":true,"max":4},
+             "email":{"ready":true,"max":4},"whatsapp":{"ready":true,"max":4},
+             "customapi":{"ready":true,"max":4},"synthetic":{"ready":true,"max":4}}'::jsonb
+$defaults$;
+-- Callback owners update only available or idle_since. A CHECK calling a
+-- private helper would also require those roles to execute that helper on
+-- every release. Validate at the policy write boundary instead.
+CREATE OR REPLACE FUNCTION v2_routing.validate_channel_limits() RETURNS trigger
+LANGUAGE plpgsql SET search_path=pg_catalog AS $valid$
+BEGIN
+    IF jsonb_typeof(NEW.channel_limits) IS DISTINCT FROM 'object' THEN
+        RAISE EXCEPTION 'expected a channel policy' USING ERRCODE='23514';
+    END IF;
+    IF NOT (SELECT count(*)=6 AND bool_and((
+            v2_routing.default_channel_limits() ? key AND
+            jsonb_typeof(value->'ready')='boolean' AND jsonb_typeof(value->'max')='number' AND
+            value->>'max' IN ('1','2','3','4') AND
+            value=jsonb_build_object('ready',value->'ready','max',value->'max')
+        ) IS TRUE) FROM jsonb_each(NEW.channel_limits)) THEN
+        RAISE EXCEPTION 'invalid channel policy' USING ERRCODE='23514';
+    END IF;
+    RETURN NEW;
+END;
+$valid$;
+CREATE OR REPLACE FUNCTION v2_routing.channel_open(limits jsonb, channel text, occupied text[]) RETURNS boolean
+LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $open$
+    SELECT ((limits->channel->>'ready')::boolean
+        AND cardinality(array_positions(occupied,channel)) < (limits->channel->>'max')::integer) IS TRUE
+$open$;
+REVOKE ALL ON FUNCTION v2_routing.task_channel(text,timestamptz,text), v2_routing.default_channel_limits(),
+    v2_routing.validate_channel_limits(), v2_routing.channel_open(jsonb,text,text[]) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION v2_routing.task_channel(text,timestamptz,text), v2_routing.default_channel_limits(),
+    v2_routing.channel_open(jsonb,text,text[]) TO v2_routing;
+
 -- CAP-1/2, ACD-3/5. The occupied rows are authoritative, including after a
 -- capacity reduction. Allocate a physical slot only when acquiring new work.
 -- This applies equally to leased dispatch, manual and direct writer paths.
-CREATE OR REPLACE FUNCTION v2_routing.allocate_slot() RETURNS trigger
+CREATE OR REPLACE FUNCTION v2_routing.allocate_channel_slot() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $slots$
 DECLARE
     scope uuid := nullif(current_setting('app.current_tenant',true),'')::uuid;
     ceiling integer;
     used integer[];
     exclusive_work boolean;
+    limits jsonb;
+    assigned_channels text[];
+    channel text := v2_routing.task_channel(NEW.work_kind,NEW.voice_deadline,NEW.external_id);
 BEGIN
     -- Never accept a tenant selected by the row in place of a caller scope.
     -- Only an unrestricted bootstrap actor may populate a pristine fixture.
@@ -156,12 +208,15 @@ BEGIN
         OR NOT EXISTS (SELECT FROM pg_roles WHERE rolname=session_user AND rolsuper)) THEN
         RAISE EXCEPTION 'slot admission requires matching tenant scope' USING ERRCODE='42501';
     END IF;
-    IF TG_OP='UPDATE' AND OLD.tenant_id=NEW.tenant_id AND OLD.assigned_agent_id=NEW.assigned_agent_id
-       AND OLD.state IN ('offered','connecting','active','wrap_up','callback_offered','callback_reserved','callback_active','callback_wrap_up')
-       AND (OLD.voice_deadline IS NULL AND OLD.work_kind='standard') =
-           (NEW.voice_deadline IS NULL AND NEW.work_kind='standard') THEN
-        NEW.slot_number := OLD.slot_number;
-        RETURN NEW;
+    IF TG_OP='UPDATE' AND OLD.state IN ('offered','connecting','active','wrap_up','callback_offered','callback_reserved','callback_active','callback_wrap_up') THEN
+        IF channel IS DISTINCT FROM v2_routing.task_channel(OLD.work_kind,OLD.voice_deadline,OLD.external_id)
+           OR NEW.work_kind IS DISTINCT FROM OLD.work_kind THEN
+            RAISE EXCEPTION 'occupied work cannot change channels' USING ERRCODE='23514';
+        END IF;
+        IF OLD.tenant_id=NEW.tenant_id AND OLD.assigned_agent_id=NEW.assigned_agent_id THEN
+            NEW.slot_number := OLD.slot_number;
+            RETURN NEW;
+        END IF;
     END IF;
     -- A frozen snapshot cannot safely re-check another writer after waiting.
     IF current_setting('transaction_isolation') IN ('repeatable read','serializable') THEN
@@ -171,13 +226,20 @@ BEGIN
         PERFORM set_config('app.current_tenant',NEW.tenant_id::text,true);
     END IF;
     PERFORM pg_advisory_xact_lock(hashtextextended(NEW.tenant_id::text,963634));
-    SELECT digital_max INTO ceiling FROM v2_routing.agent_state
+    SELECT digital_max,channel_limits INTO ceiling,limits FROM v2_routing.agent_state
        WHERE tenant_id=NEW.tenant_id AND agent_id=NEW.assigned_agent_id FOR SHARE;
-    SELECT coalesce(array_agg(slot_number),'{}'),bool_or(voice_deadline IS NOT NULL OR work_kind<>'standard')
-      INTO used,exclusive_work FROM v2_routing.interactions
+    IF NOT FOUND THEN
+        ceiling := 1;
+        limits := v2_routing.default_channel_limits();
+    END IF;
+    SELECT coalesce(array_agg(slot_number),'{}'),bool_or(voice_deadline IS NOT NULL OR work_kind<>'standard'),
+           coalesce(array_agg(v2_routing.task_channel(work_kind,voice_deadline,external_id)),'{}')
+      INTO used,exclusive_work,assigned_channels FROM v2_routing.interactions
       WHERE tenant_id=NEW.tenant_id AND assigned_agent_id=NEW.assigned_agent_id AND id<>NEW.id
         AND state IN ('offered','connecting','active','wrap_up','callback_offered','callback_reserved','callback_active','callback_wrap_up');
-    IF cardinality(used)>=coalesce(ceiling,1) OR exclusive_work
+    IF cardinality(used)>=ceiling OR exclusive_work
+       OR (NEW.voice_deadline IS NULL AND NEW.work_kind='standard'
+           AND NOT v2_routing.channel_open(limits,channel,assigned_channels))
        OR (cardinality(used)>0 AND (NEW.voice_deadline IS NOT NULL OR NEW.work_kind<>'standard')) THEN
         RAISE EXCEPTION 'agent capacity exhausted' USING ERRCODE='23505';
     END IF;
@@ -188,7 +250,7 @@ BEGIN
     RETURN NEW;
 END;
 $slots$;
-REVOKE ALL ON FUNCTION v2_routing.allocate_slot() FROM PUBLIC;
+REVOKE ALL ON FUNCTION v2_routing.allocate_channel_slot() FROM PUBLIC;
 
 -- D-19. Preserve the callback compatibility index name and predicate. Replace
 -- its original single-slot key and install the guard in one transaction.
@@ -197,7 +259,10 @@ BEGIN
     PERFORM pg_advisory_xact_lock(38210,6147);
     ALTER TABLE v2_routing.agent_state
         ADD COLUMN IF NOT EXISTS digital_max smallint NOT NULL DEFAULT 1 CHECK (digital_max BETWEEN 1 AND 4),
+        ADD COLUMN IF NOT EXISTS channel_limits jsonb NOT NULL DEFAULT v2_routing.default_channel_limits(),
         ADD COLUMN IF NOT EXISTS capacity_revision bigint NOT NULL DEFAULT 1 CHECK (capacity_revision>0);
+    CREATE OR REPLACE TRIGGER validate_channel_limits BEFORE INSERT OR UPDATE OF channel_limits ON v2_routing.agent_state
+        FOR EACH ROW EXECUTE FUNCTION v2_routing.validate_channel_limits();
     ALTER TABLE v2_routing.interactions
         ADD COLUMN IF NOT EXISTS slot_number smallint NOT NULL DEFAULT 1 CHECK (slot_number BETWEEN 1 AND 4);
     IF NOT EXISTS (SELECT FROM pg_index WHERE indexrelid=to_regclass('v2_routing.agent_one_open_with_callback_delivery')
@@ -209,7 +274,7 @@ BEGIN
     DROP TRIGGER IF EXISTS allocate_slot ON v2_routing.interactions;
     CREATE TRIGGER allocate_slot BEFORE INSERT OR UPDATE ON v2_routing.interactions
         FOR EACH ROW WHEN (NEW.state IN ('offered','connecting','active','wrap_up','callback_offered','callback_reserved','callback_active','callback_wrap_up'))
-        EXECUTE FUNCTION v2_routing.allocate_slot();
+        EXECUTE FUNCTION v2_routing.allocate_channel_slot();
 END;
 $routing_slots$;
 DROP INDEX IF EXISTS v2_routing.agent_one_open_with_callback_reservation;
@@ -378,7 +443,7 @@ DROP TRIGGER IF EXISTS task_router_work ON v2_routing.interactions;
 CREATE TRIGGER task_router_work AFTER INSERT OR UPDATE OF state,queue_id ON v2_routing.interactions
     FOR EACH ROW EXECUTE FUNCTION v2_routing.wake_router();
 DROP TRIGGER IF EXISTS task_router_available ON v2_routing.agent_state;
-CREATE TRIGGER task_router_available AFTER INSERT OR UPDATE OF available,digital_max ON v2_routing.agent_state
+CREATE TRIGGER task_router_available AFTER INSERT OR UPDATE OF available,digital_max,channel_limits ON v2_routing.agent_state
     FOR EACH ROW WHEN (NEW.available) EXECUTE FUNCTION v2_routing.wake_router();
 DROP TRIGGER IF EXISTS task_router_membership ON v2_routing.queue_members;
 CREATE TRIGGER task_router_membership AFTER INSERT ON v2_routing.queue_members

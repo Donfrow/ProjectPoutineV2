@@ -1,6 +1,7 @@
 package routing
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -25,14 +26,74 @@ const (
 
 var routingSkill = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
 
+// ChannelCapacityCheck is shared by the private profiles and the autonomous
+// dispatcher's readiness probe. A partially applied upgrade must not serve.
+const ChannelCapacityCheck = `has_column_privilege('v2_routing.agent_state','channel_limits','SELECT')
+ AND has_function_privilege('v2_routing.task_channel(text,timestamptz,text)','EXECUTE')
+ AND has_function_privilege('v2_routing.default_channel_limits()','EXECUTE')
+ AND has_function_privilege('v2_routing.channel_open(jsonb,text,text[])','EXECUTE')
+ AND EXISTS (SELECT FROM pg_trigger WHERE tgrelid='v2_routing.agent_state'::regclass
+     AND tgname='validate_channel_limits' AND tgenabled IN ('O','A') AND tgfoid='v2_routing.validate_channel_limits()'::regprocedure)
+ AND EXISTS (SELECT FROM pg_trigger WHERE tgrelid='v2_routing.interactions'::regclass
+     AND tgname='allocate_slot' AND tgenabled IN ('O','A') AND tgfoid='v2_routing.allocate_channel_slot()'::regprocedure)
+ AND EXISTS (SELECT FROM pg_index WHERE indexrelid='v2_routing.agent_one_open_with_callback_delivery'::regclass
+     AND indisvalid AND indisunique AND indnkeyatts=3 AND pg_get_indexdef(indexrelid,3,false)='slot_number')`
+
 type MemberPriority struct {
-	AgentID          string   `json:"agentId"`
-	Skills           []string `json:"skills"`
-	Reserve          *bool    `json:"reserveAgent"`
-	Slot             *bool    `json:"slotEnabled"`
-	Priority         *int     `json:"dispatchPriority"`
-	DigitalMax       *int     `json:"digitalMax,omitempty"`
-	CapacityRevision *int64   `json:"capacityRevision,omitempty"`
+	AgentID          string        `json:"agentId"`
+	Skills           []string      `json:"skills"`
+	Reserve          *bool         `json:"reserveAgent"`
+	Slot             *bool         `json:"slotEnabled"`
+	Priority         *int          `json:"dispatchPriority"`
+	DigitalMax       *int          `json:"digitalMax,omitempty"`
+	CapacityRevision *int64        `json:"capacityRevision,omitempty"`
+	ChannelLimits    ChannelLimits `json:"channelLimits,omitempty"`
+}
+
+// CAP-1/2. An omitted channel map preserves the policy for existing clients.
+// Explicit null, partial replacements and caller-supplied occupancy are invalid.
+type ChannelLimits map[string]ChannelLimit
+
+type ChannelLimit struct {
+	Ready *bool `json:"ready"`
+	Max   int   `json:"max"`
+}
+
+var digitalChannels = [...]string{"chat", "sms", "email", "whatsapp", "customapi", "synthetic"}
+
+func (limits *ChannelLimits) UnmarshalJSON(data []byte) error {
+	type plain ChannelLimits
+	var parsed plain
+	d := json.NewDecoder(bytes.NewReader(data))
+	d.DisallowUnknownFields()
+	if err := d.Decode(&parsed); err != nil || parsed == nil {
+		return ErrInvalidPolicy
+	}
+	*limits = ChannelLimits(parsed)
+	return nil
+}
+
+func (limits ChannelLimits) valid() bool {
+	if len(limits) != len(digitalChannels) {
+		return false
+	}
+	for _, channel := range digitalChannels {
+		rule := limits[channel]
+		if rule.Ready == nil || rule.Max < 1 || rule.Max > 4 {
+			return false
+		}
+	}
+	return true
+}
+
+// Read only a complete, validated policy. Database errors never mean that
+// all channels are enabled.
+func (limits *ChannelLimits) Scan(src any) error {
+	raw, ok := src.([]byte)
+	if !ok || json.Unmarshal(raw, limits) != nil || !limits.valid() {
+		return errors.New("invalid stored channel limits")
+	}
+	return nil
 }
 
 type QueuePriority struct {
@@ -63,7 +124,7 @@ func validRoutingSkills(skills []string) bool {
 }
 
 var (
-	ErrInvalidPolicy = errors.New("supply a current queue policy, valid member, skills, priority and overflow delay")
+	ErrInvalidPolicy = errors.New("check the queue policy, member, skills, priority and overflow delay. Set readiness and a limit of 1 to 4 for every digital channel")
 	ErrPendingOffer  = errors.New("the change would invalidate a pending offer. Wait until the offer is resolved, then reload")
 )
 
@@ -103,7 +164,7 @@ func readPriority(ctx context.Context, tx *sql.Tx, tenant, queue string) (QueueP
 		return out, err
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT m.agent_id,array_to_json(m.routing_skills),m.reserve_agent,m.slot_enabled,m.dispatch_priority,
- coalesce(a.digital_max,1),coalesce(a.capacity_revision,1)
+ coalesce(a.digital_max,1),coalesce(a.capacity_revision,1),coalesce(a.channel_limits,v2_routing.default_channel_limits())
  FROM v2_routing.queue_members m JOIN v2_identity.users u ON u.tenant_id=m.tenant_id AND u.id=m.agent_id
  LEFT JOIN v2_routing.agent_state a ON a.tenant_id=m.tenant_id AND a.agent_id=m.agent_id
  WHERE m.tenant_id=$1 AND m.queue_id=$2 AND u.active AND u.role='agent'
@@ -119,7 +180,7 @@ func readPriority(ctx context.Context, tx *sql.Tx, tenant, queue string) (QueueP
 		}
 		var m MemberPriority
 		var raw []byte
-		if err = rows.Scan(&m.AgentID, &raw, &m.Reserve, &m.Slot, &m.Priority, &m.DigitalMax, &m.CapacityRevision); err != nil {
+		if err = rows.Scan(&m.AgentID, &raw, &m.Reserve, &m.Slot, &m.Priority, &m.DigitalMax, &m.CapacityRevision, &m.ChannelLimits); err != nil {
 			return out, err
 		}
 		if err = json.Unmarshal(raw, &m.Skills); err != nil {
@@ -162,6 +223,7 @@ func (s *Store) ChangePriority(ctx context.Context, actor CampaignActor, queue s
 	if m := in.Member; m != nil && (!uuidPattern.MatchString(m.AgentID) || !validRoutingSkills(m.Skills) ||
 		m.Slot == nil || m.Reserve == nil || m.Priority == nil || *m.Priority < 0 || *m.Priority > maxDispatchPriority ||
 		(m.DigitalMax == nil) != (m.CapacityRevision == nil) ||
+		m.ChannelLimits != nil && (m.DigitalMax == nil || !m.ChannelLimits.valid()) ||
 		m.DigitalMax != nil && (*m.DigitalMax < 1 || *m.DigitalMax > 4 || *m.CapacityRevision < 1)) {
 		return QueuePriority{}, ErrInvalidPolicy
 	}
@@ -203,19 +265,25 @@ func (s *Store) ChangePriority(ctx context.Context, actor CampaignActor, queue s
 					return empty, err
 				}
 				var current int64
-				var limit int
-				if err := tx.QueryRowContext(ctx, `SELECT capacity_revision,digital_max FROM v2_routing.agent_state
- WHERE tenant_id=$1 AND agent_id=$2 FOR UPDATE`, tenant, m.AgentID).Scan(&current, &limit); err != nil {
+				if err := tx.QueryRowContext(ctx, `SELECT capacity_revision FROM v2_routing.agent_state
+ WHERE tenant_id=$1 AND agent_id=$2 FOR UPDATE`, tenant, m.AgentID).Scan(&current); err != nil {
 					return empty, err
 				}
 				if current != *m.CapacityRevision {
 					return empty, ErrConflict
 				}
-				if limit != *m.DigitalMax {
-					if _, err := tx.ExecContext(ctx, `UPDATE v2_routing.agent_state SET digital_max=$3, capacity_revision=capacity_revision+1
- WHERE tenant_id=$1 AND agent_id=$2`, tenant, m.AgentID, *m.DigitalMax); err != nil {
+				var limits []byte
+				if m.ChannelLimits != nil {
+					limits, err = json.Marshal(m.ChannelLimits)
+					if err != nil {
 						return empty, err
 					}
+				}
+				if _, err := tx.ExecContext(ctx, `UPDATE v2_routing.agent_state
+ SET digital_max=$3,channel_limits=coalesce($4::jsonb,channel_limits),capacity_revision=capacity_revision+1
+ WHERE tenant_id=$1 AND agent_id=$2 AND (digital_max<>$3 OR channel_limits<>$4::jsonb)`,
+					tenant, m.AgentID, *m.DigitalMax, limits); err != nil {
+					return empty, err
 				}
 			}
 		}

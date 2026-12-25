@@ -9,10 +9,6 @@ import (
 	qp "projectpoutinev2/internal/queueposition"
 )
 
-const positionChannel = `CASE WHEN i.work_kind='callback' OR i.voice_deadline IS NOT NULL THEN 'voice'
- WHEN i.work_kind='voicemail' THEN 'voicemail'
- WHEN i.external_id LIKE 'chat:%' THEN 'chat' WHEN i.external_id LIKE 'sms:%' THEN 'sms' ELSE 'synthetic' END`
-
 // QueuePositionTx shares the caller's tenant-fenced snapshot with the alert decision.
 // The projection is ephemeral. Never use it to make a routing decision.
 func QueuePositionTx(ctx context.Context, tx *sql.Tx, request qp.Request) (qp.Result, error) {
@@ -37,7 +33,7 @@ func queuePositionTx(ctx context.Context, tx *sql.Tx, request qp.Request, requir
 	}
 	snap.AsOf = snap.AsOf.UTC()
 	snap.TenantID = request.TenantID
-	rows, err := tx.QueryContext(ctx, `SELECT i.id,i.queue_id,i.enqueued_at,coalesce(i.callback_source_id::text,''),`+positionChannel+`,
+	rows, err := tx.QueryContext(ctx, `SELECT i.id,i.queue_id,i.enqueued_at,coalesce(i.callback_source_id::text,''),`+taskChannel+`,
  CASE WHEN i.work_kind='standard' THEN 'live' ELSE i.work_kind END,
  CASE WHEN i.state='callback_deferred' THEN 'deferred' WHEN `+matchableWork+` THEN 'pending'
  WHEN i.state IN ('offered','callback_offered','callback_reserved') AND (i.offer_expires_at IS NULL OR i.offer_expires_at>clock_timestamp()) THEN 'reserved'
@@ -82,14 +78,18 @@ func queuePositionTx(ctx context.Context, tx *sql.Tx, request qp.Request, requir
 		lease = "v2_identity.routing_session(m.agent_id,false)"
 	}
 	online, err := tx.QueryContext(ctx, `SELECT m.queue_id,m.agent_id,coalesce(a.available,false),m.reserve_agent,
- coalesce(a.digital_max,1),capacity.occupied,capacity.exclusive_work,capacity.wrapping,`+lease+`
+ coalesce(a.digital_max,1),capacity.occupied,capacity.exclusive_work,capacity.wrapping,`+lease+`,
+ CASE WHEN $3::text IN ('voice','voicemail') THEN true ELSE (policy.limits->$3->>'ready')::boolean END,
+ CASE WHEN $3::text IN ('voice','voicemail') THEN 1 ELSE (policy.limits->$3->>'max')::integer END,
+ cardinality(array_positions(capacity.channels,$3::text))
  FROM v2_routing.queue_members m
  JOIN v2_routing.queues q ON q.tenant_id=m.tenant_id AND q.id=m.queue_id
  JOIN v2_identity.users u ON u.tenant_id=m.tenant_id AND u.id=m.agent_id AND u.active AND u.role='agent'
  LEFT JOIN v2_routing.agent_state a ON a.tenant_id=m.tenant_id AND a.agent_id=m.agent_id
+ CROSS JOIN LATERAL (SELECT coalesce(a.channel_limits,v2_routing.default_channel_limits()) AS limits) policy
  `+occupancyJoin+`
  WHERE m.tenant_id=$1 AND `+membershipReady+` AND v2_identity.position_online(m.tenant_id,m.agent_id,NULL)
- ORDER BY m.queue_id,m.agent_id LIMIT $2`, request.TenantID, maxMembershipCandidates+1)
+ ORDER BY m.queue_id,m.agent_id LIMIT $2`, request.TenantID, maxMembershipCandidates+1, channel)
 	if err != nil {
 		return unavailable, err
 	}
@@ -100,31 +100,33 @@ func queuePositionTx(ctx context.Context, tx *sql.Tx, request qp.Request, requir
 			return unavailable, nil
 		}
 		var queue, id string
-		var available, reserve, exclusive, wrapping, leased bool
-		var ceiling, occupied int64
-		if err = online.Scan(&queue, &id, &available, &reserve, &ceiling, &occupied, &exclusive, &wrapping, &leased); err != nil {
+		var available, reserve, exclusive, wrapping, leased, ready bool
+		var ceiling, occupied, channelMax, channelUsed int64
+		if err = online.Scan(&queue, &id, &available, &reserve, &ceiling, &occupied, &exclusive, &wrapping, &leased, &ready, &channelMax, &channelUsed); err != nil {
 			return unavailable, err
 		}
 		if occupied == 0 && !leased {
 			continue
 		}
+		// ACD-6, QPW-2. All six digital channels exist for each member.
+		// Readiness and occupancy affect wait estimates only.
 		agents[queue] = append(agents[queue], id)
 		if !reserve {
 			agents[queue+primaryOnly] = append(agents[queue+primaryOnly], id)
 		}
 		// Wait estimates count serving slots only for the target's eligible set.
 		if queue == request.QueueID {
-			if channel == "voice" || channel == "voicemail" || exclusive {
+			if channel == "voice" || channel == "voicemail" {
 				ceiling = 1
 			}
-			slot := qp.ServingSlots{AgentID: id, Channel: channel, State: qp.NotServing, Max: ceiling, Ready: true}
+			slot := qp.ServingSlots{AgentID: id, Channel: channel, State: qp.NotServing, Max: min(ceiling, channelMax), Ready: ready}
 			if wrapping {
 				slot.State = qp.WrapUp
 			} else if available {
 				slot.State = qp.Available
 			}
-			if available && leased && occupied < ceiling {
-				slot.Free = ceiling - occupied
+			if ready && available && leased && !exclusive {
+				slot.Free = max(0, min(ceiling-occupied, channelMax-channelUsed))
 			}
 			snap.Slots = append(snap.Slots, slot)
 		}
@@ -149,7 +151,7 @@ func queuePositionTx(ctx context.Context, tx *sql.Tx, request qp.Request, requir
  JOIN LATERAL (SELECT occurred_at FROM v2_routing.outbox WHERE tenant_id=c.tenant_id AND interaction_id=i.id
  AND revision<c.revision AND agent_id=c.agent_id AND event_kind IN ('offer.accepted','interaction.voice_bridged','interaction.callback_bridged')
  ORDER BY revision DESC LIMIT 1) a ON true
- WHERE c.tenant_id=$1 AND i.queue_id=$2 AND (`+positionChannel+`)=$3 AND i.state IN ('completed','callback_completed')
+ WHERE c.tenant_id=$1 AND i.queue_id=$2 AND (`+taskChannel+`)=$3 AND i.state IN ('completed','callback_completed')
  AND c.event_kind IN ('interaction.completed','interaction.callback_completed')
  AND c.occurred_at BETWEEN transaction_timestamp()-interval '2 hours' AND transaction_timestamp()
  AND c.occurred_at>a.occurred_at AND c.occurred_at-a.occurred_at<=interval '4 hours'

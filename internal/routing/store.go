@@ -60,6 +60,8 @@ type Assignment struct {
 
 type AgentSnapshot struct {
 	DigitalMax       int              `json:"digitalMax"`
+	ChannelLimits    ChannelLimits    `json:"channelLimits"`
+	ChannelOccupied  map[string]int   `json:"channelOccupied"`
 	Assignments      []Assignment     `json:"assignments,omitempty"`
 	PresenceInUse    bool             `json:"presenceInUse,omitempty"`
 	Presence         *Presence        `json:"presence,omitempty"`
@@ -346,9 +348,10 @@ func (s *Store) agentSnapshot(ctx context.Context, tx *sql.Tx, tenant, agentID s
 	if s.requireSession {
 		presence = " AND v2_identity.routing_session(u.id,false)"
 	}
-	err := tx.QueryRowContext(ctx, `SELECT COALESCE(a.available, FALSE)`+presence+`, coalesce(a.digital_max,1)
+	err := tx.QueryRowContext(ctx, `SELECT COALESCE(a.available, FALSE)`+presence+`, coalesce(a.digital_max,1),
+		coalesce(a.channel_limits,v2_routing.default_channel_limits())
 		FROM v2_identity.users AS u LEFT JOIN v2_routing.agent_state AS a ON a.tenant_id = u.tenant_id AND a.agent_id = u.id
-		WHERE u.tenant_id = $1 AND u.id = $2 AND u.role = 'agent' AND u.active`, tenant, agentID).Scan(&out.Available, &out.DigitalMax)
+		WHERE u.tenant_id = $1 AND u.id = $2 AND u.role = 'agent' AND u.active`, tenant, agentID).Scan(&out.Available, &out.DigitalMax, &out.ChannelLimits)
 	if errors.Is(err, sql.ErrNoRows) {
 		return out, ErrNotFound
 	}
@@ -366,7 +369,11 @@ func (s *Store) agentSnapshot(ctx context.Context, tx *sql.Tx, tenant, agentID s
 			out.Presence = &p
 		}
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT `+interactionFields+` FROM v2_routing.interactions AS i
+	out.ChannelOccupied = make(map[string]int, len(digitalChannels))
+	for _, channel := range digitalChannels {
+		out.ChannelOccupied[channel] = 0
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT `+interactionFields+`,`+taskChannel+` FROM v2_routing.interactions AS i
 		WHERE tenant_id = $1 AND assigned_agent_id = $2 AND state IN `+occupiedStates+`
 		AND (offer_expires_at IS NULL OR offer_expires_at > clock_timestamp())
 		AND (i.state<>'offered' OR `+voicemailRouteLive+`)
@@ -377,7 +384,8 @@ func (s *Store) agentSnapshot(ctx context.Context, tx *sql.Tx, tenant, agentID s
 	}
 	defer rows.Close()
 	for rows.Next() {
-		item, err := scanInteraction(rows)
+		var channel string
+		item, err := scanInteraction(rows, &channel)
 		if err != nil {
 			return out, err
 		}
@@ -391,6 +399,9 @@ func (s *Store) agentSnapshot(ctx context.Context, tx *sql.Tx, tenant, agentID s
 		if item.State == "callback_offered" {
 			out.CallbackOffer = &item
 			return out, nil
+		}
+		if item.Channel == "" {
+			out.ChannelOccupied[channel]++
 		}
 		out.Assignments = append(out.Assignments, Assignment{Work: item})
 	}

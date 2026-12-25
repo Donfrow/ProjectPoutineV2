@@ -35,6 +35,7 @@ async function renderTenants(root, ui, selectedID) {
   for (const value of ["All statuses", "Active", "Suspended", "Archived"]) state.add(new Option(value, value));
 
   function directory() {
+    ui.monitorHealth?.();
     const panel = make("div", undefined, "panel stack");
     const heading = make("div", undefined, "page-heading");
     heading.append(make("h2", "Tenant directory"));
@@ -74,6 +75,7 @@ async function renderTenants(root, ui, selectedID) {
   }
 
   function detail(t) {
+    ui.monitorHealth?.();
     ui.pin(t);
     const enabled = editable && !t.archived;
     const container = make("div", undefined, "stack");
@@ -159,7 +161,10 @@ async function renderTenants(root, ui, selectedID) {
       });
     };
     if (enabled) form.append(make("button", "Save changes"));
-    container.append(top, form);
+    container.append(top);
+    const health = data.serviceHealth && ui.can("auditor") ? make("section", undefined, "panel health-panel") : null;
+    if (health) container.append(health);
+    container.append(form);
     if (data.operatorServices && ui.can("owner") && t.active && !t.archived) {
       const panel = make("section", undefined, "panel stack");
       const details = make("div", undefined, "stack");
@@ -220,7 +225,8 @@ async function renderTenants(root, ui, selectedID) {
       container.append(lifecycle);
     }
     root.replaceChildren(container);
-    title.focus();
+    if (health) ui.monitorHealth(mountTenantHealth(health, ui, t));
+    (health || title).focus();
   }
   const selected = data.tenants.find(t => t.id === selectedID);
   if (selected) detail(selected);

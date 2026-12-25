@@ -15,7 +15,11 @@
  users:["Admin users","Administration","Manage platform access across all tenants."],
  password:["Change password","Administration","Use a new password of 12 to 72 bytes."]
  };
- let account,page,tenant,timer,busy=false;
+ let account,page,tenant,timer,stopHealth,busy=false;
+ function monitorHealth(dispose){
+  stopHealth?.();
+  stopHealth=dispose;
+ }
  function el(tag,text,cls){
   const x=document.createElement(tag);
   if(text!=null)x.textContent=text;
@@ -27,6 +31,7 @@
   if(message)n.scrollIntoView({block:"nearest"});
  }
  function exit(){
+  monitorHealth();
   clearInterval(timer);account=null;page=null;tenant=null;
   scope=null;directory=[];category="";sessionStorage.removeItem(cacheKey);
   $("tenant-picker").close();$("picker-list").replaceChildren();$("scope").replaceChildren();
@@ -36,12 +41,13 @@
   $("operator-login").reset();
  }
  async function api(path,body){
+  const caller=account;
   const response=await fetch(path,{method:body===undefined?"GET":"POST",credentials:"same-origin",cache:"no-store",redirect:"error",
     headers:{"Content-Type":"application/json"},body:JSON.stringify(body),signal:AbortSignal.timeout(15000)});
   const data=await response.json().catch(()=>({}));
   if(!response.ok){
-   if(response.status===401 && account)exit();
-   throw Error(data.error||"Unable to load the console. Refresh and try again.");
+   if(response.status===401 && account && caller===account)exit();
+   throw Object.assign(Error(data.error||"Unable to load the console. Refresh and try again."),{status:response.status});
   }
   return data;
  }
@@ -59,7 +65,7 @@
  }
  const can=permission=>account?.role==="owner"||account?.role===permission||permission==="read";
  const labels={provider:"VoIP providers",domain:"SIP domains",trunk:"SIP trunks",did:"Phone numbers (DIDs)",extension:"Extensions",plan:"Dial plans",callerid:"Caller ID",smsprovider:"SMS providers",smsnumber:"SMS numbers"};
- const ui={api,notice,can,run,createTenant:()=>open("create"),open,pin,pick:choose,labels};
+ const ui={api,notice,can,run,monitorHealth,createTenant:()=>open("create"),open,pin,pick:choose,labels};
  const icons={
   dashboard:"M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
   tenants:"M3 21V4l12-2v19M15 8h6v13M1 21h22M7 7h1m3 0h1M7 11h1m3 0h1M7 15h1m3 0h1",
@@ -95,6 +101,7 @@
     scope&&["audit","calls","events"].includes(page)?scope.name+" / "+scope.slug:"System Admin";
  }
  async function switchTenant(t){
+  monitorHealth();
   $("tenant-picker").close();
   pin(t);
   const target=["telephony","messaging","audit","calls","events","tenants"].includes(page)?page:"telephony";
@@ -185,6 +192,8 @@
   const health=el("section",null,"panel stack");health.append(el("h2","Service health"),
    table(["Service","Status"],[["System Admin","Responding"],["Identity database","Connected"],["Provider connections","External registration disabled"],["FreeSWITCH","Isolated verification under Telephony"]]),
    el("p","Checked "+new Date(s.checkedAt).toLocaleString(),"hint"));
+  if(can("auditor"))health.append(el("p","Inspect service health, running instances and restart history for a tenant.","hint"),
+   button("Choose a tenant for service health",()=>open("tenants")));
   const recent=el("section",null,"panel stack");
   recent.append(el("h2","Tenant shortcuts"),el("p","First 100 by login slug. Open Tenants to search all records.","hint"),
    table(["Tenant","Login slug"],directory.tenants.map(t=>[button(t.name,()=>open("tenants",t.id)),t.slug]),"tenant-rows"));
@@ -234,6 +243,7 @@
   if(kind==="events"||kind==="calls")timer=setInterval(()=>{if(!busy&&!document.hidden)run(load)},10000);
  }
  async function open(key,id,kind=""){
+  monitorHealth();
   clearInterval(timer);
   if(account.mustChange)key="password";
   page=key;tenant=id;category=kind;
@@ -269,7 +279,7 @@
   return activity(key);
  }
  $("system-refresh").onclick=()=>run(()=>open(page,tenant,category));
- $("signout").onclick=()=>run(async()=>{await api("/api/system/logout",{});exit()});
+ $("signout").onclick=()=>run(async()=>{monitorHealth();await api("/api/system/logout",{});exit()});
  bind($("operator-login"),async data=>{
   $("operator-login").elements.password.value="";
   account=await api("/api/system/login",data);

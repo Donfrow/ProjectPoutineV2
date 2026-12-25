@@ -64,6 +64,43 @@ body {background:#f5f7fb}
 #notice[data-error=true] {border-color:#be384c;background:#fff0f1;color:#802c3b}
 #workspace summary {cursor:pointer;font-weight:650;padding-block:.5rem}
 #workspace input[type=checkbox] {width:1.1rem;min-height:1.1rem;vertical-align:middle}
+.health-panel {display:grid;gap:.8rem;grid-template-columns:minmax(0,1fr);overflow-wrap:anywhere}
+.health-panel:empty,.health-message:empty {display:none}
+.health-panel .page-heading {align-items:center}
+.health-panel .hint {line-height:1.55}
+.health-counts {display:flex;flex-wrap:wrap;gap:.4rem}
+.health-counts button {min-height:2.3rem;font-size:.86rem;padding:.36rem .65rem;border-color:var(--line)}
+.health-counts [aria-pressed=true],.health-list [aria-pressed=true] {background:#ebf7f4;border-color:#328373;color:#11584e}
+.health-message {padding:.7rem .85rem;background:#edf1f9;border-radius:.5rem;font-size:.89rem}
+.health-inspector {border-top:1px solid var(--line);padding-top:1rem;display:grid;grid-template-columns:minmax(14rem,1fr) minmax(0,1.8fr);gap:1.1rem}
+.health-list {display:flex;flex-direction:column;max-height:67vh;gap:.18rem;overflow:auto;padding:.3rem}
+.health-list button,.health-line {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.42rem;font-size:.93rem;text-align:start}
+.health-list button {flex:none;min-height:2.7rem;border-color:transparent;padding:.5rem .64rem}
+.health-status {display:inline-block;border-radius:2rem;padding:.14rem .6rem;font-size:.77rem;font-weight:650;background:#edf1f7;color:#415067}
+.health-status[data-state=ready] {color:#095b46;background:#d9f2e8}
+.health-status:is([data-state=stale],[data-state=degraded]) {color:#7b4806;background:#fff0d3}
+.health-status[data-state=unavailable] {color:#902135;background:#ffe7ec}
+.health-detail,.health-replicas,.health-instance,.health-confirm {display:grid;align-content:start;grid-template-columns:minmax(0,1fr);gap:.6rem}
+.health-detail h3 {font-size:1.1rem;letter-spacing:-.015em}
+.health-instance {padding:.9rem 1rem;border:1px solid var(--line);border-radius:.65rem}
+.health-instance dl {margin:0;display:grid;grid-template-columns:max-content minmax(0,1fr);gap:.32rem 1rem;font-size:.82rem}
+.health-instance dt {color:var(--muted)}
+.health-instance dd {margin:0;user-select:all;font-family:Consolas,monospace}
+.health-review {justify-self:start;font-size:.86rem}
+.health-confirm {border-left:.22rem solid #a76714;background:#fff7e9;padding:.8rem;border-radius:.4rem}
+.health-confirm button[type=submit] {background:#902135;border-color:#902135}
+.health-history {border-top:1px solid var(--line)}
+.health-history ol {max-height:20rem;overflow:auto;margin:0;padding:0;list-style:none}
+.health-event {border-left:2px solid #87b6ad;margin-bottom:.72rem;padding-inline-start:.8rem;font-size:.89rem}
+@media(max-width:1120px) {
+ .health-inspector {grid-template-columns:minmax(0,1fr)}
+ .health-list {max-height:15rem}
+}
+@media(max-width:520px) {
+ .health-instance dl {grid-template-columns:minmax(0,1fr);gap:.1rem}
+ .health-instance dd {margin-bottom:.35rem}
+ .health-panel button {min-height:2.75rem}
+}
 @media(min-width:901px){.rail{height:100vh;overflow:auto;position:sticky;top:0}}
 @media(min-width:901px) and (max-height:960px){
  .rail{padding-block:.8rem .6rem;gap:.65rem}

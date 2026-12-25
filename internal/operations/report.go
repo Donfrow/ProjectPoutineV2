@@ -26,6 +26,8 @@ type QueueReport struct {
 }
 
 type Report struct {
+	Daily              []DayReport   `json:"daily,omitempty"`
+	Zone               string        `json:"zone,omitempty"`
 	AcceptedLegs       int64         `json:"acceptedLegs"`
 	Reviews            *ReviewCohort `json:"reviews"`
 	Version            string        `json:"metricVersion"`
@@ -66,7 +68,7 @@ func (s *Store) Report(ctx context.Context, tenant string, from, to time.Time) (
 	if from.IsZero() || !to.After(from) || to.Sub(from) > 31*24*time.Hour {
 		return Report{}, ErrInput
 	}
-	return s.report(ctx, tenant, from, to)
+	return s.report(ctx, tenant, from, to, "")
 }
 
 func (s *Store) ReportDates(ctx context.Context, tenant, first, last, zone string) (Report, error) {
@@ -74,10 +76,10 @@ func (s *Store) ReportDates(ctx context.Context, tenant, first, last, zone strin
 	if err != nil {
 		return Report{}, err
 	}
-	return s.report(ctx, tenant, from, to)
+	return s.report(ctx, tenant, from, to, zone)
 }
 
-func (s *Store) report(ctx context.Context, tenant string, from, to time.Time) (Report, error) {
+func (s *Store) report(ctx context.Context, tenant string, from, to time.Time, zone string) (Report, error) {
 	return tenantTx(ctx, s.reportingDB, tenant, true, func(tx *sql.Tx) (Report, error) {
 		out := Report{From: from.UTC(), To: to.UTC(), Version: "3.44.1"}
 		var received sql.NullTime
@@ -120,6 +122,13 @@ func (s *Store) report(ctx context.Context, tenant string, from, to time.Time) (
 		if received.Valid {
 			instant := received.Time.UTC()
 			out.LatestReceivedAt = &instant
+		}
+		if zone != "" {
+			out.Zone = zone
+			out.Daily, err = dailyReports(ctx, tx, tenant, start, end, zone)
+			if err != nil {
+				return Report{}, err
+			}
 		}
 		out.Queues, err = queueReports(ctx, tx, tenant, start, end)
 		if len(out.Queues) > maxReportQueues {

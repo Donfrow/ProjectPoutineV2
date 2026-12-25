@@ -850,6 +850,16 @@
               </div>
               <p id="report-freshness" class="hint"></p>
             </section>
+            <section id="report-daily" hidden class="panel" aria-labelledby="report-daily-heading">
+              <h2 id="report-daily-heading">Daily activity in <span id="report-daily-zone"></span></h2>
+              <p class="hint">Each event counts on its local date. A leg counts when accepted or connected. Empty days reflect the events received so far.</p>
+              <div class="table-wrap" role="region" aria-labelledby="report-daily-heading" tabindex="0">
+                <table>
+                  <thead><tr><th scope="col">Date</th><th scope="col">Entered</th><th scope="col">Accepted legs</th><th scope="col">Completed</th><th scope="col">Abandoned</th></tr></thead>
+                  <tbody id="report-daily-rows"></tbody>
+                </table>
+              </div>
+            </section>
             <section class="panel" aria-labelledby="report-queues-heading">
               <h2 id="report-queues-heading">Queue activity</h2>
               <p id="report-queues-cohorts" class="hint">Visits count at queue entry. Pickup and wait count at acceptance or a verified voice connection. Handling counts at confirmed transfer or wrap-up. Wrap-up duration counts at completion. Durations show the average and number measured.</p>

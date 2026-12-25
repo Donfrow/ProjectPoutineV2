@@ -502,7 +502,11 @@ func TestCoreServices(t *testing.T) {
 		if counts.Entered != 1 || counts.QueueVisits != 1 || len(counts.Queues) != 1 || counts.Queues[0].ID != q.ID {
 			t.Fatal("wrong report cohort")
 		}
+		if path == zoned && (counts.Zone != "America/Toronto" || len(counts.Daily) != 1 || counts.Daily[0].Date != day.Format(time.DateOnly) || counts.Daily[0].Entered != counts.Entered) {
+			t.Fatal("wrong local day")
+		}
 	}
+	testDailyReports(t, fixture, analyst)
 	call(analyst, report+"&to=invalid", "", 422, nil)
 	call(admin, report, "", 403, nil)
 	t.Log("INV-3, EVT-3 scoped readers, redacted history and report cohorts passed")

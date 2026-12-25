@@ -1594,12 +1594,20 @@ function resetReport() {
     find(id).textContent = "";
   }
   find("report-duration-rows").replaceChildren();
+  find("report-daily-rows").replaceChildren();
+  find("report-daily").hidden = true;
   find("report-queue-rows").replaceChildren();
   find("report-queues-limit").hidden = true;
 }
 
 function renderReport(data) {
   const formatter = new Intl.NumberFormat();
+  find("report-daily").hidden = !data.daily?.length;
+  find("report-daily-zone").textContent = data.zone || "";
+  setRows("report-daily-rows", data.daily || [], day => [
+    day.date, formatter.format(day.entered), formatter.format(day.acceptedLegs),
+    formatter.format(day.completed), formatter.format(day.abandoned)
+  ], "No daily breakdown available.");
   find("report-export").disabled = Boolean(data.queuesTruncated);
   const reviews = data.reviews;
   find("report-legs").textContent = "Accepted legs " + (data.acceptedLegs ?? "unavailable") +

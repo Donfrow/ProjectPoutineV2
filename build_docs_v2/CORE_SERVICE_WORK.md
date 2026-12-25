@@ -1,5 +1,11 @@
 # Core service implementation and verification
 
+## C8 System Admin tenant service health
+
+C8 v1, iteration 1, December 25, 2026. Independent design approval **84/100** for local implementation. Security scored 22/25 for named accounts, separate reporter roles and filtered audit. Scalability scored 15/20 for bounded polling and history with shared PostgreSQL contention still to measure. Architecture scored 22/25 for durable requests, identity checks and restart coordination without cluster credentials. Experience scored 13/15 for role-specific controls, visible scope and accessible recovery. Functionality scored 12/15 for coverage of all eleven private profiles and selective restart support.
+
+System Admin owns inspection and the operator action. Each monitored process publishes its own readiness. The tenant gateway reports which private profiles serve traffic. The design preserves the existing eleven profiles and avoids an additional privileged control service. Its tradeoffs are reliance on current, trusted reports and a conservative restart scope. Only redundant, supervised Report exports instances may accept a restart. [Local evidence](evidence/core-services-2026-12-25/service-health.md) and the [activation guide](../deploy/local/ServiceHealth.md) distinguish the verified behavior from installed release requirements.
+
 ## C7 station recovery and signed-in workspaces
 
 C7 v1, iteration 1, December 25, 2026. The independent design review approved local implementation at **82/100**. Security scored 22/25 for session, identity and assignment checks. Scalability scored 14/20 for bounded connections and serialized admission. Architecture scored 21/25 for shared PostgreSQL state and recoverable receipts. Experience scored 13/15 for visible reconnect, assignment switching and review feedback. Functionality scored 12/15 for limited channel and evidence coverage. The score applies to the proposal. See [verification and remaining release checks](evidence/core-services-2026-12-25/workspaces.md).

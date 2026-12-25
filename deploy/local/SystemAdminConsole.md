@@ -15,6 +15,12 @@ Open [System Admin](https://127.0.0.1:28444/) and use a System Admin account. Th
 6. For SMS, choose **Messaging** and select a tenant, then create an SMS provider before adding a number.
 7. Under **Admin users**, an owner can create an administrator with a permanent username, first name, last name, unique email, role and temporary password. Use **Edit profile** to supply missing details for existing accounts or update names and email. Profile edits keep current sessions. Access changes revoke the affected administrator's sessions. Full administrators manage all pages. Tenant administrators manage tenants. Telephony administrators manage voice and messaging records. Read-only operators can view configuration and operations.
 
+## Service health
+
+Open **Tenants → select a tenant → Service health → View services**. Select a service to see its scope, readiness, Pod UID, process ID, boot ID, start time and last report. Expand **Application history** for recent transitions. **Needs attention** includes degraded, stale and unavailable services. Check **Unknown** separately for missing observations. A shared process can be healthy while a tenant is suspended or a route is unavailable.
+
+Full administrators and read-only auditors can inspect the panel. Only full administrators can select **Review restart** on an eligible Report exports instance. Confirm the reason, exact instance and effect on all tenants. Wait for **New process ready**. If the outcome is unknown, reconcile the request ID in history before considering any further action. See [monitoring, safeguards and rollback](ServiceHealth.md) for the opt-in migration and deployment steps.
+
 ## NANP dial plans
 
 Go to **Telephony → Configuration → Dial plans**. Select a preset and choose **Load preset** to populate a draft. Review the example number and select **Preview FreeSWITCH rules** after edits. Save to persist the draft. Assign the plan to an extension when appropriate. Loading a preset never assigns it automatically.

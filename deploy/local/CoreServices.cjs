@@ -98,7 +98,7 @@ function manifests(selection, image) {
 
 // Pin the exact Deployment version used to resolve array indexes. Never echo a
 // live env array, annotations or kube credentials into a patch or diagnostic.
-function gatewayPatch(deploy, selection, image) {
+function tenantGateway(deploy, image) {
   checkImage(image);
   const {metadata:meta,spec:{template:{spec:pod,metadata:{labels}}}} = deploy;
   const [c] = pod.containers;
@@ -110,6 +110,12 @@ function gatewayPatch(deploy, selection, image) {
       new Set(c.env.map(e=>e.name)).size!==c.env.length) {
     throw Error("Expected the pinned V2 tenant Deployment without ambiguous settings");
   }
+  const patch = ["uid","resourceVersion"].map(key=>({op:"test",path:"/metadata/"+key,value:meta[key]}));
+  return {pod, c, patch};
+}
+
+function gatewayPatch(deploy, selection, image) {
+  const {pod,c,patch} = tenantGateway(deploy,image);
   const env = name => c.env.find(e=>e.name===name);
   if (selection!==null) {
     const modes = profiles(selection);
@@ -123,7 +129,6 @@ function gatewayPatch(deploy, selection, image) {
 
   const spec = "/spec/template/spec";
   const app = spec+"/containers/0";
-  const patch = ["uid","resourceVersion"].map(key=>({op:"test",path:"/metadata/"+key,value:meta[key]}));
   const current = env("CORE_SERVICES");
   const mounts = c.volumeMounts.filter(m=>m.name===mount.name || m.mountPath===mount.mountPath);
   const volumes = pod.volumes.filter(v=>v.name===mount.name);
@@ -178,4 +183,4 @@ if (require.main===module) {
   }
 }
 
-module.exports = {manifests,gatewayPatch};
+module.exports = {manifests,gatewayPatch,tenantGateway};

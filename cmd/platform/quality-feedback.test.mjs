@@ -4,6 +4,7 @@ import fs from "node:fs";
 import vm from "node:vm";
 
 const script = fs.readFileSync(new URL("./web/quality-feedback.js", import.meta.url), "utf8");
+const app = fs.readFileSync(new URL("./web/app.js", import.meta.url), "utf8");
 class Node {
   value = "";
   children = [];
@@ -74,6 +75,38 @@ test("My Quality uses the own review path, bounds the note and rejects stale con
   assert.equal(calls.length, 3);
   assert.equal(root.hidden, true);
   assert.equal(root.children.length, 0);
+});
+
+test("a late transcript or rubric never restores evidence after hiding the tab or replacing the session", async () => {
+  const code = app.slice(app.indexOf("function clearQualityEvidence()"), app.indexOf("function showQualityPage(")) +
+    app.slice(app.indexOf("async function openQualityEvidence("), app.indexOf("function selectQualityRubric()"));
+  for (const step of ["hide", "reshow", "session", "rubric"]) {
+    const fields = {"quality-evidence-form": { elements: { interactionId: {value:"id"} } }};
+    const find = key => fields[key] ??= new Node("div");
+    const data = {interactionId:"id", messages:[{text:"private"}], evaluation:{scorecardId:"card",version:1}};
+    let resolve, calls = 0;
+    const page = {
+      session:{role:"quality"}, quality:{page:"reviews"}, window:{}, document:{hidden:false},
+      find, evidencePath:()=>"/chat", scorecardVersionPath:()=>"/rubric",
+      request(path) {
+        calls++;
+        if (step === "rubric" && path === "/chat") return data;
+        return new Promise(done => { resolve = done; });
+      },
+    };
+    vm.runInNewContext(code, page);
+    const opening = page.openQualityEvidence("id");
+    await new Promise(done => setImmediate(done));
+    if (step === "session") page.session = {role:"quality"};
+    else if (step === "hide") page.document.hidden = true;
+    else page.clearQualityEvidence();
+    resolve(step === "rubric" ? {} : data);
+    await opening;
+    assert.equal(calls, step === "rubric" ? 2 : 1);
+    assert.equal(page.quality.evidence, null);
+    assert.equal(find("quality-evidence").hidden, true);
+    assert.equal(find("quality-messages").children.length, 0);
+  }
 });
 
 test("Quality uses only permitted actions, drops revoked data and ignores late responses", async () => {

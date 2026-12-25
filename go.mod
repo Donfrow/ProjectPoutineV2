@@ -6,6 +6,7 @@ require (
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/nats-io/nats.go v1.56.0
 	github.com/redis/go-redis/v9 v9.24.1
+	golang.org/x/net v0.58.0
 	golang.org/x/sys v0.50.0
 )
 

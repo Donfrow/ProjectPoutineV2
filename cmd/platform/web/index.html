@@ -12,6 +12,9 @@
   <script src="/assets/rehearsals.js" defer></script>
   <script src="/assets/schedules.js" defer></script>
   <script src="/assets/media-library.js" defer></script>
+  <script src="/assets/workspace-stream.js" defer></script>
+  <script src="/assets/whatsapp.js" defer></script>
+  <script src="/assets/quality-feedback.js" defer></script>
   <script src="/assets/app.js" defer></script>
   <script src="/assets/recording.js" defer></script>
 </head>
@@ -35,6 +38,8 @@
       <div class="content">
         <noscript><p>This workspace requires JavaScript. Enable it and reload the page.</p></noscript>
         <div id="notice" role="status" aria-live="polite" aria-atomic="true"></div>
+        <span class="hint" role="status" id="stream-status"></span>
+        <button type="button" class="secondary" id="stream-retry" hidden>Reconnect now</button>
         <section id="welcome" class="welcome" hidden>
           <div class="intro">
             <h1 id="welcome-title">Sign in</h1>
@@ -600,6 +605,14 @@
           </details>
           <div class="agent-grid">
             <section class="panel work-panel" aria-labelledby="work-title">
+              <p id="assignment-pending" class="hint" role="status" hidden>Confirm the pending reply before switching interactions or starting wrap-up.</p>
+              <div id="assignment-list" class="form-stack" hidden>
+                <p id="assignment-count" class="hint" role="status"></p>
+                <label>Assigned work
+                  <select id="assignment-picker" aria-describedby="assignment-count"></select>
+                </label>
+                <button id="assignment-next" class="secondary" type="button" hidden>Get another interaction</button>
+              </div>
               <div class="work-heading">
                 <h2 id="work-title" tabindex="-1">Current interaction</h2>
                 <span class="state" id="work-state" hidden></span>
@@ -727,6 +740,7 @@
               <button id="toggle-availability" class="secondary" type="button" disabled>Change availability</button>
             </section>
           </div>
+          <section id="agent-quality" class="panel stack" hidden></section>
         </section>
 
         <section id="supervisor" hidden>
@@ -795,7 +809,7 @@
               <h2 id="supervisor-agents-heading">Agents</h2>
               <div class="table-wrap" role="region" aria-labelledby="supervisor-agents-heading" tabindex="0">
                 <table>
-                  <thead><tr><th scope="col">Agent</th><th scope="col">Availability</th><th scope="col">Queues in scope</th></tr></thead>
+                  <thead><tr><th scope="col">Agent</th><th scope="col">Availability</th><th scope="col">Work in scope</th><th scope="col">Digital limit</th><th scope="col">Queues in scope</th></tr></thead>
                   <tbody id="supervisor-agents"></tbody>
                 </table>
               </div>
@@ -945,6 +959,7 @@
                     <button type="submit">Submit evaluation</button>
                   </form>
                 </div>
+                <section id="quality-feedback" class="panel stack" hidden></section>
               </section>
             </div>
           </div>

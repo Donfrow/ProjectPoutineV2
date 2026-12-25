@@ -66,7 +66,7 @@ func (f *fakeTenantService) RoundTrip(r *http.Request) (*http.Response, error) {
 			body = `{"tenantSlug":"` + f.tenant + `","role":"` + f.role + `","userId":"12345678-1234-4567-8000-123456789abc","tenantId":"` + testTenant + `"}`
 		case "/api/logout":
 			headers.Add("Set-Cookie", "__Host-poutinev2=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Strict")
-		case "/assets/app.js":
+		case "/assets/app.js", "/assets/workspace-stream.js", "/assets/whatsapp.js", "/assets/quality-feedback.js":
 			headers.Set("Content-Type", "text/javascript")
 			body = "void 0;"
 		}
@@ -187,6 +187,33 @@ func TestPrivateServicePaths(t *testing.T) {
 		f.execute(portalRequest(shared, "/api/"+role+"/updates/ticket", ""), 403)
 		f.execute(portalRequest(shared, "/api/admin/campaigns", ""), 403)
 	}
+}
+
+func TestPortalWorkspaceAssetsAndActions(t *testing.T) {
+	const shared = "acme.portal.localhost:28445"
+	f := fakeTenantService{t: t, tenant: "acme", role: "agent"}
+	for _, asset := range []string{"workspace-stream", "whatsapp", "quality-feedback"} {
+		f.execute(portalRequest(shared, "/assets/"+asset+".js", ""), 200)
+	}
+	for _, tc := range []struct{ role, path string }{
+		{"agent", "/api/agent/quality/task"},
+		{"quality", "/api/quality/evidence/task/feedback"},
+		{"agent", "/api/agent/connectors/whatsapp/task/replies"},
+	} {
+		f.role = tc.role
+		for _, payload := range []string{"", "{}"} {
+			f.execute(portalRequest(shared, tc.path, payload), 200)
+			if strings.Join(f.calls, ",") != "/api/session,"+tc.path {
+				t.Fatal("workspace route bypassed the session gate", f.calls)
+			}
+		}
+		f.role = "supervisor"
+		f.execute(portalRequest(shared, tc.path, "{}"), 403)
+	}
+	f.role = "agent"
+	f.execute(portalRequest(shared, "/api/agent/quality", ""), 200)
+	f.execute(portalRequest(shared, "/api/agent/quality", "{}"), 403)
+	f.execute(portalRequest(shared, "/api/agent/connectors/customApi/task/replies", "{}"), 403)
 }
 
 func TestPortalAuthenticatedRoutes(t *testing.T) {

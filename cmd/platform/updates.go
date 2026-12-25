@@ -14,7 +14,9 @@ func (app *application) workspaceSession(s identity.Session) any {
 	return struct {
 		identity.Session
 		Updates bool `json:"workspaceUpdates,omitempty"`
-	}{s, app.updatesEnabled && (s.Role == "agent" || s.Role == "supervisor")}
+		Stream  bool `json:"workspaceStream,omitempty"`
+	}{s, app.updatesEnabled && (s.Role == "agent" || s.Role == "supervisor"),
+		app.streams != nil && (s.Role == "agent" || s.Role == "supervisor")}
 }
 
 type workspaceTicket struct {
@@ -24,7 +26,8 @@ type workspaceTicket struct {
 }
 
 // updateRoutes is only mounted on the public tenant gateway. The browser
-// passes the one-use secret in the request body, never in a URL or cookie.
+// passes snapshot tickets in the body and stream tickets in the upgrade
+// subprotocol list. Neither credential appears in a URL or cookie.
 func (app *application) updateRoutes(mux *http.ServeMux) {
 	for _, role := range []string{"agent", "supervisor"} {
 		path := "/api/" + role
@@ -58,8 +61,17 @@ func (app *application) updateRoutes(mux *http.ServeMux) {
 		bind("ticket", func(w http.ResponseWriter, r *http.Request, s identity.Session) {
 			var in struct {
 				VoiceID string `json:"voiceId"`
+				Stream  bool   `json:"stream"`
 			}
 			if !decodeBounded(w, r, &in, 512) || !validTarget(w, in.VoiceID) {
+				return
+			}
+			if in.Stream {
+				if app.streams == nil || in.VoiceID != "" {
+					writeError(w, errInput)
+					return
+				}
+				app.streamTicket(w, r, s)
 				return
 			}
 			ticket, err := app.identity.IssueUpdate(r.Context(), s, tokenFrom(r), in.VoiceID)
@@ -69,6 +81,9 @@ func (app *application) updateRoutes(mux *http.ServeMux) {
 			}
 			write(w, http.StatusOK, workspaceTicket{ticket, s.TenantID, s.UserID})
 		})
+		if app.streams != nil {
+			mux.HandleFunc("GET "+path+"/updates/stream", app.workspaceUpgrade(role))
+		}
 		bind("redeem", func(w http.ResponseWriter, r *http.Request, s identity.Session) {
 			var in struct {
 				Ticket  string `json:"ticket"`

@@ -5,6 +5,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const {manifests, gatewayPatch} = require("./CoreServices.cjs");
+const {streamPatch} = require("./WorkspaceStreams.cjs");
 
 const image = "docker.io/projectpoutine-v2/platform@sha256:" + "9".repeat(64);
 const expected = {
@@ -136,6 +137,31 @@ function apply(deploy, patch) {
   }
   return copy;
 }
+
+test("GWY-2 tickets precede stream activation, pinned read-only rotation and exact rollback", () => {
+  const base = deployment();
+  base.spec.template.spec.securityContext = {fsGroup:65532};
+  const original = apply(base, gatewayPatch(base, "agent-presence", image));
+  const step = (d, m) => apply(d, streamPatch(d, image, m));
+  assert.throws(() => step(original,"stream"));
+  const tickets = step(original,"tickets");
+  const patch = streamPatch(tickets,image,"stream");
+  assert.doesNotMatch(JSON.stringify(patch),/private|OTHER|subPath/);
+  const changed = structuredClone(tickets);
+  changed.metadata.resourceVersion = "13";
+  assert.throws(() => apply(changed,patch));
+  const active = apply(tickets,patch);
+  const pod = active.spec.template.spec;
+  assert.deepEqual(pod.containers[0].volumeMounts.at(-1), {
+    name:"workspace-stream-signing",mountPath:"/workspace-keys",readOnly:true});
+  assert.deepEqual(pod.volumes.at(-1).secret.items,[{key:"current",path:"current"}]);
+  assert.throws(() => step(active,"stream"));
+  assert.deepEqual(step(step(active,"poll"),"off"),original);
+  pod.containers[0].volumeMounts.at(-1).subPath = "current";
+  assert.throws(() => step(active,"poll"));
+  changed.spec.template.spec.containers[0].volumeMounts.push({name:"other",mountPath:"/workspace-keys/current"});
+  assert.throws(() => step(changed,"stream"));
+});
 
 test("tenant opt-in supports a subset, concurrent edit fencing, reselection and exact rollback", () => {
   const original = deployment();

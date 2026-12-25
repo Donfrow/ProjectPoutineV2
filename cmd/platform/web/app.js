@@ -220,6 +220,8 @@ function navigation(items) {
 }
 
 function welcome(moveFocus = false) {
+  window.qualityFeedback?.clear();
+  window.workspaceStream?.stop();
   if (typeof clearCoreTools === "function") clearCoreTools();
   stopBrowserRecovery();
   stopBrowserVoice();
@@ -237,6 +239,9 @@ function welcome(moveFocus = false) {
   find("intake-backlog").textContent = "";
   resetPosition();
   agentSnapshot = null;
+  find("assignment-list").hidden = true;
+  find("assignment-picker").replaceChildren();
+  find("assignment-count").textContent = "";
   syncAssignedTools(null);
   callbackReservation = null;
   callbackReserveAttempt = null;
@@ -1495,7 +1500,8 @@ function renderSupervisor(data) {
     state.className = "state";
     state.dataset.tone = agent.available ? "green" : "default";
     state.textContent = agent.available ? "Available" : "Unavailable";
-    return [agent.displayName, state, agent.queueIds.filter((id) => queueNames.has(id)).map((id) => queueNames.get(id)).join(", ")];
+    return [agent.displayName, state, agent.occupied ?? "—", agent.digitalMax ?? "—",
+      agent.queueIds.filter((id) => queueNames.has(id)).map((id) => queueNames.get(id)).join(", ")];
   }, "No agents are assigned to these queues.");
   find("supervisor-status").textContent = "";
   find("supervisor-freshness").textContent = "Snapshot at " + historyTime.format(new Date(data.asOf));
@@ -1831,10 +1837,13 @@ function resetQuality() {
 }
 
 function clearQualityEvidence() {
+  window.qualityFeedback?.clear();
   if (quality) {
+    quality.evidenceRequest = null;
     quality.evidence = null;
     quality.rubric = null;
   }
+  find("quality-review-status").textContent = "";
   find("quality-evidence").hidden = true;
   find("quality-interaction").textContent = "";
   find("quality-messages").replaceChildren();
@@ -1901,7 +1910,7 @@ function showCompletedChats(data) {
   const select = find("quality-evidence-form").elements.interactionId;
   fillSelect(select, quality.items.map((item) => ({ ...item, id: item.interactionId })), (item) => {
     const date = historyTime.format(new Date(item.completedAt));
-    return date + " · " + item.interactionId + (item.graded ? " · Evaluated" : "");
+    return (item.openDispute ? "Open dispute · " : "") + date + " · " + item.interactionId + (item.graded ? " · Evaluated" : "");
   }, "a completed chat");
   find("quality-review-status").textContent = quality.items.length ? "" : "No completed chats are available.";
   if (quality.evidence && !quality.items.some((item) => item.interactionId === quality.evidence.interactionId)) clearQualityEvidence();
@@ -2133,27 +2142,37 @@ function showQualityEvaluation(result, version) {
 
 async function openQualityEvidence(interactionId) {
   clearQualityEvidence();
+  const account = session;
+  if (document.hidden || account?.role !== "quality") return;
+  const read = quality.evidenceRequest = {};
+  const current = () => session === account && !document.hidden && quality?.evidenceRequest === read &&
+    quality.page === "reviews" && find("quality-evidence-form").elements.interactionId.value === interactionId;
   find("quality-review-status").textContent = "Loading transcript.";
   try {
     const data = await request(evidencePath(interactionId));
+    if (!current()) return;
+    if (data.interactionId !== interactionId) throw new RequestError(0, "Transcript unavailable.");
     const evaluation = data.evaluation;
     const version = evaluation ? await request(scorecardVersionPath(evaluation.scorecardId, evaluation.version)) : null;
-    if (quality.page !== "reviews" || find("quality-evidence-form").elements.interactionId.value !== interactionId) return;
+    if (!current()) return;
     quality.evidence = data;
     find("quality-interaction").textContent = data.interactionId;
     const transcript = data.messages ?? [];
     find("quality-messages").replaceChildren(...transcript.map(agentChatMessage));
     find("quality-transcript-empty").hidden = transcript.length > 0;
     if (evaluation) showQualityEvaluation(evaluation, version);
-    else {
+    else if (!data.calibrationRequired && !data.reviewUnavailable) {
       find("quality-grading").hidden = false;
       find("quality-rubric-form").reset();
       selectQualityRubric();
     }
-    find("quality-review-status").textContent = "";
+    find("quality-review-status").textContent = data.reviewUnavailable ? "The handling agent must be active before evaluation." : "";
     find("quality-evidence").hidden = false;
+    if (data.calibrationRequired) find("quality-grading").hidden = true;
+    if (evaluation || data.calibrationRequired) void window.qualityFeedback?.review(data.interactionId);
     find("quality-transcript-title").focus();
   } catch (error) {
+    if (!current()) return;
     clearQualityEvidence();
     find("quality-review-status").textContent = "Could not open the selected transcript.";
     throw error;
@@ -2714,9 +2733,16 @@ function stateTone(state) {
 function updateAgentControls() {
   if (!session || session.role !== "agent") return;
   const disabled = !agentFresh || busy;
+  const assignments = agentSnapshot?.assignments ?? [];
+  const pendingReply = Boolean(agentChat?.attempt || agentSMS?.attempt);
+  find("assignment-pending").hidden = !pendingReply;
+  find("assignment-picker").disabled = disabled || pendingReply || !!completionAttempt || assignments.length < 2;
+  find("assignment-next").disabled = disabled || pendingReply || !!completionAttempt || !agentSnapshot?.available ||
+    !assignments.length || assignments.length >= agentSnapshot.digitalMax;
   find("toggle-availability").disabled = disabled || Boolean(agentSnapshot?.presenceInUse);
   for (const button of find("work-actions").children) {
     button.disabled = disabled || Boolean(completionAttempt) ||
+      (button.dataset.action === "wrap" && pendingReply) ||
       (button.dataset.action === "next" && !agentSnapshot?.available) ||
       (button.dataset.action === "complete" && (dispositionChoiceRequired || callLaterMatches(agentSnapshot?.work))) ||
       (button.dataset.action === "call-later" && Boolean(callLaterAttempt));
@@ -3246,7 +3272,47 @@ async function renewPresence() {
   }
 }
 
+function selectedAssignment(data, preferred) {
+  const items = data.assignments;
+  if (!items?.length) return data;
+  const selected = items.find(item => item.work.id === preferred) ?? items[0];
+  const work = selected.work;
+  const tools = !!data.assignmentTools && !work.channel && ["active", "wrap_up"].includes(work.state);
+  return { ...data, tools, work, dispositions: selected.dispositions ?? [] };
+}
+
+function showAssignments(data) {
+  const items = data.assignments ?? [];
+  const picker = find("assignment-picker");
+  find("assignment-list").hidden = !items.length;
+  if (!items.length) {
+    picker.replaceChildren();
+    find("assignment-count").textContent = "";
+    return;
+  }
+  const labels = items.map(({work}, index) => {
+    const state = { active: "Active", offered: "Offer", wrap_up: "Wrap-up" }[work.state] ?? work.state;
+    return (index + 1) + ". " + state + " · " + work.subject;
+  });
+  if (picker.options.length !== items.length || items.some(({work}, i) =>
+      picker.options[i].value !== work.id || picker.options[i].text !== labels[i])) {
+    picker.replaceChildren(...items.map(({work}, i) => new Option(labels[i], work.id)));
+  }
+  picker.value = data.work.id;
+  const offers = items.filter(({work}) => work.state === "offered").length;
+  const limit = items.length > data.digitalMax ? " Finish current work before taking more." : "";
+  find("assignment-count").textContent = items.length + " assigned · Digital limit " + data.digitalMax +
+    (offers ? " · " + offers + " awaiting a response." : "") + limit;
+  find("assignment-next").hidden = items.length >= data.digitalMax;
+}
+
 function renderAgent(data) {
+  renderSelectedAgent(data, agentSnapshot?.work?.id);
+}
+
+function renderSelectedAgent(data, preferred) {
+  data = selectedAssignment(data, preferred);
+  showAssignments(data);
   const physicalWrap = data.callbackWrap;
   if (!data.work && data.callbackReserved && physicalWrap?.state === "callback_wrap_up" &&
       typeof physicalWrap.attemptId === "string" && typeof physicalWrap.interactionId === "string" &&
@@ -3968,6 +4034,7 @@ function clearAgentSMS() {
 }
 
 function clearEmail() {
+  window.whatsAppPanel?.clear();
   clearTimeout(agentEmail?.expiry);
   if (agentEmail) {
     agentEmail.draft = "";
@@ -4059,7 +4126,7 @@ async function refreshEmail(work) {
           "No receipt found. Re-enter the original reply to retry with the same request ID.";
       }
     } else if (mail.receiveOnly) {
-      status.textContent = "Incoming messages only.";
+      status.textContent = channel === "whatsapp" && window.whatsAppPanel ? "" : "Incoming messages only.";
     } else if (!mail.key || wasBlocked) {
       status.textContent = rows[0].lastReplyStatus === "sent" ? "Previous reply sent." :
         rows[0].lastReplyStatus === "failed" ? "Previous reply declined." : "";
@@ -4083,6 +4150,7 @@ async function refreshEmail(work) {
       mail.key = key;
     }
     find("agent-email").hidden = false;
+    if (channel === "whatsapp") void window.whatsAppPanel?.refresh(work);
     clearTimeout(mail.expiry);
     mail.expiry = setTimeout(() => { if (mail === agentEmail) clearEmail(); }, 9000);
   } catch {
@@ -5117,6 +5185,7 @@ async function openTenant(account, moveFocus) {
   }
   stopCallbackBrowser();
   session = account;
+  void window.workspaceStream?.connect();
   find("tenant-label").textContent = session.tenantName || session.tenantSlug;
   find("account-label").textContent = session.displayName || session.email;
   find("workspace-name").textContent = roleLabels[session.role] + " Workspace";
@@ -5161,6 +5230,7 @@ async function openTenant(account, moveFocus) {
   }
   navigation([["work", "My work"]]);
   show("agent", moveFocus);
+  void window.qualityFeedback?.agent();
   find("availability-status").textContent = "Checking";
   find("work-state").hidden = true;
   find("work-detail").hidden = true;
@@ -5488,11 +5558,11 @@ find("quality-rubric-form").elements.scorecardId.addEventListener("change", sele
 find("quality-rubric-form").elements.version.addEventListener("change", invalidateQualityRubric);
 bindForm("quality-rubric-form", async ({ scorecardId, version }) => {
   invalidateQualityRubric();
-  const interactionId = quality.evidence?.interactionId;
-  if (!interactionId) return;
+  const evidence = quality.evidence;
+  if (!evidence || document.hidden || evidence.reviewUnavailable || evidence.evaluation || evidence.calibrationRequired) return;
   const card = quality.cards.find((item) => item.id === scorecardId);
   const revision = await request(scorecardVersionPath(scorecardId, version));
-  if (interactionId !== quality.evidence?.interactionId) return;
+  if (document.hidden || evidence !== quality.evidence) return;
   quality.rubric = { scorecardId, revision };
   find("quality-rubric-title").textContent = (card?.name || "Scorecard") + " · version " + revision.number;
   find("quality-grade-questions").replaceChildren(...revision.questions.map(gradeQuestion));
@@ -5502,19 +5572,21 @@ bindForm("quality-rubric-form", async ({ scorecardId, version }) => {
 bindForm("quality-grade-form", async (data) => {
   const evidence = quality.evidence;
   const rubric = quality.rubric;
-  if (!evidence || !rubric) return;
+  if (!evidence || !rubric || document.hidden || evidence.reviewUnavailable || evidence.evaluation || evidence.calibrationRequired) return;
   const answers = Object.fromEntries(rubric.revision.questions.map((question) => [question.id, data[question.id] === "yes"]));
   try {
     const result = await request(evidencePath(evidence.interactionId) + "/evaluate", {
       scorecardId: rubric.scorecardId, version: rubric.revision.number, answers,
     });
-    if (quality.evidence === evidence) {
+    if (quality.evidence === evidence && !document.hidden) {
       showQualityEvaluation(result, rubric.revision);
+      void window.qualityFeedback?.review(evidence.interactionId);
       showCompletedChats({ items: quality.items.map((item) => item.interactionId === evidence.interactionId
         ? { ...item, graded: true } : item) });
+      notice("Evaluation submitted.");
     }
-    notice("Evaluation submitted.");
   } catch (error) {
+    if (quality.evidence !== evidence || document.hidden) return;
     clearQualityEvidence();
     find("quality-review-status").textContent = "Open the transcript again to review the current evaluation.";
     throw error;
@@ -5787,7 +5859,18 @@ find("queue-position").addEventListener("submit", async (event) => {
   }
 });
 
+find("assignment-picker").addEventListener("change", ({currentTarget}) => {
+  if (busy || !agentFresh || completionAttempt || session?.role !== "agent" || currentTarget.disabled) return;
+  if (!agentSnapshot?.assignments?.some(item => item.work.id === currentTarget.value)) return;
+  version++;
+  renderSelectedAgent(agentSnapshot, currentTarget.value);
+});
+find("assignment-next").addEventListener("click", ({currentTarget}) => {
+  if (!currentTarget.disabled && !currentTarget.hidden) void changeAgent("next", {}, currentTarget);
+});
+
 find("signout").addEventListener("click", () => void operation(async () => {
+  window.workspaceStream?.stop();
   if (session?.role === "reporting") invalidateReport();
   stopBrowserRecovery();
   stopBrowserVoice();

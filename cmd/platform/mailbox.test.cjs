@@ -13,6 +13,7 @@ function workspace(request) {
   const fields = {"agent-email-reply-form":form, "agent-email-status":status};
   const node = () => ({append(){}, replaceChildren(){}, setAttribute(){}});
   const scope = {
+    window:{},
     find(name){return fields[name] ??= node();},
     crypto:{randomUUID:()=>"req1"}, bindForm(name, action){scope.send = text=>action({text},form);},
     agentEmail:null, agentFresh:true, document:{hidden:false, createElement:node},

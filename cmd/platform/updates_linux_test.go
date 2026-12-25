@@ -170,6 +170,7 @@ func testUpdates(t *testing.T, f coreFixture) {
 		}
 	}
 	count(8)
+	testWorkspaceStreams(t, f, auth, db, sessionCookie+"="+foreign, sibling)
 	coreCheck(t, auth.Logout(ctx, other))
 	count(0)
 	f.call(sibling, redeem, payload(last), 401, nil)

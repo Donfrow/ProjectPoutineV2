@@ -58,6 +58,7 @@ type application struct {
 	workflowResources bool
 	operatorServices  bool
 	updatesEnabled    bool
+	streams           *workspaceStreams
 	core              *coreGateway
 	coreDB            *sql.DB
 	systemAccounts    systemAccounts
@@ -144,7 +145,7 @@ func platformMain() {
 		return
 	}
 	if os.Getenv("CORE_DB") != "" || os.Getenv("CORE_SESSION_DB") != "" || os.Getenv("CORE_ADDR") != "" ||
-		(mode != "tenant" && (os.Getenv("CORE_SERVICES") != "" || os.Getenv("CORE_TLS_DIR") != "")) {
+		(mode != "tenant" && (os.Getenv("CORE_SERVICES") != "" || os.Getenv("CORE_TLS_DIR") != "" || os.Getenv("V2_WORKSPACE_SIGNING_KEY_FILE") != "")) {
 		log.Fatal("core service configuration is invalid for this platform mode")
 	}
 	app := &application{hashSlots: make(chan struct{}, 4)}
@@ -197,6 +198,15 @@ func platformMain() {
 		case "", "false":
 		default:
 			log.Fatal("invalid V2_WORKSPACE_UPDATES setting")
+		}
+		if key := os.Getenv("V2_WORKSPACE_SIGNING_KEY_FILE"); key != "" {
+			if !app.updatesEnabled || key != "/workspace-keys/current" {
+				log.Fatal("workspace streams require ticket updates and the dedicated signing key mount")
+			}
+			app.streams = newWorkspaceStreams(key)
+			if _, err := app.streams.key(); err != nil {
+				log.Fatal("workspace stream signing key unavailable")
+			}
 		}
 		if gateway != nil {
 			defer gateway.transport.CloseIdleConnections()
@@ -525,6 +535,9 @@ func platformMain() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if app.streams != nil {
+		go app.streams.listen(ctx, app.routingDB)
+	}
 	var voiceDrained <-chan struct{}
 	if app.router != nil && !app.core.uses("task-initiator") {
 		go app.router.RelayIntake(ctx)
@@ -619,6 +632,9 @@ func (app *application) routes() http.Handler {
 		mux.HandleFunc("GET /assets/rehearsals.js", serveAsset("rehearsals.js", "text/javascript; charset=utf-8"))
 		mux.HandleFunc("GET /assets/schedules.js", serveAsset("schedules.js", "text/javascript; charset=utf-8"))
 		mux.HandleFunc("GET /assets/media-library.js", serveAsset("media-library.js", "text/javascript; charset=utf-8"))
+		mux.HandleFunc("GET /assets/workspace-stream.js", serveAsset("workspace-stream.js", "text/javascript; charset=utf-8"))
+		mux.HandleFunc("GET /assets/whatsapp.js", serveAsset("whatsapp.js", "text/javascript; charset=utf-8"))
+		mux.HandleFunc("GET /assets/quality-feedback.js", serveAsset("quality-feedback.js", "text/javascript; charset=utf-8"))
 	}
 	mux.HandleFunc("GET /assets/recording.js", serveAsset("recording.js", "text/javascript; charset=utf-8"))
 	if app.lifecycleEnabled {

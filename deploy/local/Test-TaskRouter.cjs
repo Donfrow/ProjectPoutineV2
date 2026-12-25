@@ -71,7 +71,7 @@ try {
     const setup=fs.readFileSync(path.join(__dirname,"tenant-admin.sql"),"utf8").split("DO $$")[0];
     if(!setup.includes("ALTER TABLE v2_tenantadmin.setup FORCE ROW LEVEL SECURITY")) throw Error("Check tenant admin fixture");
     sql(db,setup+"\nCOMMIT;");
-    const grants = ["CoreServices","InteractionLog","Schedules","WorkerPool","MediaLibrary","Updates","Campaigns","OperatorServices","WorkflowResources"]
+    const grants = ["CoreServices","InteractionLog","Schedules","WorkerPool","MediaLibrary","Updates","Campaigns","OperatorServices","WorkflowResources","WorkspaceStreams"]
       .map(name=>fs.readFileSync(path.join(__dirname,name+".sql"),"utf8")).join("\n");
     sql(db,"SET client_min_messages=warning; CREATE ROLE v2_ops_reporting LOGIN NOINHERIT; "+
       "ALTER ROLE v2_ops_supervisor LOGIN NOINHERIT; ALTER ROLE v2_routing NOINHERIT; "+
@@ -106,7 +106,15 @@ try {
       "CREATE ROLE v2_event_relay LOGIN NOINHERIT; CREATE ROLE v2_event_projector LOGIN NOINHERIT; SET ROLE v2_schema_owner;\n"+
       read("history/schema")+"\nGRANT INSERT ON v2_routing.intake_outbox, v2_routing.outbox TO v2_routing;\n"+
       "ALTER TABLE v2_history.events DROP CONSTRAINT IF EXISTS events_kind_revision_check, DROP CONSTRAINT IF EXISTS events_revision_check, ADD CONSTRAINT events_revision_check CHECK (revision > 0);\n"+
-      "BEGIN;\n"+read("routing/schema")+"\n"+read("history/schema")+"\n"+read("operations/history_grants")+"\nCOMMIT;");
+      // Upgrade the previous single-assignment index under its original name.
+      "DROP TRIGGER allocate_slot ON v2_routing.interactions; DROP INDEX v2_routing.agent_one_open_with_callback_delivery; "+
+      "ALTER TABLE v2_routing.interactions DROP COLUMN slot_number; "+
+      "CREATE UNIQUE INDEX agent_one_open_with_callback_delivery ON v2_routing.interactions (tenant_id, assigned_agent_id) "+
+      "WHERE state IN ('offered','connecting','active','wrap_up','callback_offered','callback_reserved','callback_active','callback_wrap_up');\n"+
+      "BEGIN;\n"+read("routing/schema")+"\n"+read("routing/schema")+"\n"+read("history/schema")+"\n"+read("operations/history_grants")+"\nCOMMIT;"+
+      "DO $$ BEGIN IF pg_get_indexdef('v2_routing.agent_one_open_with_callback_delivery'::regclass,3,false) IS DISTINCT FROM 'slot_number' "+
+      "OR NOT EXISTS (SELECT FROM pg_trigger WHERE tgrelid='v2_routing.interactions'::regclass AND tgname='allocate_slot' AND tgenabled='O') "+
+      "THEN RAISE EXCEPTION 'Routing capacity upgrade failed'; END IF; END $$;");
     // Run the pinned broker as a child of the test so a real disconnect and
     // restart reuse its file store without exposing a Docker socket or port.
     const source = docker(["create","--pull=never","--network","none",

@@ -114,6 +114,7 @@ func main() {
 			return (&net.Dialer{Timeout: 3 * time.Second}).DialContext(ctx, "tcp4", strings.Replace(addr, "localhost", "127.0.0.1", 1))
 		},
 		MaxConnsPerHost: 64, IdleConnTimeout: 30 * time.Second, ResponseHeaderTimeout: 15 * time.Second,
+		TLSHandshakeTimeout: 5 * time.Second,
 	}
 	p := portal{client: &http.Client{Transport: transport, Timeout: 45 * time.Second}}
 	// Do not let a browser coalesce distinct tenant hosts onto a shared HTTP/2
@@ -323,7 +324,8 @@ func (p portal) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if read && (path == "/" || path == "/assets/app.css" || path == "/assets/app.js" || path == "/assets/recording.js" ||
 		path == "/assets/campaigns.js" || path == "/assets/priority.js" || path == "/assets/rehearsals.js" ||
-		path == "/assets/core-tools.js" || path == "/assets/schedules.js" || path == "/assets/media-library.js") {
+		path == "/assets/core-tools.js" || path == "/assets/schedules.js" || path == "/assets/media-library.js" ||
+		path == "/assets/workspace-stream.js" || path == "/assets/whatsapp.js" || path == "/assets/quality-feedback.js") {
 		if r.URL.RawQuery != "" {
 			fail(w, 403)
 			return
@@ -405,6 +407,10 @@ func (p portal) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if role == "reporting" && !reportwire.MatchesViewer(r.Header, a.TenantID, a.UserID) {
 		fail(w, 401)
+		return
+	}
+	if path == "/api/agent/updates/stream" || path == "/api/supervisor/updates/stream" {
+		p.proxyStream(w, r, cookies[0])
 		return
 	}
 	if session {

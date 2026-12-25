@@ -53,7 +53,14 @@ type AdminSnapshot struct {
 	OldestIntakeID string        `json:"oldestIntakeId,omitempty"`
 }
 
+type Assignment struct {
+	Work         Interaction   `json:"work"`
+	Dispositions []Disposition `json:"dispositions,omitempty"`
+}
+
 type AgentSnapshot struct {
+	DigitalMax       int              `json:"digitalMax"`
+	Assignments      []Assignment     `json:"assignments,omitempty"`
 	PresenceInUse    bool             `json:"presenceInUse,omitempty"`
 	Presence         *Presence        `json:"presence,omitempty"`
 	Available        bool             `json:"available"`
@@ -339,9 +346,9 @@ func (s *Store) agentSnapshot(ctx context.Context, tx *sql.Tx, tenant, agentID s
 	if s.requireSession {
 		presence = " AND v2_identity.routing_session(u.id,false)"
 	}
-	err := tx.QueryRowContext(ctx, `SELECT COALESCE(a.available, FALSE)`+presence+`
+	err := tx.QueryRowContext(ctx, `SELECT COALESCE(a.available, FALSE)`+presence+`, coalesce(a.digital_max,1)
 		FROM v2_identity.users AS u LEFT JOIN v2_routing.agent_state AS a ON a.tenant_id = u.tenant_id AND a.agent_id = u.id
-		WHERE u.tenant_id = $1 AND u.id = $2 AND u.role = 'agent' AND u.active`, tenant, agentID).Scan(&out.Available)
+		WHERE u.tenant_id = $1 AND u.id = $2 AND u.role = 'agent' AND u.active`, tenant, agentID).Scan(&out.Available, &out.DigitalMax)
 	if errors.Is(err, sql.ErrNoRows) {
 		return out, ErrNotFound
 	}
@@ -359,15 +366,24 @@ func (s *Store) agentSnapshot(ctx context.Context, tx *sql.Tx, tenant, agentID s
 			out.Presence = &p
 		}
 	}
-	item, err := scanInteraction(tx.QueryRowContext(ctx, `SELECT `+interactionFields+` FROM v2_routing.interactions AS i
+	rows, err := tx.QueryContext(ctx, `SELECT `+interactionFields+` FROM v2_routing.interactions AS i
 		WHERE tenant_id = $1 AND assigned_agent_id = $2 AND state IN `+occupiedStates+`
 		AND (offer_expires_at IS NULL OR offer_expires_at > clock_timestamp())
 		AND (i.state<>'offered' OR `+voicemailRouteLive+`)
-		AND (i.state<>'callback_offered' OR (`+callbackOfferLive+` AND `+callbackOfferOwner+`))`, tenant, agentID))
-	if errors.Is(err, sql.ErrNoRows) {
-		return out, nil
+		AND (i.state<>'callback_offered' OR (`+callbackOfferLive+` AND `+callbackOfferOwner+`))
+		ORDER BY offer_expires_at NULLS LAST,slot_number,id LIMIT 5`, tenant, agentID)
+	if err != nil {
+		return out, err
 	}
-	if err == nil {
+	defer rows.Close()
+	for rows.Next() {
+		item, err := scanInteraction(rows)
+		if err != nil {
+			return out, err
+		}
+		if len(out.Assignments) >= 4 {
+			return out, ErrConflict
+		}
 		if item.State == "callback_reserved" || item.State == "callback_active" || item.State == "callback_wrap_up" {
 			out.CallbackReserved = true
 			return out, nil
@@ -376,12 +392,28 @@ func (s *Store) agentSnapshot(ctx context.Context, tx *sql.Tx, tenant, agentID s
 			out.CallbackOffer = &item
 			return out, nil
 		}
-		out.Work = &item
-		if item.State == "wrap_up" {
-			out.Dispositions, err = dispositionOptions(ctx, tx, tenant, item.QueueID)
+		out.Assignments = append(out.Assignments, Assignment{Work: item})
+	}
+	if err = rows.Err(); err != nil {
+		return out, err
+	}
+	for i := range out.Assignments {
+		item := &out.Assignments[i]
+		if item.Work.State == "wrap_up" {
+			item.Dispositions, err = dispositionOptions(ctx, tx, tenant, item.Work.QueueID)
+			if err != nil {
+				return out, err
+			}
 		}
 	}
-	return out, err
+	if len(out.Assignments) > 0 {
+		out.Work = &out.Assignments[0].Work
+		out.Dispositions = out.Assignments[0].Dispositions
+		if len(out.Assignments) == 1 && (out.DigitalMax == 1 || out.Work.Channel != "") {
+			out.Assignments = nil
+		}
+	}
+	return out, nil
 }
 
 func (s *Store) Agent(ctx context.Context, tenant, agentID string) (AgentSnapshot, error) {
@@ -464,11 +496,10 @@ func matchOne(ctx context.Context, tx *sql.Tx, tenant string) (bool, error) {
 			JOIN v2_routing.queues q ON q.tenant_id=m.tenant_id AND q.id=m.queue_id
 			JOIN v2_routing.agent_state AS a ON a.tenant_id = m.tenant_id AND a.agent_id = m.agent_id
 			JOIN v2_identity.users AS u ON u.tenant_id = a.tenant_id AND u.id = a.agent_id
+			`+occupancyJoin+`
 			WHERE m.tenant_id = i.tenant_id AND m.queue_id = i.queue_id AND a.available AND u.active AND u.role = 'agent'
 			AND `+eligibleMembership+`
-			AND NOT EXISTS (SELECT FROM v2_routing.interactions AS current_work
-				WHERE current_work.tenant_id = a.tenant_id AND current_work.assigned_agent_id = a.agent_id
-				AND current_work.state IN `+occupiedStates+`)
+			AND `+roomForTask+`
 			ORDER BY m.reserve_agent,m.dispatch_priority,a.idle_since,a.agent_id LIMIT 1
 		) AS candidate ON TRUE
 		WHERE i.tenant_id = $1 AND `+matchableWork+`

@@ -11,6 +11,9 @@ function priorityIssue(policy, change) {
   }
   if (!integer(change.overflowSeconds, 86400)) return "Enter a whole number of seconds from 0 to 86400.";
   if (member && !integer(member.dispatchPriority, 9)) return "Enter a whole priority number from 0 to 9.";
+  if (member && (!integer(member.digitalMax, 4) || member.digitalMax < 1 || !Number.isSafeInteger(member.capacityRevision) || member.capacityRevision < 1)) {
+    return "Choose one to four simultaneous digital tasks. Reload if the capacity version is missing.";
+  }
   for (const [id, age] of Object.entries(policy.offeredSeconds)) {
     const agent = member?.agentId === id ? member : policy.members.find(m => m.agentId === id);
     if (!agent?.slotEnabled || (change.requiredSkill && !agent.skills.includes(change.requiredSkill)) ||
@@ -85,7 +88,9 @@ async function mountPriority(root, request, current) {
     const slot = input("Enable this member’s slot", "checkbox");
     const reserve = input("Reserve agent", "checkbox");
     const rank = input("Dispatch priority (0 first, 9 last)", "number", 9);
-    add(editor, "p", "Tasks stay in arrival order. Eligible primary agents go first, followed by reserves. Equal priorities go to the longest idle agent. Each agent has one slot across all queues.").className = "hint";
+    const capacity = input("Simultaneous digital tasks across all queues", "number", 4);
+    capacity.min = 1;
+    add(editor, "p", "Digital capacity applies to this agent in every queue. Lowering it keeps existing assignments until they end. Voice, voicemail and callbacks require an empty workspace. Eligible primary agents go first, followed by reserves. Equal priorities go to the longest idle agent.").className = "hint";
     const help = add(editor, "p");
     help.setAttribute("role", "status");
     const save = add(editor, "button", "Save routing");
@@ -94,6 +99,7 @@ async function mountPriority(root, request, current) {
       const change = {revision: data.revision, requiredSkill: required.value.trim(), overflowSeconds: delay.valueAsNumber};
       if (member.value) change.member = {
         agentId: member.value, slotEnabled: slot.checked, reserveAgent: reserve.checked,
+        digitalMax: capacity.valueAsNumber, capacityRevision: data.members.find(item => item.agentId === member.value)?.capacityRevision,
         dispatchPriority: rank.valueAsNumber,
         skills: skills.value.trim() ? skills.value.split(",").map(s => s.trim()) : []
       };
@@ -105,7 +111,8 @@ async function mountPriority(root, request, current) {
     }
     function pick() {
       const m = data.members.find(item => item.agentId === member.value);
-      for (const node of [slot, reserve, rank, skills]) node.disabled = !m;
+      for (const node of [slot, reserve, rank, skills, capacity]) node.disabled = !m;
+      capacity.value = m?.digitalMax ?? "";
       slot.checked = Boolean(m?.slotEnabled);
       reserve.checked = Boolean(m?.reserveAgent);
       rank.value = m?.dispatchPriority ?? "";
@@ -113,7 +120,7 @@ async function mountPriority(root, request, current) {
       validate();
     }
     member.addEventListener("change", pick);
-    for (const node of [required, delay, slot, reserve, rank, skills]) node.addEventListener("input", validate);
+    for (const node of [required, delay, slot, reserve, rank, skills, capacity]) node.addEventListener("input", validate);
     pick();
     save.addEventListener("click", async () => {
       if (!current() || busy || save.disabled || priorityIssue(data, payload())) return;

@@ -23,7 +23,7 @@ test("ACD-6 policy editor protects pending offers and reloads after a conflict",
   const root = toolElement({children: []}, "section");
   const api = {toolElement};
   vm.runInNewContext(readFileSync(__dirname + "/web/priority.js", "utf8"), api);
-  const member = {agentId: "a", reserveAgent: false, slotEnabled: true, dispatchPriority: 2, skills: ["en", "fr"]};
+  const member = {agentId: "a", reserveAgent: false, slotEnabled: true, dispatchPriority: 2, skills: ["en", "fr"], digitalMax: 1, capacityRevision: 3};
   const policy = {requiredSkill: "fr", revision: 5, members: [member], overflowSeconds: 70, offeredSeconds: {a: 50}};
   const writes = [];
   await api.mountPriority(root, async (path, data) => {
@@ -33,10 +33,11 @@ test("ACD-6 policy editor protects pending offers and reloads after a conflict",
     writes.push(data);
     throw {status: 409};
   }, () => true);
-  const [required, wait, skills, slot, reserve, rank] = root.find("input");
+  const [required, wait, skills, slot, reserve, rank, capacity] = root.find("input");
   const pick = root.find("select")[1];
   const [reload, save] = root.find("button");
   assert.equal(slot.disabled, true);
+  assert.equal(capacity.disabled, true);
   required.value = "es";
   required.input();
   assert.equal(save.disabled, true);
@@ -45,6 +46,17 @@ test("ACD-6 policy editor protects pending offers and reloads after a conflict",
   required.value = "fr";
   pick.value = "a";
   pick.change();
+  assert.equal(save.disabled, false);
+  assert.equal(capacity.disabled, false);
+  for (const value of ["", 0, 1.5, 5]) {
+    capacity.value = value;
+    capacity.input();
+    assert.equal(save.disabled, true);
+    await save.click();
+    assert.equal(writes.length, 0);
+  }
+  capacity.value = 3;
+  capacity.input();
   assert.equal(save.disabled, false);
   slot.checked = false;
   slot.input();
@@ -69,7 +81,7 @@ test("ACD-6 policy editor protects pending offers and reloads after a conflict",
   await save.click();
   assert.deepEqual(JSON.parse(JSON.stringify(writes)), [
     {revision: 5, requiredSkill: "fr", overflowSeconds: 50,
-      member: {...member, reserveAgent: true, skills: ["fr"], dispatchPriority: 9}}
+      member: {...member, reserveAgent: true, skills: ["fr"], dispatchPriority: 9, digitalMax: 3}}
   ]);
   assert.deepEqual(root.find("button"), [reload]);
   assert.match(root.find("p")[0].textContent, /Reload/);

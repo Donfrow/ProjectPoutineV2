@@ -6,6 +6,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"projectpoutinev2/internal/routing"
 )
 
@@ -93,4 +94,146 @@ func testDispatchPriority(t *testing.T, owner, work *sql.DB, matcher routing.Can
 		t.Fatal("missing aged overflow offer")
 	}
 	t.Log("ACD-1/2/3/6 concurrent policy edits, live offers, priority, slot capacity, skills and reserve aging passed")
+
+	// Both agents have one open offer. Give the second an additional queue
+	// so the queue fence and agent-wide capacity fence can be tested apart.
+	other, err := store.CreateQueue(ctx, tenant, "Other")
+	must(err)
+	must(store.AddMember(ctx, tenant, other.ID, second))
+	capacity := func(q string, want int, revision int64) error {
+		p, err := store.QueuePriority(ctx, admin, q)
+		if err != nil {
+			return err
+		}
+		for _, member := range p.Members {
+			if member.AgentID == second {
+				member.DigitalMax, member.CapacityRevision = &want, &revision
+				_, err = store.ChangePriority(ctx, admin, q, routing.PriorityChange{
+					Revision: p.Revision, RequiredSkill: &p.RequiredSkill, OverflowSeconds: &p.OverflowSeconds, Member: &member,
+				})
+				return err
+			}
+		}
+		return routing.ErrNotFound
+	}
+	must(capacity(other.ID, 2, 1))
+	if err := capacity(queue, 3, 1); !errors.Is(err, routing.ErrConflict) {
+		t.Fatalf("cross-queue stale capacity write: %v", err)
+	}
+	expectState := func(err error, code string) {
+		t.Helper()
+		var pg *pgconn.PgError
+		if !errors.As(err, &pg) || pg.Code != code {
+			t.Fatalf("expected SQLSTATE %s, got %v", code, err)
+		}
+	}
+	const direct = `INSERT INTO v2_routing.interactions(tenant_id,queue_id,assigned_agent_id,external_id,subject,state)
+	 VALUES ($1,$2,$3,gen_random_uuid()::text,'QA','active')`
+	exec(`WITH binding AS (
+	 INSERT INTO v2_voice.bindings(tenant_id,queue_id,generation,disabled_at) VALUES ($1,$2,gen_random_uuid(),now()) RETURNING *
+	), observation AS (
+	 INSERT INTO v2_voice.observations(tenant_id,queue_id,binding,id,opened_at)
+	 SELECT tenant_id,queue_id,generation,gen_random_uuid(),now() FROM binding RETURNING *
+	) INSERT INTO v2_voice.calls(tenant_id,queue_id,binding,id,observation,state,deadline,core_uuid,caller_leg)
+	 SELECT tenant_id,queue_id,binding,gen_random_uuid(),id,'parked',now()+interval '1 minute',gen_random_uuid(),gen_random_uuid()
+	 FROM observation`, tenant, other.ID)
+	const voice = `INSERT INTO v2_routing.interactions(tenant_id,queue_id,assigned_agent_id,external_id,subject,state,voice_deadline,voice_can_answer)
+	 SELECT tenant_id,queue_id,$3,'voice:'||id::text,'Local voice call','active',deadline,true
+	 FROM v2_voice.calls WHERE tenant_id=$1 AND queue_id=$2`
+	// A free slot must not allow an unrelated caller's row through RLS.
+	_, err = routing.InTenant(ctx, work, queue, func(tx *sql.Tx) (sql.Result, error) {
+		return tx.ExecContext(ctx, direct, tenant, other.ID, second)
+	})
+	expectState(err, "42501")
+	_, err = owner.ExecContext(ctx, voice, tenant, other.ID, second)
+	expectState(err, "23505")
+	var extra routing.Interaction
+	for _, id := range []string{"other-first", "other-second", "other-third"} {
+		item, err := store.Enqueue(ctx, tenant, other.ID, id, "QA")
+		must(err)
+		if id == "other-first" {
+			extra = item
+		}
+	}
+	count, err = store.Dispatch(ctx, tenant)
+	must(err)
+	snap, err = routing.New(work).Next(ctx, tenant, second)
+	must(err)
+	if count != 1 || len(snap.Assignments) != 2 || snap.DigitalMax != 2 ||
+		snap.Assignments[0].Work.ID != order.ID || snap.Assignments[1].Work.ID != extra.ID {
+		t.Fatal("Redis and SQL matching disagreed on the two-slot boundary")
+	}
+	_, err = owner.ExecContext(ctx, direct, tenant, other.ID, second)
+	expectState(err, "23505")
+	must(capacity(queue, 1, 2))
+	revision := snap.Assignments[1].Work.Revision
+	_, err = store.Transition(ctx, tenant, second, extra.ID, "accept", revision+1)
+	if !errors.Is(err, routing.ErrConflict) {
+		t.Fatalf("stale selected work revision: %v", err)
+	}
+	for _, action := range []string{"accept", "wrap", "complete"} {
+		snap, err = store.Transition(ctx, tenant, second, extra.ID, action, revision)
+		must(err)
+		revision++
+		if snap.DigitalMax != 1 || snap.Work == nil || snap.Work.ID != order.ID || snap.Work.State != "offered" ||
+			action != "complete" && len(snap.Assignments) != 2 {
+			t.Fatal("lower limit changed existing assignments")
+		}
+	}
+	count, err = store.Dispatch(ctx, tenant)
+	must(err)
+	if count != 0 {
+		t.Fatal("lower capacity admitted extra work")
+	}
+	must(capacity(other.ID, 2, 3))
+	for _, router := range []*routing.Store{store, routing.New(work)} {
+		go func() { _, err := router.Next(ctx, tenant, second); results <- err }()
+	}
+	must(<-results)
+	must(<-results)
+	snap, err = store.Agent(ctx, tenant, second)
+	must(err)
+	if len(snap.Assignments) != 2 {
+		t.Fatal("concurrent requests failed to fill exactly one free slot")
+	}
+	exec("UPDATE v2_routing.interactions SET offer_expires_at=now()-interval '1 second' WHERE tenant_id=$1 AND id=$2", tenant, order.ID)
+	snap, err = store.Agent(ctx, tenant, second)
+	must(err)
+	if len(snap.Assignments) != 1 || snap.Work.ID == order.ID || snap.Available {
+		t.Fatal("expiry did not preserve the unrelated assignment")
+	}
+	// Concurrent direct inserts do not share a Go transaction. The DB must
+	// still admit only the remaining three slots, with no slot reuse.
+	must(capacity(queue, 4, 4))
+	writes := make(chan error, 4)
+	for range 4 {
+		go func() { _, e := owner.ExecContext(ctx, direct, tenant, other.ID, second); writes <- e }()
+	}
+	denied := 0
+	for range 4 {
+		if e := <-writes; e != nil {
+			expectState(e, "23505")
+			denied++
+		}
+	}
+	snap, err = store.Agent(ctx, tenant, second)
+	must(err)
+	if denied != 1 || len(snap.Assignments) != 4 {
+		t.Fatal("direct concurrent admissions exceeded or underfilled the four-slot limit")
+	}
+	exec("UPDATE v2_routing.interactions SET state='completed',offer_expires_at=NULL WHERE tenant_id=$1 AND assigned_agent_id=$2 AND state IN ('active','offered')", tenant, second)
+	tx, err := owner.BeginTx(ctx, nil)
+	must(err)
+	defer tx.Rollback()
+	_, err = tx.ExecContext(ctx, voice, tenant, other.ID, second)
+	must(err)
+	var restored bool
+	must(tx.QueryRowContext(ctx, "SELECT nullif(current_setting('app.current_tenant',true),'') IS NULL").Scan(&restored))
+	if !restored {
+		t.Fatal("elevated insert left tenant scope set")
+	}
+	_, err = tx.ExecContext(ctx, direct, tenant, other.ID, second)
+	expectState(err, "23505")
+	must(tx.Rollback())
+	t.Log("CAP-1/2 agent-wide slots, admission fencing, expiry, concurrency and safe reduction passed")
 }

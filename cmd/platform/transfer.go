@@ -60,11 +60,12 @@ func (app *application) transferAction(action string) func(http.ResponseWriter, 
 func (app *application) writeAgentTransferSnapshot(w http.ResponseWriter, r *http.Request, s identity.Session, snapshot routing.AgentSnapshot) {
 	out := struct {
 		routing.AgentSnapshot
-		Tools        bool                      `json:"tools,omitempty"`
-		CanTransfer  bool                      `json:"voiceCanTransfer,omitempty"`
-		Transfer     *voice.TransferStatus     `json:"voiceTransfer,omitempty"`
-		Hold         *voice.HoldStatus         `json:"voiceHold,omitempty"`
-		CallbackWrap *callbackPhysicalWrapView `json:"callbackWrap,omitempty"`
+		Tools           bool                      `json:"tools,omitempty"`
+		AssignmentTools bool                      `json:"assignmentTools,omitempty"`
+		CanTransfer     bool                      `json:"voiceCanTransfer,omitempty"`
+		Transfer        *voice.TransferStatus     `json:"voiceTransfer,omitempty"`
+		Hold            *voice.HoldStatus         `json:"voiceHold,omitempty"`
+		CallbackWrap    *callbackPhysicalWrapView `json:"callbackWrap,omitempty"`
 	}{AgentSnapshot: snapshot}
 	if app.callbackPhysicalCompletionAvailable(s.TenantID) && snapshot.CallbackReserved && snapshot.Work == nil {
 		wrap, err := app.readCallbackPhysicalWrap(r, s)
@@ -79,6 +80,7 @@ func (app *application) writeAgentTransferSnapshot(w http.ResponseWriter, r *htt
 		w.Header().Set("Cache-Control", "no-store")
 	}
 	item := snapshot.Work
+	out.AssignmentTools = len(snapshot.Assignments) > 0 && app.hasTools(s.TenantID)
 	out.Tools = app.hasTools(s.TenantID) && item != nil && (item.State == "active" || item.State == "wrap_up") && item.Channel == ""
 	if app.voice != nil && item != nil && item.Channel == "voice" && item.State == "active" && !item.VoiceEndPending {
 		status, err := app.voice.TransferStatus(r.Context(), s.TenantID, s.UserID, item.ID)

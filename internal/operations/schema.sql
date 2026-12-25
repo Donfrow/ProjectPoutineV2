@@ -58,8 +58,8 @@ GRANT SELECT (tenant_id, id, display_name, role, active) ON v2_identity.users TO
 GRANT SELECT (tenant_id, id) ON v2_routing.queues TO v2_ops_scope;
 GRANT SELECT (tenant_id, id, name) ON v2_routing.queues TO v2_ops_supervisor;
 GRANT SELECT (tenant_id, queue_id, agent_id) ON v2_routing.queue_members TO v2_ops_supervisor;
-GRANT SELECT (tenant_id, agent_id, available) ON v2_routing.agent_state TO v2_ops_supervisor;
-GRANT SELECT (tenant_id, id, queue_id, state, enqueued_at, offer_expires_at, voice_deadline, work_kind) ON v2_routing.interactions TO v2_ops_supervisor;
+GRANT SELECT (tenant_id, agent_id, available,digital_max) ON v2_routing.agent_state TO v2_ops_supervisor;
+GRANT SELECT (tenant_id, id, queue_id, assigned_agent_id, state, enqueued_at, offer_expires_at, voice_deadline, work_kind) ON v2_routing.interactions TO v2_ops_supervisor;
 GRANT SELECT (tenant_id, interaction_id, event_kind, occurred_at) ON v2_routing.outbox TO v2_ops_supervisor;
 
 -- Supervisors may check live presence only for agents in their own queues.

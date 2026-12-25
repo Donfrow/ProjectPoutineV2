@@ -138,8 +138,80 @@ CREATE INDEX IF NOT EXISTS live_work_including_connecting ON v2_routing.interact
 WHERE state IN ('pending', 'offered', 'connecting', 'active', 'wrap_up');
 CREATE INDEX IF NOT EXISTS callback_work_for_routing ON v2_routing.interactions (tenant_id)
 WHERE state IN ('callback_waiting','callback_offered','callback_reserved');
-CREATE UNIQUE INDEX IF NOT EXISTS agent_one_open_with_callback_delivery ON v2_routing.interactions (tenant_id, assigned_agent_id)
-WHERE state IN ('offered', 'connecting', 'active', 'wrap_up', 'callback_offered', 'callback_reserved', 'callback_active', 'callback_wrap_up');
+-- CAP-1/2, ACD-3/5. The occupied rows are authoritative, including after a
+-- capacity reduction. Allocate a physical slot only when acquiring new work.
+-- This applies equally to leased dispatch, manual and direct writer paths.
+CREATE OR REPLACE FUNCTION v2_routing.allocate_slot() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $slots$
+DECLARE
+    scope uuid := nullif(current_setting('app.current_tenant',true),'')::uuid;
+    ceiling integer;
+    used integer[];
+    exclusive_work boolean;
+BEGIN
+    -- Never accept a tenant selected by the row in place of a caller scope.
+    -- Only an unrestricted bootstrap actor may populate a pristine fixture.
+    IF scope IS DISTINCT FROM NEW.tenant_id AND (scope IS NOT NULL
+        OR current_setting('role') NOT IN ('none',session_user::text)
+        OR NOT EXISTS (SELECT FROM pg_roles WHERE rolname=session_user AND rolsuper)) THEN
+        RAISE EXCEPTION 'slot admission requires matching tenant scope' USING ERRCODE='42501';
+    END IF;
+    IF TG_OP='UPDATE' AND OLD.tenant_id=NEW.tenant_id AND OLD.assigned_agent_id=NEW.assigned_agent_id
+       AND OLD.state IN ('offered','connecting','active','wrap_up','callback_offered','callback_reserved','callback_active','callback_wrap_up')
+       AND (OLD.voice_deadline IS NULL AND OLD.work_kind='standard') =
+           (NEW.voice_deadline IS NULL AND NEW.work_kind='standard') THEN
+        NEW.slot_number := OLD.slot_number;
+        RETURN NEW;
+    END IF;
+    -- A frozen snapshot cannot safely re-check another writer after waiting.
+    IF current_setting('transaction_isolation') IN ('repeatable read','serializable') THEN
+        RAISE EXCEPTION 'use current occupancy for slot admission' USING ERRCODE='40001';
+    END IF;
+    IF scope IS NULL THEN
+        PERFORM set_config('app.current_tenant',NEW.tenant_id::text,true);
+    END IF;
+    PERFORM pg_advisory_xact_lock(hashtextextended(NEW.tenant_id::text,963634));
+    SELECT digital_max INTO ceiling FROM v2_routing.agent_state
+       WHERE tenant_id=NEW.tenant_id AND agent_id=NEW.assigned_agent_id FOR SHARE;
+    SELECT coalesce(array_agg(slot_number),'{}'),bool_or(voice_deadline IS NOT NULL OR work_kind<>'standard')
+      INTO used,exclusive_work FROM v2_routing.interactions
+      WHERE tenant_id=NEW.tenant_id AND assigned_agent_id=NEW.assigned_agent_id AND id<>NEW.id
+        AND state IN ('offered','connecting','active','wrap_up','callback_offered','callback_reserved','callback_active','callback_wrap_up');
+    IF cardinality(used)>=coalesce(ceiling,1) OR exclusive_work
+       OR (cardinality(used)>0 AND (NEW.voice_deadline IS NOT NULL OR NEW.work_kind<>'standard')) THEN
+        RAISE EXCEPTION 'agent capacity exhausted' USING ERRCODE='23505';
+    END IF;
+    SELECT min(n) INTO NEW.slot_number FROM generate_series(1,4) n WHERE n<>ALL(used);
+    IF scope IS NULL THEN
+        PERFORM set_config('app.current_tenant','',true);
+    END IF;
+    RETURN NEW;
+END;
+$slots$;
+REVOKE ALL ON FUNCTION v2_routing.allocate_slot() FROM PUBLIC;
+
+-- D-19. Preserve the callback compatibility index name and predicate. Replace
+-- its original single-slot key and install the guard in one transaction.
+DO $routing_slots$
+BEGIN
+    PERFORM pg_advisory_xact_lock(38210,6147);
+    ALTER TABLE v2_routing.agent_state
+        ADD COLUMN IF NOT EXISTS digital_max smallint NOT NULL DEFAULT 1 CHECK (digital_max BETWEEN 1 AND 4),
+        ADD COLUMN IF NOT EXISTS capacity_revision bigint NOT NULL DEFAULT 1 CHECK (capacity_revision>0);
+    ALTER TABLE v2_routing.interactions
+        ADD COLUMN IF NOT EXISTS slot_number smallint NOT NULL DEFAULT 1 CHECK (slot_number BETWEEN 1 AND 4);
+    IF NOT EXISTS (SELECT FROM pg_index WHERE indexrelid=to_regclass('v2_routing.agent_one_open_with_callback_delivery')
+       AND indisunique AND indisvalid AND indnkeyatts=3 AND pg_get_indexdef(indexrelid,3,false)='slot_number') THEN
+        DROP INDEX IF EXISTS v2_routing.agent_one_open_with_callback_delivery;
+        CREATE UNIQUE INDEX agent_one_open_with_callback_delivery ON v2_routing.interactions (tenant_id, assigned_agent_id, slot_number)
+        WHERE state IN ('offered', 'connecting', 'active', 'wrap_up', 'callback_offered', 'callback_reserved', 'callback_active', 'callback_wrap_up');
+    END IF;
+    DROP TRIGGER IF EXISTS allocate_slot ON v2_routing.interactions;
+    CREATE TRIGGER allocate_slot BEFORE INSERT OR UPDATE ON v2_routing.interactions
+        FOR EACH ROW WHEN (NEW.state IN ('offered','connecting','active','wrap_up','callback_offered','callback_reserved','callback_active','callback_wrap_up'))
+        EXECUTE FUNCTION v2_routing.allocate_slot();
+END;
+$routing_slots$;
 DROP INDEX IF EXISTS v2_routing.agent_one_open_with_callback_reservation;
 DROP INDEX IF EXISTS v2_routing.dormant_callback_work;
 DROP INDEX IF EXISTS v2_routing.agent_one_open_including_connecting;
@@ -306,7 +378,7 @@ DROP TRIGGER IF EXISTS task_router_work ON v2_routing.interactions;
 CREATE TRIGGER task_router_work AFTER INSERT OR UPDATE OF state,queue_id ON v2_routing.interactions
     FOR EACH ROW EXECUTE FUNCTION v2_routing.wake_router();
 DROP TRIGGER IF EXISTS task_router_available ON v2_routing.agent_state;
-CREATE TRIGGER task_router_available AFTER INSERT OR UPDATE OF available ON v2_routing.agent_state
+CREATE TRIGGER task_router_available AFTER INSERT OR UPDATE OF available,digital_max ON v2_routing.agent_state
     FOR EACH ROW WHEN (NEW.available) EXECUTE FUNCTION v2_routing.wake_router();
 DROP TRIGGER IF EXISTS task_router_membership ON v2_routing.queue_members;
 CREATE TRIGGER task_router_membership AFTER INSERT ON v2_routing.queue_members

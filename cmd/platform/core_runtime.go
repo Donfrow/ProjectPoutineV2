@@ -105,7 +105,7 @@ var coreReads = map[string]string{
  ('v2_routing.queues','tenant_scope','tenant_id id policy_revision required_skill overflow_seconds'),
  ('v2_identity.users','users_read','tenant_id id role active'),
  ('v2_routing.interactions','tenant_scope','tenant_id id queue_id assigned_agent_id revision state callback_source_id work_kind enqueued_at external_id voice_call_id voice_deadline offer_expires_at'),
- ('v2_routing.agent_state','tenant_scope','tenant_id agent_id available'),
+ ('v2_routing.agent_state','tenant_scope','tenant_id agent_id available digital_max'),
  ('v2_routing.queue_members','tenant_scope','tenant_id queue_id agent_id routing_skills reserve_agent slot_enabled dispatch_priority'),
  ('v2_routing.outbox','tenant_scope','tenant_id interaction_id agent_id revision event_kind occurred_at'),
  ('v2_voice.calls','tenant_scope','tenant_id id queue_id routed_queue_id deadline state interaction_id'),
@@ -118,6 +118,7 @@ var coreReads = map[string]string{
  ('v2_history.events','core_history_reader','tenant_id event_id interaction_id revision kind occurred_at')`,
 	"task-initiator": `
  ('v2_identity.users','users_read','tenant_id id active role'),
+ ('v2_routing.agent_state','tenant_scope','tenant_id agent_id available digital_max capacity_revision'),
  ('v2_routing.queues','tenant_scope','tenant_id id name policy_revision required_skill overflow_seconds'),
  ('v2_routing.queue_members','tenant_scope','tenant_id queue_id agent_id routing_skills reserve_agent slot_enabled dispatch_priority'),
  ('v2_routing.intake_outbox','tenant_scope','tenant_id id queue_id subject external_id event_id dispatch_after delivered_at received_at history_required'),
@@ -125,8 +126,8 @@ var coreReads = map[string]string{
  ('v2_routing.outbox','tenant_scope','tenant_id interaction_id event_kind')`,
 	"agent-presence": `
  ('v2_identity.users','users_read','tenant_id id active role'),
- ('v2_routing.agent_state','tenant_scope','tenant_id agent_id available idle_since'),
- ('v2_routing.interactions','tenant_scope','tenant_id id queue_id assigned_agent_id subject state revision offer_expires_at voice_deadline voice_can_answer voice_end_pending voice_browser_media work_kind callback_source_id external_id'),
+ ('v2_routing.agent_state','tenant_scope','tenant_id agent_id available idle_since digital_max'),
+ ('v2_routing.interactions','tenant_scope','tenant_id id queue_id assigned_agent_id subject state revision offer_expires_at voice_deadline voice_can_answer voice_end_pending voice_browser_media work_kind callback_source_id external_id slot_number'),
  ('v2_routing.queue_members','tenant_scope','tenant_id queue_id agent_id'),
  ('v2_routing.queue_disposition_groups','tenant_scope','tenant_id queue_id group_id'),
  ('v2_routing.dispositions','tenant_scope','tenant_id id label'),
@@ -141,8 +142,8 @@ var coreReads = map[string]string{
  ('v2_identity.users','operations_member_read','tenant_id id display_name role active'),
  ('v2_routing.queues','operations_visible_queues','tenant_id id name'),
  ('v2_routing.queue_members','operations_visible_members','tenant_id queue_id agent_id'),
- ('v2_routing.agent_state','operations_visible_agents','tenant_id agent_id available'),
- ('v2_routing.interactions','operations_visible_interactions','tenant_id id queue_id state enqueued_at offer_expires_at voice_deadline work_kind'),
+ ('v2_routing.agent_state','operations_visible_agents','tenant_id agent_id available digital_max'),
+ ('v2_routing.interactions','operations_visible_interactions','tenant_id id queue_id assigned_agent_id state enqueued_at offer_expires_at voice_deadline work_kind'),
  ('v2_routing.outbox','operations_visible_transfer_events','tenant_id interaction_id event_kind occurred_at')`,
 	"reporting": `
  ('v2_history.events','operations_history_read','tenant_id interaction_id revision kind occurred_at received_at'),
@@ -211,6 +212,13 @@ func corePermissionCheck(mode string) string {
 		query += ` AND has_function_privilege('v2_identity.routing_active()','EXECUTE')`
 	case "task-initiator":
 		query += " AND (" + campaignCheck + ")"
+		query += ` AND has_table_privilege('v2_routing.agent_state','INSERT')
+		 AND has_column_privilege('v2_routing.agent_state','digital_max','UPDATE')
+		 AND has_column_privilege('v2_routing.agent_state','capacity_revision','UPDATE')
+		 AND EXISTS (SELECT FROM pg_trigger WHERE tgrelid='v2_routing.interactions'::regclass
+		   AND tgname='allocate_slot' AND tgenabled IN ('O','A') AND tgfoid='v2_routing.allocate_slot()'::regprocedure)
+		 AND EXISTS (SELECT FROM pg_index WHERE indexrelid='v2_routing.agent_one_open_with_callback_delivery'::regclass
+		   AND indisvalid AND indisunique AND indnkeyatts=3 AND pg_get_indexdef(indexrelid,3,false)='slot_number')`
 		query += ` AND has_function_privilege('v2_routing.intake_due(uuid)','EXECUTE')
    AND NOT EXISTS (SELECT FROM unnest(ARRAY['policy_revision','required_skill','overflow_seconds']) AS field
        WHERE NOT has_column_privilege('v2_routing.queues',field,'UPDATE'))

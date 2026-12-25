@@ -11,7 +11,7 @@ import (
 
 // ACD-1/2/3/6. Preserve original FIFO task rank. Within one queue, choose
 // primary members before reserves, then lower priority number and longest
-// idle. Aging opens a second pool, never a second simultaneous agent slot.
+// idle. Aging opens a second pool. Digital capacity spans all memberships.
 // A virtual primary-only lane is internal to the disposable Redis snapshot.
 const (
 	primaryOnly         = ":primary"
@@ -26,11 +26,13 @@ const (
 var routingSkill = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
 
 type MemberPriority struct {
-	AgentID  string   `json:"agentId"`
-	Skills   []string `json:"skills"`
-	Reserve  *bool    `json:"reserveAgent"`
-	Slot     *bool    `json:"slotEnabled"`
-	Priority *int     `json:"dispatchPriority"`
+	AgentID          string   `json:"agentId"`
+	Skills           []string `json:"skills"`
+	Reserve          *bool    `json:"reserveAgent"`
+	Slot             *bool    `json:"slotEnabled"`
+	Priority         *int     `json:"dispatchPriority"`
+	DigitalMax       *int     `json:"digitalMax,omitempty"`
+	CapacityRevision *int64   `json:"capacityRevision,omitempty"`
 }
 
 type QueuePriority struct {
@@ -100,8 +102,10 @@ func readPriority(ctx context.Context, tx *sql.Tx, tenant, queue string) (QueueP
 	if err != nil {
 		return out, err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT m.agent_id,array_to_json(m.routing_skills),m.reserve_agent,m.slot_enabled,m.dispatch_priority
+	rows, err := tx.QueryContext(ctx, `SELECT m.agent_id,array_to_json(m.routing_skills),m.reserve_agent,m.slot_enabled,m.dispatch_priority,
+ coalesce(a.digital_max,1),coalesce(a.capacity_revision,1)
  FROM v2_routing.queue_members m JOIN v2_identity.users u ON u.tenant_id=m.tenant_id AND u.id=m.agent_id
+ LEFT JOIN v2_routing.agent_state a ON a.tenant_id=m.tenant_id AND a.agent_id=m.agent_id
  WHERE m.tenant_id=$1 AND m.queue_id=$2 AND u.active AND u.role='agent'
  ORDER BY m.agent_id LIMIT $3`, tenant, queue, maxMembershipCandidates+1)
 	if err != nil {
@@ -115,7 +119,7 @@ func readPriority(ctx context.Context, tx *sql.Tx, tenant, queue string) (QueueP
 		}
 		var m MemberPriority
 		var raw []byte
-		if err = rows.Scan(&m.AgentID, &raw, &m.Reserve, &m.Slot, &m.Priority); err != nil {
+		if err = rows.Scan(&m.AgentID, &raw, &m.Reserve, &m.Slot, &m.Priority, &m.DigitalMax, &m.CapacityRevision); err != nil {
 			return out, err
 		}
 		if err = json.Unmarshal(raw, &m.Skills); err != nil {
@@ -126,8 +130,10 @@ func readPriority(ctx context.Context, tx *sql.Tx, tenant, queue string) (QueueP
 	if err = rows.Err(); err != nil {
 		return out, err
 	}
-	pending, err := tx.QueryContext(ctx, `SELECT assigned_agent_id,greatest(0,floor(extract(epoch FROM transaction_timestamp()-enqueued_at)))::bigint
- FROM v2_routing.interactions WHERE tenant_id=$1 AND queue_id=$2 AND state IN ('offered','callback_offered','callback_reserved') LIMIT $3`, tenant, queue, maxMembershipCandidates+1)
+	// The youngest open offer is the binding reserve-delay constraint.
+	pending, err := tx.QueryContext(ctx, `SELECT assigned_agent_id,greatest(0,floor(extract(epoch FROM transaction_timestamp()-max(enqueued_at))))::bigint
+ FROM v2_routing.interactions WHERE tenant_id=$1 AND queue_id=$2 AND state IN ('offered','callback_offered','callback_reserved')
+ GROUP BY assigned_agent_id LIMIT $3`, tenant, queue, maxMembershipCandidates+1)
 	if err != nil {
 		return out, err
 	}
@@ -154,7 +160,9 @@ func (s *Store) ChangePriority(ctx context.Context, actor CampaignActor, queue s
 		return QueuePriority{}, ErrInvalidPolicy
 	}
 	if m := in.Member; m != nil && (!uuidPattern.MatchString(m.AgentID) || !validRoutingSkills(m.Skills) ||
-		m.Slot == nil || m.Reserve == nil || m.Priority == nil || *m.Priority < 0 || *m.Priority > maxDispatchPriority) {
+		m.Slot == nil || m.Reserve == nil || m.Priority == nil || *m.Priority < 0 || *m.Priority > maxDispatchPriority ||
+		(m.DigitalMax == nil) != (m.CapacityRevision == nil) ||
+		m.DigitalMax != nil && (*m.DigitalMax < 1 || *m.DigitalMax > 4 || *m.CapacityRevision < 1)) {
 		return QueuePriority{}, ErrInvalidPolicy
 	}
 	return InTenant(ctx, s.db, tenant, func(tx *sql.Tx) (QueuePriority, error) {
@@ -186,6 +194,29 @@ func (s *Store) ChangePriority(ctx context.Context, actor CampaignActor, queue s
 				return empty, err
 			} else if n != 1 {
 				return empty, ErrNotFound
+			}
+			// A capacity edit in any other queue invalidates this member's
+			// stale revision. Legacy requests never overwrite that setting.
+			if m.DigitalMax != nil {
+				if _, err := tx.ExecContext(ctx, `INSERT INTO v2_routing.agent_state (tenant_id,agent_id,available)
+ VALUES ($1,$2,false) ON CONFLICT DO NOTHING`, tenant, m.AgentID); err != nil {
+					return empty, err
+				}
+				var current int64
+				var limit int
+				if err := tx.QueryRowContext(ctx, `SELECT capacity_revision,digital_max FROM v2_routing.agent_state
+ WHERE tenant_id=$1 AND agent_id=$2 FOR UPDATE`, tenant, m.AgentID).Scan(&current, &limit); err != nil {
+					return empty, err
+				}
+				if current != *m.CapacityRevision {
+					return empty, ErrConflict
+				}
+				if limit != *m.DigitalMax {
+					if _, err := tx.ExecContext(ctx, `UPDATE v2_routing.agent_state SET digital_max=$3, capacity_revision=capacity_revision+1
+ WHERE tenant_id=$1 AND agent_id=$2`, tenant, m.AgentID, *m.DigitalMax); err != nil {
+						return empty, err
+					}
+				}
 			}
 		}
 		if _, err = tx.ExecContext(ctx, `UPDATE v2_routing.queues SET policy_revision=policy_revision+1,required_skill=$3,overflow_seconds=$4

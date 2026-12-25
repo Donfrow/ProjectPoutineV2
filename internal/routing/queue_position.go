@@ -77,17 +77,18 @@ func queuePositionTx(ctx context.Context, tx *sql.Tx, request qp.Request, requir
 	if err = rows.Err(); err != nil || channel == "" {
 		return unavailable, err
 	}
-	lease := ""
+	lease := "true"
 	if requireLease {
-		lease = " AND (i.state IS NOT NULL OR v2_identity.routing_session(m.agent_id,false))"
+		lease = "v2_identity.routing_session(m.agent_id,false)"
 	}
-	online, err := tx.QueryContext(ctx, `SELECT m.queue_id,m.agent_id,coalesce(a.available,false),coalesce(i.state,''),m.reserve_agent
+	online, err := tx.QueryContext(ctx, `SELECT m.queue_id,m.agent_id,coalesce(a.available,false),m.reserve_agent,
+ coalesce(a.digital_max,1),capacity.occupied,capacity.exclusive_work,capacity.wrapping,`+lease+`
  FROM v2_routing.queue_members m
  JOIN v2_routing.queues q ON q.tenant_id=m.tenant_id AND q.id=m.queue_id
  JOIN v2_identity.users u ON u.tenant_id=m.tenant_id AND u.id=m.agent_id AND u.active AND u.role='agent'
  LEFT JOIN v2_routing.agent_state a ON a.tenant_id=m.tenant_id AND a.agent_id=m.agent_id
- LEFT JOIN v2_routing.interactions i ON i.tenant_id=m.tenant_id AND i.assigned_agent_id=m.agent_id AND i.state IN `+occupiedStates+`
- WHERE m.tenant_id=$1 AND `+membershipReady+` AND v2_identity.position_online(m.tenant_id,m.agent_id,NULL)`+lease+`
+ `+occupancyJoin+`
+ WHERE m.tenant_id=$1 AND `+membershipReady+` AND v2_identity.position_online(m.tenant_id,m.agent_id,NULL)
  ORDER BY m.queue_id,m.agent_id LIMIT $2`, request.TenantID, maxMembershipCandidates+1)
 	if err != nil {
 		return unavailable, err
@@ -98,10 +99,14 @@ func queuePositionTx(ctx context.Context, tx *sql.Tx, request qp.Request, requir
 		if count >= maxMembershipCandidates {
 			return unavailable, nil
 		}
-		var queue, id, busy string
-		var available, reserve bool
-		if err = online.Scan(&queue, &id, &available, &busy, &reserve); err != nil {
+		var queue, id string
+		var available, reserve, exclusive, wrapping, leased bool
+		var ceiling, occupied int64
+		if err = online.Scan(&queue, &id, &available, &reserve, &ceiling, &occupied, &exclusive, &wrapping, &leased); err != nil {
 			return unavailable, err
+		}
+		if occupied == 0 && !leased {
+			continue
 		}
 		agents[queue] = append(agents[queue], id)
 		if !reserve {
@@ -109,14 +114,17 @@ func queuePositionTx(ctx context.Context, tx *sql.Tx, request qp.Request, requir
 		}
 		// Wait estimates count serving slots only for the target's eligible set.
 		if queue == request.QueueID {
-			slot := qp.ServingSlots{AgentID: id, Channel: channel, State: qp.NotServing, Max: 1, Ready: true}
-			if busy == "wrap_up" || busy == "callback_wrap_up" {
+			if channel == "voice" || channel == "voicemail" || exclusive {
+				ceiling = 1
+			}
+			slot := qp.ServingSlots{AgentID: id, Channel: channel, State: qp.NotServing, Max: ceiling, Ready: true}
+			if wrapping {
 				slot.State = qp.WrapUp
 			} else if available {
 				slot.State = qp.Available
 			}
-			if busy == "" && available {
-				slot.Free = 1
+			if available && leased && occupied < ceiling {
+				slot.Free = ceiling - occupied
 			}
 			snap.Slots = append(snap.Slots, slot)
 		}

@@ -40,6 +40,8 @@ type QueueSnapshot struct {
 }
 
 type AgentSnapshot struct {
+	DigitalMax  int      `json:"digitalMax"`
+	Occupied    int      `json:"occupied"`
 	ID          string   `json:"id"`
 	DisplayName string   `json:"displayName"`
 	Available   bool     `json:"available"`
@@ -238,12 +240,18 @@ func queueSnapshots(ctx context.Context, tx *sql.Tx, tenant, userID string, asOf
 }
 
 func agentSnapshots(ctx context.Context, tx *sql.Tx, tenant, userID string) ([]AgentSnapshot, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT u.id,u.display_name,COALESCE(a.available,false) AND v2_operations.agent_online(u.id),jsonb_agg(g.queue_id ORDER BY g.queue_id)
+	// Occupancy is counted independently of the membership joins. The
+	// supervisor's restrictive interaction policy excludes out-of-scope work.
+	rows, err := tx.QueryContext(ctx, `SELECT u.id,u.display_name,COALESCE(a.available,false) AND v2_operations.agent_online(u.id),jsonb_agg(g.queue_id ORDER BY g.queue_id),
+		coalesce(a.digital_max,1),(SELECT count(*) FROM v2_routing.interactions i
+		 WHERE i.tenant_id=$1 AND i.assigned_agent_id=u.id
+		 AND i.state IN ('offered','connecting','active','wrap_up','callback_offered','callback_reserved','callback_active','callback_wrap_up')
+		 AND (i.offer_expires_at IS NULL OR i.offer_expires_at>transaction_timestamp()))
 		FROM v2_operations.supervisor_queues AS g JOIN v2_routing.queue_members AS m ON m.tenant_id=g.tenant_id AND m.queue_id=g.queue_id
 		JOIN v2_identity.users AS u ON u.tenant_id=m.tenant_id AND u.id=m.agent_id
 		LEFT JOIN v2_routing.agent_state AS a ON a.tenant_id=u.tenant_id AND a.agent_id=u.id
 		WHERE g.tenant_id=$1 AND g.supervisor_id=$2 AND u.role='agent' AND u.active
-		GROUP BY u.id,u.display_name,a.available ORDER BY lower(u.display_name),u.id`, tenant, userID)
+		GROUP BY u.id,u.display_name,a.available,a.digital_max ORDER BY lower(u.display_name),u.id`, tenant, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -252,7 +260,7 @@ func agentSnapshots(ctx context.Context, tx *sql.Tx, tenant, userID string) ([]A
 	for rows.Next() {
 		var agent AgentSnapshot
 		var queues []byte
-		if err := rows.Scan(&agent.ID, &agent.DisplayName, &agent.Available, &queues); err != nil {
+		if err := rows.Scan(&agent.ID, &agent.DisplayName, &agent.Available, &queues, &agent.DigitalMax, &agent.Occupied); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal(queues, &agent.QueueIDs); err != nil {

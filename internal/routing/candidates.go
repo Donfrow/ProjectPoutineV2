@@ -17,7 +17,24 @@ const (
 	matchableWork           = `((i.state='pending' AND ` + voiceRouteLive + `) OR (i.state='callback_waiting' AND ` + callbackOfferLive + `))`
 	matchRank               = `i.enqueued_at,coalesce(i.callback_source_id,i.id),i.id`
 	occupiedStates          = `('offered','connecting','active','wrap_up','callback_offered','callback_reserved','callback_active','callback_wrap_up')`
+	digitalTask             = `(i.voice_deadline IS NULL AND i.work_kind='standard')`
+	exclusiveLane           = ":exclusive"
+	// One row per membership, with occupancy across all queues. Voice,
+	// voicemail and callbacks each need exclusive ownership of the agent.
+	occupancyJoin = ` CROSS JOIN LATERAL (
+		SELECT count(*) AS occupied, coalesce(bool_or(voice_deadline IS NOT NULL OR work_kind<>'standard'),false) AS exclusive_work,
+		       coalesce(bool_or(state IN ('wrap_up','callback_wrap_up')),false) AS wrapping
+		FROM v2_routing.interactions current_work
+		WHERE current_work.tenant_id=m.tenant_id AND current_work.assigned_agent_id=m.agent_id
+		AND current_work.state IN ` + occupiedStates + `
+	) AS capacity `
+	digitalRoom = `(NOT capacity.exclusive_work AND capacity.occupied < a.digital_max)`
+	roomForTask = digitalRoom + ` AND (capacity.occupied=0 OR ` + digitalTask + `)`
 )
+
+func actualQueue(lane string) string {
+	return strings.TrimSuffix(strings.TrimSuffix(lane, primaryOnly), exclusiveLane)
+}
 
 type PendingCandidate struct {
 	ID       string `json:"id"`
@@ -53,7 +70,7 @@ type preparedOffer struct {
 }
 
 func pendingCandidates(ctx context.Context, tx *sql.Tx, tenant string) ([]PendingCandidate, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT i.id,i.queue_id,i.revision::text,`+overflowReady+` FROM v2_routing.interactions AS i
+	rows, err := tx.QueryContext(ctx, `SELECT i.id,i.queue_id,i.revision::text,`+overflowReady+`,`+digitalTask+` FROM v2_routing.interactions AS i
 		JOIN v2_routing.queues q ON q.tenant_id=i.tenant_id AND q.id=i.queue_id
 		WHERE i.tenant_id = $1 AND `+matchableWork+`
 		ORDER BY `+matchRank+` LIMIT $2`, tenant, maxMatchCandidates+1)
@@ -67,9 +84,12 @@ func pendingCandidates(ctx context.Context, tx *sql.Tx, tenant string) ([]Pendin
 			return nil, ErrMatcherUnavailable
 		}
 		var task PendingCandidate
-		var overflow bool
-		if err := rows.Scan(&task.ID, &task.QueueID, &task.Revision, &overflow); err != nil {
+		var overflow, digital bool
+		if err := rows.Scan(&task.ID, &task.QueueID, &task.Revision, &overflow, &digital); err != nil {
 			return nil, err
+		}
+		if !digital {
+			task.QueueID += exclusiveLane
 		}
 		if !overflow {
 			task.QueueID += primaryOnly
@@ -84,7 +104,7 @@ func (s *Store) readyCandidates(ctx context.Context, tx *sql.Tx, tenant string, 
 	requested := make(map[string]bool)
 	for _, task := range tasks {
 		if !requested[task.QueueID] {
-			queues = append(queues, strings.TrimSuffix(task.QueueID, primaryOnly))
+			queues = append(queues, actualQueue(task.QueueID))
 			requested[task.QueueID] = true
 		}
 	}
@@ -92,16 +112,15 @@ func (s *Store) readyCandidates(ctx context.Context, tx *sql.Tx, tenant string, 
 	if s.requireSession {
 		session = " AND v2_identity.routing_session(a.agent_id,false)"
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT a.agent_id,m.queue_id,m.reserve_agent FROM v2_routing.agent_state AS a
+	rows, err := tx.QueryContext(ctx, `SELECT a.agent_id,m.queue_id,m.reserve_agent,capacity.occupied=0 FROM v2_routing.agent_state AS a
 		JOIN v2_identity.users AS u ON u.tenant_id = a.tenant_id AND u.id = a.agent_id
 		JOIN v2_routing.queue_members AS m ON m.tenant_id = a.tenant_id AND m.agent_id = a.agent_id
 		JOIN v2_routing.queues q ON q.tenant_id=m.tenant_id AND q.id=m.queue_id
+		`+occupancyJoin+`
 		WHERE a.tenant_id = $1 AND a.available AND u.active AND u.role = 'agent'`+session+`
 		AND `+membershipReady+`
 		AND m.queue_id IN (SELECT queue_id::uuid FROM unnest($2::text[]) AS queues(queue_id))
-		AND NOT EXISTS (SELECT FROM v2_routing.interactions AS current_work
-			WHERE current_work.tenant_id = a.tenant_id AND current_work.assigned_agent_id = a.agent_id
-			AND current_work.state IN `+occupiedStates+`)
+		AND `+digitalRoom+`
 		ORDER BY m.reserve_agent,m.dispatch_priority,a.idle_since,a.agent_id,m.queue_id LIMIT $3`, tenant, queues, maxMembershipCandidates+1)
 	if err != nil {
 		return nil, err
@@ -115,23 +134,28 @@ func (s *Store) readyCandidates(ctx context.Context, tx *sql.Tx, tenant string, 
 		}
 		rowsRead++
 		var agent, queue string
-		var reserve bool
-		if err := rows.Scan(&agent, &queue, &reserve); err != nil {
+		var reserve, empty bool
+		if err := rows.Scan(&agent, &queue, &reserve, &empty); err != nil {
 			return nil, err
 		}
-		primary := !reserve && requested[queue+primaryOnly]
-		if !primary && !requested[queue] {
-			continue
-		}
-		if len(agents) == 0 || agents[len(agents)-1].ID != agent {
-			agents = append(agents, ReadyCandidate{ID: agent})
-		}
-		current := &agents[len(agents)-1]
-		if requested[queue] {
-			current.QueueIDs = append(current.QueueIDs, queue)
-		}
-		if primary {
-			current.QueueIDs = append(current.QueueIDs, queue+primaryOnly)
+		for _, lane := range []string{queue, queue + exclusiveLane} {
+			if lane != queue && !empty {
+				continue
+			}
+			primary := !reserve && requested[lane+primaryOnly]
+			if !primary && !requested[lane] {
+				continue
+			}
+			if len(agents) == 0 || agents[len(agents)-1].ID != agent {
+				agents = append(agents, ReadyCandidate{ID: agent})
+			}
+			current := &agents[len(agents)-1]
+			if requested[lane] {
+				current.QueueIDs = append(current.QueueIDs, lane)
+			}
+			if primary {
+				current.QueueIDs = append(current.QueueIDs, lane+primaryOnly)
+			}
 		}
 	}
 	return agents, rows.Err()
@@ -190,7 +214,7 @@ func validateCandidates(snapshot CandidateSnapshot, candidates []Candidate) ([]p
 		}
 		previousRank = rank
 		delete(ready, candidate.AgentID)
-		offers = append(offers, preparedOffer{interaction: task.ID, queue: strings.TrimSuffix(task.QueueID, primaryOnly), agent: candidate.AgentID, revision: revision})
+		offers = append(offers, preparedOffer{interaction: task.ID, queue: actualQueue(task.QueueID), agent: candidate.AgentID, revision: revision})
 	}
 	return offers, nil
 }
@@ -204,11 +228,9 @@ func commitCandidate(ctx context.Context, tx *sql.Tx, tenant string, offer prepa
 			JOIN v2_routing.queues q ON q.tenant_id=m.tenant_id AND q.id=m.queue_id
 			JOIN v2_routing.agent_state AS a ON a.tenant_id = m.tenant_id AND a.agent_id = m.agent_id
 			JOIN v2_identity.users AS u ON u.tenant_id = a.tenant_id AND u.id = a.agent_id
+			`+occupancyJoin+`
 			WHERE m.tenant_id = i.tenant_id AND m.queue_id = i.queue_id AND m.agent_id = $3
-			AND a.available AND u.active AND u.role = 'agent' AND `+eligibleMembership+`)
-		AND NOT EXISTS (SELECT FROM v2_routing.interactions AS current_work
-			WHERE current_work.tenant_id = i.tenant_id AND current_work.assigned_agent_id = $3
-			AND current_work.state IN `+occupiedStates+`)
+			AND a.available AND u.active AND u.role = 'agent' AND `+eligibleMembership+` AND `+roomForTask+`)
 		RETURNING `+interactionFields, tenant, offer.interaction, offer.agent, offer.revision, offer.queue))
 	if errors.Is(err, sql.ErrNoRows) {
 		// The wall clock can pass a voice deadline while Redis prepares the

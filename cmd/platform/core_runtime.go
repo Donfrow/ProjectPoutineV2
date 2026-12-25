@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -21,6 +22,7 @@ import (
 	"projectpoutinev2/internal/identity"
 	"projectpoutinev2/internal/operations"
 	"projectpoutinev2/internal/routing"
+	"projectpoutinev2/internal/servicehealth"
 )
 
 const (
@@ -65,6 +67,13 @@ func coreRuntimeEnv(mode string, env []string) bool {
 			continue
 		}
 		switch name {
+		case "V2_SERVICE_HEALTH_DB", "V2_POD_UID", "V2_POD_NAME":
+			continue
+		case "V2_HEALTH_SUPERVISED":
+			if mode != "report-exports" || value != "true" {
+				return false
+			}
+			continue
 		case "CORE_ADDR", "CORE_DB", "CORE_SESSION_DB", "CORE_TLS_DIR", "PLATFORM_MODE":
 			continue
 		}
@@ -395,8 +404,19 @@ func runCoreService(mode string) error {
 	}
 	mux := http.NewServeMux()
 	app.coreRoutes(mux, mode)
+	var draining atomic.Bool
+	guard := coreGuard(mode, mux, ready)
 	srv := &http.Server{
-		Handler: coreGuard(mode, mux, ready),
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			// Keep liveness green while the readiness probe withdraws this
+			// endpoint. Existing downloads finish under normal server limits.
+			if draining.Load() && r.URL.Path != "/healthz" {
+				w.Header().Set("Cache-Control", "no-store")
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			guard.ServeHTTP(w, r)
+		}),
 		TLSConfig: &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert},
 			ClientAuth: tls.VerifyClientCertIfGiven, ClientCAs: roots},
 		ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 8 * time.Second, WriteTimeout: 10 * time.Second,
@@ -411,6 +431,15 @@ func runCoreService(mode string) error {
 	if err != nil {
 		return errors.New("core listener unavailable")
 	}
+	waitHealth, err := servicehealth.Start(ctx, mode, nil, ready, func(value bool) {
+		draining.Store(value)
+		srv.SetKeepAlivesEnabled(!value)
+	}, stop)
+	if err != nil {
+		listener.Close()
+		return err
+	}
+	defer func() { stop(); waitHealth() }()
 
 	// Start recovery only after credentials, grants and socket have been checked.
 	// Keep both pools open until the last recovery transaction has exited.

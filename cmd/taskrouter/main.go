@@ -17,6 +17,7 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"projectpoutinev2/internal/redismatch"
 	"projectpoutinev2/internal/routing"
+	"projectpoutinev2/internal/servicehealth"
 )
 
 func main() {
@@ -52,11 +53,20 @@ func run(parent context.Context) error {
 	workers.Go(func() {
 		scan(ctx, func(c context.Context, after any) ([]string, error) { return page(c, db, after) }, store.Dispatch, hints, time.Second)
 	})
+	ready := func(c context.Context) bool {
+		_, err := page(c, db, nil)
+		return err == nil && probe(c, matcher)
+	}
+	wait, err := servicehealth.Start(ctx, "taskrouter", nil, ready, nil, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { cancel(); wait() }()
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
 		c, done := context.WithTimeout(r.Context(), 1500*time.Millisecond)
 		defer done()
-		if _, err := page(c, db, nil); err != nil || !probe(c, matcher) {
+		if !ready(c) {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}

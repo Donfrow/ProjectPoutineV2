@@ -17,6 +17,7 @@ import (
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"projectpoutinev2/internal/identity"
+	"projectpoutinev2/internal/servicehealth"
 	"projectpoutinev2/internal/wirejson"
 )
 
@@ -324,5 +325,11 @@ func main() {
 	}
 	db.SetMaxOpenConns(8)
 	srv := http.Server{Handler: service{db}, Addr: ":8443", ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 20 * time.Second, IdleTimeout: 45 * time.Second}
-	log.Fatal(srv.ListenAndServeTLS("/tls/tls.crt", "/tls/tls.key"))
+	if err := servicehealth.Serve("tenantadmin", func(ctx context.Context) bool {
+		return db.PingContext(ctx) == nil
+	}, &srv, func() error {
+		return srv.ListenAndServeTLS("/tls/tls.crt", "/tls/tls.key")
+	}); err != nil {
+		log.Fatal(err)
+	}
 }

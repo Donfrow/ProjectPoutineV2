@@ -18,6 +18,7 @@ import (
 	"os"
 	"os/signal"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"syscall"
@@ -36,6 +37,7 @@ import (
 	"projectpoutinev2/internal/redismatch"
 	"projectpoutinev2/internal/reportwire"
 	"projectpoutinev2/internal/routing"
+	"projectpoutinev2/internal/servicehealth"
 	"projectpoutinev2/internal/sms"
 	"projectpoutinev2/internal/voice"
 	"projectpoutinev2/internal/wirejson"
@@ -535,6 +537,18 @@ func platformMain() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	var profiles []string
+	if app.core != nil {
+		for name := range app.core.enabled {
+			profiles = append(profiles, name)
+		}
+		sort.Strings(profiles)
+	}
+	waitForHealth, err := servicehealth.Start(ctx, "platform-"+mode, profiles, app.databasesReady, nil, nil)
+	if err != nil {
+		log.Fatal("invalid platform health reporter configuration")
+	}
+	defer func() { stop(); waitForHealth() }()
 	if app.streams != nil {
 		go app.streams.listen(ctx, app.routingDB)
 	}
@@ -686,14 +700,21 @@ func serveAsset(name, media string) http.HandlerFunc {
 	}
 }
 
+func (app *application) databasesReady(ctx context.Context) bool {
+	for _, db := range app.databases {
+		if db.PingContext(ctx) != nil {
+			return false
+		}
+	}
+	return ctx.Err() == nil
+}
+
 func (app *application) health(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), time.Second)
 	defer cancel()
-	for _, db := range app.databases {
-		if db.PingContext(ctx) != nil {
-			w.WriteHeader(http.StatusServiceUnavailable)
-			return
-		}
+	if !app.databasesReady(ctx) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

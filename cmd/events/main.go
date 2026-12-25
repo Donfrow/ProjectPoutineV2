@@ -18,6 +18,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"projectpoutinev2/internal/history"
+	"projectpoutinev2/internal/servicehealth"
 )
 
 const (
@@ -93,6 +94,13 @@ func main() {
 			log.Fatal("history durable consumer could not be opened")
 		}
 	}
+	wait, err := servicehealth.Start(root, "events-"+mode, nil, func(ctx context.Context) bool {
+		return nc.IsConnected() && db.PingContext(ctx) == nil
+	}, nil, nil)
+	if err != nil {
+		log.Fatal("invalid event health reporter configuration")
+	}
+	defer func() { stop(); wait() }()
 	addr := os.Getenv("EVENT_HEALTH_ADDR")
 	if addr == "" {
 		addr = ":8080"

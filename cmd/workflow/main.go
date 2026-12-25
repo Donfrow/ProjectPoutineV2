@@ -11,6 +11,7 @@ import (
 	"time"
 	_ "time/tzdata"
 
+	"projectpoutinev2/internal/servicehealth"
 	"projectpoutinev2/internal/wirejson"
 	"projectpoutinev2/internal/workflow"
 )
@@ -27,7 +28,11 @@ func main() {
 		IdleTimeout:       15 * time.Second,
 		MaxHeaderBytes:    16 << 10,
 	}
-	log.Fatal(server.ListenAndServe())
+	if err := servicehealth.Serve("workflow", func(ctx context.Context) bool {
+		return ctx.Err() == nil
+	}, server, server.ListenAndServe); err != nil {
+		log.Fatal(err)
+	}
 }
 
 func routes() http.Handler {

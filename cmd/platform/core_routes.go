@@ -66,6 +66,9 @@ func (app *application) coreRoutes(mux *http.ServeMux, only string) {
 	if only == "" {
 		mux.HandleFunc("GET /api/admin/services", app.authorized("admin", func(w http.ResponseWriter, _ *http.Request, _ identity.Session) {
 			enabled := make(map[string]bool)
+			if app.core.uses("task-initiator") {
+				enabled["campaigns"], enabled["priority"] = true, true
+			}
 			for mode := range privateServices {
 				if app.core.uses(mode) {
 					enabled[mode] = true
@@ -76,6 +79,10 @@ func (app *application) coreRoutes(mux *http.ServeMux, only string) {
 	}
 	for _, svc := range privateServices {
 		svc.routes(app, bind)
+	}
+	if only == "task-initiator" || app.core.uses("task-initiator") {
+		app.campaignRoutes(bind)
+		app.priorityRoutes(bind)
 	}
 	type positionInput struct {
 		TaskID string `json:"taskId"`
@@ -100,7 +107,7 @@ func (app *application) coreRoutes(mux *http.ServeMux, only string) {
 			return
 		}
 		reservedID := strings.ToLower(externalID)
-		if externalID == "" || strings.HasPrefix(reservedID, "chat:") || strings.HasPrefix(reservedID, "sms:") ||
+		if externalID == "" || strings.HasPrefix(reservedID, "campaign:") || strings.HasPrefix(reservedID, "chat:") || strings.HasPrefix(reservedID, "sms:") ||
 			strings.HasPrefix(reservedID, "voice:") || strings.HasPrefix(reservedID, "whatsapp:") || strings.HasPrefix(reservedID, "customapi:") || len(externalID) > 120 || subject == "" || len(subject) > 200 {
 			writeError(w, errInput)
 			return

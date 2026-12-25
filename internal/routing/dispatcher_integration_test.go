@@ -147,6 +147,7 @@ VALUES($1,$2,sha256($2::uuid::text::bytea),clock_timestamp()+interval '5 minutes
 			t.Fatalf("got %q want %q", got, want)
 		}
 	}
+	testDispatchPriority(t, owner, work, matcher)
 	head := enqueue(blocked, "blocked")
 	first := enqueue(queue, "first")
 	if enqueue(queue, "first") != first {

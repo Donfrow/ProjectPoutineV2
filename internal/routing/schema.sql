@@ -17,6 +17,19 @@ CREATE TABLE IF NOT EXISTS v2_routing.queue_members (
     FOREIGN KEY (tenant_id, agent_id) REFERENCES v2_identity.users(tenant_id, id)
 );
 
+-- ACD-1/3/6. Defaults retain strict FIFO, all skills and one shared slot.
+-- Configuration belongs to the existing queue and membership, so removing
+-- either removes its policy without leaving orphaned associations.
+ALTER TABLE v2_routing.queues
+    ADD COLUMN IF NOT EXISTS policy_revision bigint NOT NULL DEFAULT 1 CHECK (policy_revision>0),
+    ADD COLUMN IF NOT EXISTS required_skill text NOT NULL DEFAULT '' CHECK (required_skill='' OR required_skill ~ '^[a-z][a-z0-9_-]{0,31}$'),
+    ADD COLUMN IF NOT EXISTS overflow_seconds integer NOT NULL DEFAULT 0 CHECK (overflow_seconds BETWEEN 0 AND 86400);
+ALTER TABLE v2_routing.queue_members
+    ADD COLUMN IF NOT EXISTS routing_skills text[] NOT NULL DEFAULT '{}' CHECK (cardinality(routing_skills)<=8),
+    ADD COLUMN IF NOT EXISTS reserve_agent boolean NOT NULL DEFAULT false,
+    ADD COLUMN IF NOT EXISTS dispatch_priority smallint NOT NULL DEFAULT 0 CHECK (dispatch_priority BETWEEN 0 AND 9),
+    ADD COLUMN IF NOT EXISTS slot_enabled boolean NOT NULL DEFAULT true;
+
 CREATE TABLE IF NOT EXISTS v2_routing.agent_state (
     tenant_id uuid NOT NULL,
     agent_id uuid NOT NULL,
@@ -232,6 +245,8 @@ REVOKE ALL ON SCHEMA v2_routing FROM PUBLIC;
 REVOKE ALL ON ALL TABLES IN SCHEMA v2_routing FROM PUBLIC;
 GRANT USAGE ON SCHEMA v2_routing TO v2_routing;
 GRANT SELECT, INSERT ON v2_routing.queues, v2_routing.queue_members TO v2_routing;
+GRANT UPDATE(policy_revision,required_skill,overflow_seconds) ON v2_routing.queues TO v2_routing;
+GRANT UPDATE(routing_skills,reserve_agent,dispatch_priority,slot_enabled) ON v2_routing.queue_members TO v2_routing;
 -- EVT-3: both sources share a broker message-ID namespace. Keep lifecycle
 -- IDs database-generated so an ordinary writer cannot reuse a receipt ID.
 REVOKE INSERT ON v2_routing.outbox FROM v2_routing;

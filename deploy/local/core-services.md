@@ -238,6 +238,35 @@ Verify wrong-role denial and independent outage recovery. A lost upstream
 returns 503. A timed-out write can already have committed. Reuse the same
 external ID or reconcile the Agent snapshot before trying another change.
 
+## Routing and workspace updates
+
+Before rolling out the updated Task Initiator, Router or Queue Position,
+apply [Routing](../../internal/routing/schema.sql) as the schema owner using
+the normal upgrade procedure. Preserve outstanding intake and verify the
+drain guard. For the private Task Initiator, also apply [Campaigns](Campaigns.sql)
+as bootstrap after the identity, routing and setup schemas. Verify the
+private instance before enabling it. The Admin History page then includes
+campaign intake and queue routing. An absent migration fails readiness.
+
+The settings owner can configure campaigns. Delegated administrators need
+the routing permission and a matching `v2_identity.campaign_tag_grants` row.
+Only bootstrap manages tag grants and `v2_identity.campaign_limits`.
+Use synthetic campaign intake with a stable external ID. On uncertainty
+reuse the same request. The receipt keeps its original destination across
+edits and retirement. This does not redirect existing provider ingress.
+Queue membership defaults to enabled, with no skill restriction. Reserve
+delay is in seconds. Lower priority numbers rank first within a tier.
+Review live offers before changing eligibility. A rejected change requires
+a fresh queue snapshot. Agent capacity remains one task.
+
+Apply [Updates](Updates.sql) after Identity and the core grants. Enable
+`V2_WORKSPACE_UPDATES=true` only on the tenant gateway. Sign in again and
+check Agent and Supervisor refresh through the portal. Each poll needs a
+fresh, single-use ticket bound to the session, role and optional voice task.
+The ticket expires after 15 seconds. The ninth ticket displaces the oldest.
+Sign-out removes outstanding tickets. Disable the flag and reload the
+workspace to restore ordinary polling. Neither path establishes a WebSocket.
+
 ## Rollback and rotation
 
 Keep the compatible tenant image. Re-render `gateway` with a smaller complete list

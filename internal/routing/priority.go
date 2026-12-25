@@ -1,0 +1,198 @@
+package routing
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"regexp"
+	"slices"
+)
+
+// ACD-1/2/3/6. Preserve original FIFO task rank. Within one queue, choose
+// primary members before reserves, then lower priority number and longest
+// idle. Aging opens a second pool, never a second simultaneous agent slot.
+// A virtual primary-only lane is internal to the disposable Redis snapshot.
+const (
+	primaryOnly         = ":primary"
+	membershipReady     = `(m.slot_enabled AND (q.required_skill='' OR q.required_skill=ANY(m.routing_skills)))`
+	overflowReady       = `(q.overflow_seconds=0 OR i.enqueued_at+q.overflow_seconds*interval '1 second'<=transaction_timestamp())`
+	eligibleMembership  = membershipReady + ` AND (NOT m.reserve_agent OR ` + overflowReady + `)`
+	maxRoutingSkills    = 8
+	maxOverflowSeconds  = 86400
+	maxDispatchPriority = 9
+)
+
+var routingSkill = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
+
+type MemberPriority struct {
+	AgentID  string   `json:"agentId"`
+	Skills   []string `json:"skills"`
+	Reserve  *bool    `json:"reserveAgent"`
+	Slot     *bool    `json:"slotEnabled"`
+	Priority *int     `json:"dispatchPriority"`
+}
+
+type QueuePriority struct {
+	Revision        int64            `json:"revision"`
+	RequiredSkill   string           `json:"requiredSkill"`
+	OverflowSeconds int              `json:"overflowSeconds"`
+	Members         []MemberPriority `json:"members"`
+	OfferedSeconds  map[string]int   `json:"offeredSeconds"`
+}
+
+type PriorityChange struct {
+	Revision        int64           `json:"revision"`
+	RequiredSkill   *string         `json:"requiredSkill"`
+	OverflowSeconds *int            `json:"overflowSeconds"`
+	Member          *MemberPriority `json:"member,omitempty"`
+}
+
+func validRoutingSkills(skills []string) bool {
+	if skills == nil || len(skills) > maxRoutingSkills {
+		return false
+	}
+	for i, skill := range skills {
+		if !routingSkill.MatchString(skill) || slices.Contains(skills[:i], skill) {
+			return false
+		}
+	}
+	return true
+}
+
+var (
+	ErrInvalidPolicy = errors.New("supply a current queue policy, valid member, skills, priority and overflow delay")
+	ErrPendingOffer  = errors.New("the change would invalidate a pending offer. Wait until the offer is resolved, then reload")
+)
+
+func (s *Store) QueuePriority(ctx context.Context, tenant, queue string) (QueuePriority, error) {
+	if !uuidPattern.MatchString(queue) {
+		return QueuePriority{}, ErrNotFound
+	}
+	return InTenant(ctx, s.db, tenant, func(tx *sql.Tx) (QueuePriority, error) {
+		if err := checkRoutingTenant(ctx, tx); err != nil {
+			return QueuePriority{}, err
+		}
+		return readPriority(ctx, tx, tenant, queue)
+	})
+}
+
+func readPriority(ctx context.Context, tx *sql.Tx, tenant, queue string) (QueuePriority, error) {
+	var out QueuePriority
+	err := tx.QueryRowContext(ctx, `SELECT policy_revision,required_skill,overflow_seconds
+ FROM v2_routing.queues WHERE tenant_id=$1 AND id=$2`, tenant, queue).Scan(&out.Revision, &out.RequiredSkill, &out.OverflowSeconds)
+	if errors.Is(err, sql.ErrNoRows) {
+		return out, ErrNotFound
+	}
+	if err != nil {
+		return out, err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT m.agent_id,array_to_json(m.routing_skills),m.reserve_agent,m.slot_enabled,m.dispatch_priority
+ FROM v2_routing.queue_members m JOIN v2_identity.users u ON u.tenant_id=m.tenant_id AND u.id=m.agent_id
+ WHERE m.tenant_id=$1 AND m.queue_id=$2 AND u.active AND u.role='agent'
+ ORDER BY m.agent_id LIMIT $3`, tenant, queue, maxMembershipCandidates+1)
+	if err != nil {
+		return out, err
+	}
+	defer rows.Close()
+	out.Members = []MemberPriority{}
+	for rows.Next() {
+		if len(out.Members) >= maxMembershipCandidates {
+			return out, ErrMatcherUnavailable
+		}
+		var m MemberPriority
+		var raw []byte
+		if err = rows.Scan(&m.AgentID, &raw, &m.Reserve, &m.Slot, &m.Priority); err != nil {
+			return out, err
+		}
+		if err = json.Unmarshal(raw, &m.Skills); err != nil {
+			return out, err
+		}
+		out.Members = append(out.Members, m)
+	}
+	if err = rows.Err(); err != nil {
+		return out, err
+	}
+	pending, err := tx.QueryContext(ctx, `SELECT assigned_agent_id,greatest(0,floor(extract(epoch FROM transaction_timestamp()-enqueued_at)))::bigint
+ FROM v2_routing.interactions WHERE tenant_id=$1 AND queue_id=$2 AND state IN ('offered','callback_offered','callback_reserved') LIMIT $3`, tenant, queue, maxMembershipCandidates+1)
+	if err != nil {
+		return out, err
+	}
+	defer pending.Close()
+	out.OfferedSeconds = make(map[string]int)
+	for pending.Next() {
+		var agent string
+		var age int
+		if err = pending.Scan(&agent, &age); err != nil {
+			return out, err
+		}
+		out.OfferedSeconds[agent] = age
+	}
+	return out, pending.Err()
+}
+
+func (s *Store) ChangePriority(ctx context.Context, tenant, queue string, in PriorityChange) (QueuePriority, error) {
+	if !uuidPattern.MatchString(queue) {
+		return QueuePriority{}, ErrNotFound
+	}
+	if in.Revision < 1 || in.RequiredSkill == nil || *in.RequiredSkill != "" && !routingSkill.MatchString(*in.RequiredSkill) ||
+		in.OverflowSeconds == nil || *in.OverflowSeconds < 0 || *in.OverflowSeconds > maxOverflowSeconds {
+		return QueuePriority{}, ErrInvalidPolicy
+	}
+	if m := in.Member; m != nil && (!uuidPattern.MatchString(m.AgentID) || !validRoutingSkills(m.Skills) ||
+		m.Slot == nil || m.Reserve == nil || m.Priority == nil || *m.Priority < 0 || *m.Priority > maxDispatchPriority) {
+		return QueuePriority{}, ErrInvalidPolicy
+	}
+	return InTenant(ctx, s.db, tenant, func(tx *sql.Tx) (QueuePriority, error) {
+		var empty QueuePriority
+		if err := checkRoutingTenant(ctx, tx); err != nil {
+			return empty, err
+		}
+		var rev int64
+		err := tx.QueryRowContext(ctx, `SELECT policy_revision FROM v2_routing.queues WHERE tenant_id=$1 AND id=$2 FOR UPDATE`, tenant, queue).Scan(&rev)
+		if errors.Is(err, sql.ErrNoRows) {
+			return empty, ErrNotFound
+		}
+		if err != nil {
+			return empty, err
+		}
+		if rev != in.Revision {
+			return empty, ErrConflict
+		}
+		if m := in.Member; m != nil {
+			result, err := tx.ExecContext(ctx, `UPDATE v2_routing.queue_members m
+ SET routing_skills=$4::text[],reserve_agent=$5,slot_enabled=$6,dispatch_priority=$7
+ WHERE m.tenant_id=$1 AND m.queue_id=$2 AND m.agent_id=$3
+ AND EXISTS(SELECT FROM v2_identity.users u WHERE u.tenant_id=m.tenant_id AND u.id=m.agent_id AND u.active AND u.role='agent')`,
+				tenant, queue, m.AgentID, m.Skills, *m.Reserve, *m.Slot, *m.Priority)
+			if err != nil {
+				return empty, err
+			}
+			if n, err := result.RowsAffected(); err != nil {
+				return empty, err
+			} else if n != 1 {
+				return empty, ErrNotFound
+			}
+		}
+		if _, err = tx.ExecContext(ctx, `UPDATE v2_routing.queues SET policy_revision=policy_revision+1,required_skill=$3,overflow_seconds=$4
+ WHERE tenant_id=$1 AND id=$2`, tenant, queue, *in.RequiredSkill, *in.OverflowSeconds); err != nil {
+			return empty, err
+		}
+
+		// Evaluate the resulting policy while the tenant fence still excludes
+		// offer creation or acceptance. Never take an active call away.
+		var blocked bool
+		err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM v2_routing.interactions i
+ JOIN v2_routing.queues q ON q.tenant_id=i.tenant_id AND q.id=i.queue_id
+ WHERE i.tenant_id=$1 AND i.queue_id=$2 AND i.state IN ('offered','callback_offered','callback_reserved')
+ AND NOT EXISTS (SELECT FROM v2_routing.queue_members m
+ WHERE m.tenant_id=i.tenant_id AND m.queue_id=i.queue_id AND m.agent_id=i.assigned_agent_id AND `+eligibleMembership+`))`, tenant, queue).Scan(&blocked)
+		if err != nil {
+			return empty, err
+		}
+		if blocked {
+			return empty, ErrPendingOffer
+		}
+		return readPriority(ctx, tx, tenant, queue)
+	})
+}

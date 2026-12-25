@@ -461,13 +461,15 @@ func matchOne(ctx context.Context, tx *sql.Tx, tenant string) (bool, error) {
 	err := tx.QueryRowContext(ctx, `SELECT i.id,i.queue_id,i.revision,candidate.agent_id FROM v2_routing.interactions AS i
 		JOIN LATERAL (
 			SELECT a.agent_id FROM v2_routing.queue_members AS m
+			JOIN v2_routing.queues q ON q.tenant_id=m.tenant_id AND q.id=m.queue_id
 			JOIN v2_routing.agent_state AS a ON a.tenant_id = m.tenant_id AND a.agent_id = m.agent_id
 			JOIN v2_identity.users AS u ON u.tenant_id = a.tenant_id AND u.id = a.agent_id
 			WHERE m.tenant_id = i.tenant_id AND m.queue_id = i.queue_id AND a.available AND u.active AND u.role = 'agent'
+			AND `+eligibleMembership+`
 			AND NOT EXISTS (SELECT FROM v2_routing.interactions AS current_work
 				WHERE current_work.tenant_id = a.tenant_id AND current_work.assigned_agent_id = a.agent_id
 				AND current_work.state IN `+occupiedStates+`)
-			ORDER BY a.idle_since, a.agent_id LIMIT 1
+			ORDER BY m.reserve_agent,m.dispatch_priority,a.idle_since,a.agent_id LIMIT 1
 		) AS candidate ON TRUE
 		WHERE i.tenant_id = $1 AND `+matchableWork+`
 		ORDER BY `+matchRank+` LIMIT 1`, tenant).Scan(&offer.interaction, &offer.queue, &offer.revision, &offer.agent)

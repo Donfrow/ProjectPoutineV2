@@ -102,10 +102,11 @@ func coreDBConfig(dsn, role string) (*pgx.ConnConfig, error) {
 // Only these compiled values are interpolated into the catalog query.
 var coreReads = map[string]string{
 	"queue-position": `
+ ('v2_routing.queues','tenant_scope','tenant_id id policy_revision required_skill overflow_seconds'),
  ('v2_identity.users','users_read','tenant_id id role active'),
  ('v2_routing.interactions','tenant_scope','tenant_id id queue_id assigned_agent_id revision state callback_source_id work_kind enqueued_at external_id voice_call_id voice_deadline offer_expires_at'),
  ('v2_routing.agent_state','tenant_scope','tenant_id agent_id available'),
- ('v2_routing.queue_members','tenant_scope','tenant_id queue_id agent_id'),
+ ('v2_routing.queue_members','tenant_scope','tenant_id queue_id agent_id routing_skills reserve_agent slot_enabled dispatch_priority'),
  ('v2_routing.outbox','tenant_scope','tenant_id interaction_id agent_id revision event_kind occurred_at'),
  ('v2_voice.calls','tenant_scope','tenant_id id queue_id routed_queue_id deadline state interaction_id'),
  ('v2_voice.voicemail_assets','tenant_scope','tenant_id interaction_id sealed expires_at'),
@@ -116,7 +117,8 @@ var coreReads = map[string]string{
 	"admin-history": `
  ('v2_history.events','core_history_reader','tenant_id event_id interaction_id revision kind occurred_at')`,
 	"task-initiator": `
- ('v2_routing.queues','tenant_scope','tenant_id id'),
+ ('v2_routing.queues','tenant_scope','tenant_id id name policy_revision required_skill overflow_seconds'),
+ ('v2_routing.queue_members','tenant_scope','tenant_id queue_id agent_id routing_skills reserve_agent slot_enabled dispatch_priority'),
  ('v2_routing.intake_outbox','tenant_scope','tenant_id id queue_id subject external_id event_id dispatch_after delivered_at received_at history_required'),
  ('v2_routing.interactions','tenant_scope','tenant_id id queue_id external_id subject state revision offer_expires_at voice_deadline voice_can_answer voice_end_pending voice_browser_media work_kind enqueued_at'),
  ('v2_routing.outbox','tenant_scope','tenant_id interaction_id event_kind')`,
@@ -202,6 +204,7 @@ func corePermissionCheck(mode string) string {
 	case "session":
 		query += ` AND has_function_privilege('v2_identity.routing_active()','EXECUTE')`
 	case "task-initiator":
+		query += " AND (" + campaignCheck + ")"
 		query += ` AND has_function_privilege('v2_routing.intake_due(uuid)','EXECUTE')
    AND has_function_privilege('v2_identity.routing_active()','EXECUTE')
    AND has_table_privilege('v2_routing.interactions','INSERT')

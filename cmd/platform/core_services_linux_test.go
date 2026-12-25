@@ -229,7 +229,7 @@ func TestCoreServices(t *testing.T) {
 	_, err = auth.CreateStaff(ctx, primary, account("reporting"), "reporting")
 	check(err)
 	db := role("v2_routing")
-	app := &application{identity: auth, router: routing.NewSessionRouter(db, nil), routingDB: db, core: gateway, hashSlots: make(chan struct{}, 2),
+	app := &application{updatesEnabled: true, identity: auth, router: routing.NewSessionRouter(db, nil), routingDB: db, core: gateway, hashSlots: make(chan struct{}, 2),
 		operations: operations.New(role("v2_ops_scope"), role("v2_ops_supervisor"), role("v2_ops_reporting"))}
 	routes := app.routes()
 	// Abort a reply after the gateway receives an acknowledged write. A caller
@@ -275,6 +275,7 @@ func TestCoreServices(t *testing.T) {
 			"admin/interaction-log/id": "interaction-log", "agent/position": "queue-position",
 			"admin/history": "admin-history", "supervisor": "live-supervision", "reporting": "reporting",
 			"admin/intake/id": "task-initiator", "admin/interactions": "task-initiator",
+			"admin/campaigns": "task-initiator", "admin/priority/id": "task-initiator",
 			"agent/availability": "agent-presence", "agent/presence": "agent-presence",
 		} {
 			if mode == owner {
@@ -434,11 +435,12 @@ func TestCoreServices(t *testing.T) {
 	if len(rows.Events) != 0 {
 		t.Fatal("history crossed tenant boundary")
 	}
-	fixture := coreFixture{admin: admin, foreign: foreign, member: member, tenant: primary, other: other, task: first.ID, queue: q.ID, db: owner, call: call}
+	fixture := coreFixture{admin: admin, foreign: foreign, member: member, tenant: primary, other: other, task: first.ID, queue: q.ID, db: owner, call: call, boss: boss, base: app.origin, client: client}
 	testInteractionLog(t, fixture)
 	testSchedule(t, fixture)
 	testWorkerPool(t, fixture)
 	testMediaLibrary(t, fixture)
+	testUpdates(t, fixture)
 	// Exercise revalidation at the private boundary with an otherwise valid
 	// cookie, even when the gateway's earlier lookup would have succeeded.
 	recheck := func(want int) {
@@ -637,6 +639,9 @@ func TestCoreServices(t *testing.T) {
 		call(target.cookie, target.path, target.body, 200, nil)
 		t.Logf("TOP-5/6 %s isolated outage and restart passed", target.mode)
 	}
+	fixture.foreign = login("core-second", "admin")
+	testPriority(t, fixture)
+	testCampaigns(t, fixture)
 	// Backpressure from the real bounded intake queue must survive both hops.
 	execSQL(`INSERT INTO v2_routing.intake_outbox(tenant_id,queue_id,external_id,subject,dispatch_after)
         SELECT $1,$2,'held-'||n,'fixture',clock_timestamp()+interval '1 hour' FROM generate_series(1,1000)n`, primary, q.ID)

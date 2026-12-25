@@ -54,6 +54,7 @@ var (
 )
 
 type application struct {
+	updatesEnabled   bool
 	core             *coreGateway
 	coreDB           *sql.DB
 	systemAccounts   systemAccounts
@@ -175,6 +176,13 @@ func platformMain() {
 			log.Fatal(err)
 		}
 		app.core = gateway
+		switch os.Getenv("V2_WORKSPACE_UPDATES") {
+		case "true":
+			app.updatesEnabled = true
+		case "", "false":
+		default:
+			log.Fatal("invalid V2_WORKSPACE_UPDATES setting")
+		}
 		if gateway != nil {
 			defer gateway.transport.CloseIdleConnections()
 		}
@@ -591,6 +599,8 @@ func (app *application) routes() http.Handler {
 	mux.HandleFunc("GET /assets/app.js", serveAsset("app.js", "text/javascript; charset=utf-8"))
 	if !app.system {
 		mux.HandleFunc("GET /assets/core-tools.js", serveAsset("core-tools.js", "text/javascript; charset=utf-8"))
+		mux.HandleFunc("GET /assets/campaigns.js", serveAsset("campaigns.js", "text/javascript; charset=utf-8"))
+		mux.HandleFunc("GET /assets/priority.js", serveAsset("priority.js", "text/javascript; charset=utf-8"))
 		mux.HandleFunc("GET /assets/schedules.js", serveAsset("schedules.js", "text/javascript; charset=utf-8"))
 		mux.HandleFunc("GET /assets/media-library.js", serveAsset("media-library.js", "text/javascript; charset=utf-8"))
 	}
@@ -763,7 +773,7 @@ func (app *application) login(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	setSessionCookie(w, token, 8*60*60)
-	write(w, http.StatusOK, session)
+	write(w, http.StatusOK, app.workspaceSession(session))
 }
 
 func (app *application) logout(w http.ResponseWriter, r *http.Request) {
@@ -824,6 +834,9 @@ func jsonMutation[T any](status int, run func(*http.Request, identity.Session, T
 
 func (app *application) tenantRoutes(mux *http.ServeMux) {
 	app.coreRoutes(mux, "")
+	if app.updatesEnabled {
+		app.updateRoutes(mux)
+	}
 	if app.tools != nil {
 		mux.HandleFunc("POST /api/agent/tools", app.authorized("agent", app.agentTools))
 	}
@@ -850,7 +863,7 @@ func (app *application) tenantRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/login", app.login)
 	mux.HandleFunc("POST /api/logout", app.logout)
 	mux.HandleFunc("GET /api/session", app.authorized("", func(w http.ResponseWriter, _ *http.Request, s identity.Session) {
-		write(w, http.StatusOK, s)
+		write(w, http.StatusOK, app.workspaceSession(s))
 	}))
 	mux.HandleFunc("GET /api/admin", app.authorized("admin", func(w http.ResponseWriter, r *http.Request, s identity.Session) {
 		agents, err := app.identity.Agents(r.Context(), s.TenantID)

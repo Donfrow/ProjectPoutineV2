@@ -311,6 +311,7 @@ func (p portal) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if read && (path == "/" || path == "/assets/app.css" || path == "/assets/app.js" || path == "/assets/recording.js" ||
+		path == "/assets/campaigns.js" || path == "/assets/priority.js" ||
 		path == "/assets/core-tools.js" || path == "/assets/schedules.js" || path == "/assets/media-library.js") {
 		if r.URL.RawQuery != "" {
 			fail(w, 403)

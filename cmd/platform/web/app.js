@@ -482,7 +482,7 @@ function adminSection(section, moveFocus = false) {
 function intakeProblem(queueId, externalId, subject) {
   if (!queueId) return "Choose a queue first.";
   if (!externalId.trim() || !subject.trim()) return "Enter an external ID and subject.";
-  if (/^(chat|sms|voice|voicemail|callback|mailbox|whatsapp|customapi):/i.test(externalId.trim())) {
+  if (/^(chat|sms|voice|voicemail|callback|mailbox|whatsapp|customapi|campaign):/i.test(externalId.trim())) {
     return "Use an external ID without a reserved channel prefix.";
   }
   const encoder = new TextEncoder();
@@ -1539,11 +1539,30 @@ async function refreshMonitor(account, generation, agents) {
   }));
 }
 
+// A failed redemption may already have consumed the ticket. Every retry
+// starts with a new ticket and a complete snapshot of the current scope.
+async function workspaceSnapshot(account, path, timeout) {
+  const base = "/api/" + account.role + "/updates/";
+  const voiceId = new URLSearchParams(path.split("?")[1]).get("voiceId");
+  const target = voiceId ? { voiceId } : {};
+  const minted = await request(base + "ticket", target, undefined, 2000);
+  if (account !== session || document.hidden) throw new RequestError(0, "Refresh to load current data.");
+  if (!/^[A-Za-z0-9_-]{43}$/.test(minted?.ticket ?? "")) {
+    throw new RequestError(503, "Workspace updates are unavailable. Refresh to try again.");
+  }
+  if (minted.tenantId !== account.tenantId || minted.userId !== account.userId) {
+    throw new RequestError(401, "Your account changed. Sign in again.");
+  }
+  return request(base + "redeem", { ...target, ticket: minted.ticket }, undefined, timeout);
+}
+
 async function refreshSupervisor() {
   const requested = ++supervisorRequest;
   const account = session;
   try {
-    const data = await request("/api/supervisor", undefined, undefined, 4000);
+    const data = account?.workspaceUpdates === true
+      ? await workspaceSnapshot(account, "/api/supervisor", 4000)
+      : await request("/api/supervisor", undefined, undefined, 4000);
     if (supervisorRequest !== requested || account !== session || document.hidden) return;
     renderSupervisor(data);
     void refreshMonitor(account, requested, data.agents ?? []);
@@ -1556,7 +1575,7 @@ async function refreshSupervisor() {
     }
   } catch (error) {
     if (supervisorRequest !== requested || account !== session) return;
-    clearSupervisor("Queue activity is unavailable. Refresh to try again.");
+    clearSupervisor("Queue activity is unavailable. Retrying automatically. You can also refresh now.");
     throw error;
   }
 }
@@ -4153,14 +4172,19 @@ async function refreshAgentChat(chat) {
 }
 
 async function loadAgentSnapshot() {
+  const account = session;
+  const snapshot = () => account?.workspaceUpdates === true
+    ? workspaceSnapshot(account, agentSnapshotPath(), 8000)
+    : request(agentSnapshotPath());
   const source = voiceTransferAttempt?.id ?? (voiceTransfer?.state === "pending" ? voiceTransfer.id : null);
-  const data = await request(agentSnapshotPath());
+  const data = await snapshot();
+  if (account !== session) throw new RequestError(0, "Refresh to load current data.");
   if (source && !data.voiceTransfer) {
     try {
       const result = await request("/api/agent/voice/transfer/status", { id: source }, undefined, 2000);
       if (voiceTransferResult(result, source)) data.voiceTransfer = result;
       if (result?.state === "transferred" && data.work?.id === source) {
-        return { ...await request(agentSnapshotPath()), voiceTransfer: result };
+        return { ...await snapshot(), voiceTransfer: result };
       }
     } catch (error) {
       if (error.status === 401) throw error;
@@ -4199,9 +4223,12 @@ async function loadAgentSnapshot() {
 }
 
 async function refreshAgent() {
+  const account = session;
   try {
-    renderAgent(await loadAgentSnapshot());
+    const data = await loadAgentSnapshot();
+    if (account === session && (!account?.workspaceUpdates || !document.hidden)) renderAgent(data);
   } catch (error) {
+    if (account !== session) return;
     markAgentStale();
     throw error;
   }
@@ -5685,12 +5712,14 @@ async function pollAgent(demandFresh = false) {
     return;
   }
   const startingVersion = version;
+  const account = session;
+  const current = () => account === session && startingVersion === version && !document.hidden;
   polling = true;
   try {
     const data = await loadAgentSnapshot();
-    if (startingVersion === version) renderAgent(data);
+    if (current()) renderAgent(data);
   } catch (error) {
-    if (startingVersion !== version) return;
+    if (!current()) return;
     if (error.status === 401) {
       welcome(true);
       notice("Your access has ended. Sign in again.", true);
@@ -5728,9 +5757,14 @@ if (operatorMode) {
   window.setInterval(() => void renewPresence(), 5000);
   window.setInterval(() => void pollSupervisor(), 5000);
   window.setInterval(() => void pollQualityVoicemails(), 5000);
+  window.addEventListener("online", () => {
+    void pollAgent(true);
+    void pollSupervisor();
+  });
   document.addEventListener("visibilitychange", () => {
     void renewPresence();
-    void pollAgent();
+    if (document.hidden && session?.role === "agent") version += 1;
+    void pollAgent(true);
     if (document.hidden) clearCallbackPauses("agent");
     if (document.hidden) {
       maskAgentSMS();

@@ -42,8 +42,9 @@ func queuePositionTx(ctx context.Context, tx *sql.Tx, request qp.Request, requir
  CASE WHEN i.state='callback_deferred' THEN 'deferred' WHEN `+matchableWork+` THEN 'pending'
  WHEN i.state IN ('offered','callback_offered','callback_reserved') AND (i.offer_expires_at IS NULL OR i.offer_expires_at>clock_timestamp()) THEN 'reserved'
  ELSE 'not_waiting' END,
- CASE WHEN i.state='callback_deferred' THEN v2_voice.position_due(i.tenant_id,i.id,i.revision) END
- FROM v2_routing.interactions i WHERE i.tenant_id=$1 AND (i.id=$2 OR
+ CASE WHEN i.state='callback_deferred' THEN v2_voice.position_due(i.tenant_id,i.id,i.revision) END, `+overflowReady+`
+ FROM v2_routing.interactions i JOIN v2_routing.queues q ON q.tenant_id=i.tenant_id AND q.id=i.queue_id
+ WHERE i.tenant_id=$1 AND (i.id=$2 OR
    (i.state IN ('pending','callback_waiting','callback_deferred') AND NOT EXISTS (
       SELECT FROM v2_voice.callback_requests q WHERE q.tenant_id=i.tenant_id AND q.callback_task=i.id AND q.booking_cancelled_at IS NOT NULL)))
  LIMIT $3`, request.TenantID, request.TaskID, qp.MaxTasks+1)
@@ -52,10 +53,12 @@ func queuePositionTx(ctx context.Context, tx *sql.Tx, request qp.Request, requir
 	}
 	defer rows.Close()
 	var channel string
+	overflowReadyByTask := make([]bool, 0)
 	for rows.Next() {
 		var task qp.Task
 		var due sql.NullTime
-		if err = rows.Scan(&task.ID, &task.QueueID, &task.EnqueuedAt, &task.CallbackSourceID, &task.Channel, &task.Kind, &task.State, &due); err != nil {
+		var overflow bool
+		if err = rows.Scan(&task.ID, &task.QueueID, &task.EnqueuedAt, &task.CallbackSourceID, &task.Channel, &task.Kind, &task.State, &due, &overflow); err != nil {
 			return unavailable, err
 		}
 		if len(snap.Tasks) >= qp.MaxTasks {
@@ -69,6 +72,7 @@ func queuePositionTx(ctx context.Context, tx *sql.Tx, request qp.Request, requir
 			channel = task.Channel
 		}
 		snap.Tasks = append(snap.Tasks, task)
+		overflowReadyByTask = append(overflowReadyByTask, overflow)
 	}
 	if err = rows.Err(); err != nil || channel == "" {
 		return unavailable, err
@@ -77,12 +81,13 @@ func queuePositionTx(ctx context.Context, tx *sql.Tx, request qp.Request, requir
 	if requireLease {
 		lease = " AND (i.state IS NOT NULL OR v2_identity.routing_session(m.agent_id,false))"
 	}
-	online, err := tx.QueryContext(ctx, `SELECT m.queue_id,m.agent_id,coalesce(a.available,false),coalesce(i.state,'')
+	online, err := tx.QueryContext(ctx, `SELECT m.queue_id,m.agent_id,coalesce(a.available,false),coalesce(i.state,''),m.reserve_agent
  FROM v2_routing.queue_members m
+ JOIN v2_routing.queues q ON q.tenant_id=m.tenant_id AND q.id=m.queue_id
  JOIN v2_identity.users u ON u.tenant_id=m.tenant_id AND u.id=m.agent_id AND u.active AND u.role='agent'
  LEFT JOIN v2_routing.agent_state a ON a.tenant_id=m.tenant_id AND a.agent_id=m.agent_id
  LEFT JOIN v2_routing.interactions i ON i.tenant_id=m.tenant_id AND i.assigned_agent_id=m.agent_id AND i.state IN `+occupiedStates+`
- WHERE m.tenant_id=$1 AND v2_identity.position_online(m.tenant_id,m.agent_id,NULL)`+lease+`
+ WHERE m.tenant_id=$1 AND `+membershipReady+` AND v2_identity.position_online(m.tenant_id,m.agent_id,NULL)`+lease+`
  ORDER BY m.queue_id,m.agent_id LIMIT $2`, request.TenantID, maxMembershipCandidates+1)
 	if err != nil {
 		return unavailable, err
@@ -94,12 +99,15 @@ func queuePositionTx(ctx context.Context, tx *sql.Tx, request qp.Request, requir
 			return unavailable, nil
 		}
 		var queue, id, busy string
-		var available bool
-		if err = online.Scan(&queue, &id, &available, &busy); err != nil {
+		var available, reserve bool
+		if err = online.Scan(&queue, &id, &available, &busy, &reserve); err != nil {
 			return unavailable, err
 		}
 		agents[queue] = append(agents[queue], id)
-		// Local Router has a single shared slot and no channel/attribute restrictions.
+		if !reserve {
+			agents[queue+primaryOnly] = append(agents[queue+primaryOnly], id)
+		}
+		// Wait estimates count serving slots only for the target's eligible set.
 		if queue == request.QueueID {
 			slot := qp.ServingSlots{AgentID: id, Channel: channel, State: qp.NotServing, Max: 1, Ready: true}
 			if busy == "wrap_up" || busy == "callback_wrap_up" {
@@ -118,7 +126,11 @@ func queuePositionTx(ctx context.Context, tx *sql.Tx, request qp.Request, requir
 	}
 	for i := range snap.Tasks {
 		task := &snap.Tasks[i]
-		task.EligibleAgents = agents[task.QueueID]
+		key := task.QueueID
+		if !overflowReadyByTask[i] {
+			key += primaryOnly
+		}
+		task.EligibleAgents = agents[key]
 		if task.EligibleAgents == nil {
 			task.EligibleAgents = []string{}
 		}

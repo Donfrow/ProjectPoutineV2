@@ -24,7 +24,7 @@ func adminExternalID(id string) bool {
 	prefix, _, ok := strings.Cut(strings.ToLower(id), ":")
 	if ok {
 		switch prefix {
-		case "chat", "sms", "voice", "voicemail", "callback", "mailbox", "whatsapp", "customapi":
+		case "chat", "sms", "voice", "voicemail", "callback", "mailbox", "whatsapp", "customapi", "campaign":
 			return false
 		}
 	}

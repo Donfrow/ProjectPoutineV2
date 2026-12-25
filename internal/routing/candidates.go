@@ -6,6 +6,7 @@ import (
 	"errors"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -52,7 +53,8 @@ type preparedOffer struct {
 }
 
 func pendingCandidates(ctx context.Context, tx *sql.Tx, tenant string) ([]PendingCandidate, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT i.id,i.queue_id,i.revision::text FROM v2_routing.interactions AS i
+	rows, err := tx.QueryContext(ctx, `SELECT i.id,i.queue_id,i.revision::text,`+overflowReady+` FROM v2_routing.interactions AS i
+		JOIN v2_routing.queues q ON q.tenant_id=i.tenant_id AND q.id=i.queue_id
 		WHERE i.tenant_id = $1 AND `+matchableWork+`
 		ORDER BY `+matchRank+` LIMIT $2`, tenant, maxMatchCandidates+1)
 	if err != nil {
@@ -65,8 +67,12 @@ func pendingCandidates(ctx context.Context, tx *sql.Tx, tenant string) ([]Pendin
 			return nil, ErrMatcherUnavailable
 		}
 		var task PendingCandidate
-		if err := rows.Scan(&task.ID, &task.QueueID, &task.Revision); err != nil {
+		var overflow bool
+		if err := rows.Scan(&task.ID, &task.QueueID, &task.Revision, &overflow); err != nil {
 			return nil, err
+		}
+		if !overflow {
+			task.QueueID += primaryOnly
 		}
 		tasks = append(tasks, task)
 	}
@@ -75,22 +81,28 @@ func pendingCandidates(ctx context.Context, tx *sql.Tx, tenant string) ([]Pendin
 
 func (s *Store) readyCandidates(ctx context.Context, tx *sql.Tx, tenant string, tasks []PendingCandidate) ([]ReadyCandidate, error) {
 	queues := make([]string, 0, len(tasks))
+	requested := make(map[string]bool)
 	for _, task := range tasks {
-		queues = append(queues, task.QueueID)
+		if !requested[task.QueueID] {
+			queues = append(queues, strings.TrimSuffix(task.QueueID, primaryOnly))
+			requested[task.QueueID] = true
+		}
 	}
 	session := ""
 	if s.requireSession {
 		session = " AND v2_identity.routing_session(a.agent_id,false)"
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT a.agent_id,m.queue_id FROM v2_routing.agent_state AS a
+	rows, err := tx.QueryContext(ctx, `SELECT a.agent_id,m.queue_id,m.reserve_agent FROM v2_routing.agent_state AS a
 		JOIN v2_identity.users AS u ON u.tenant_id = a.tenant_id AND u.id = a.agent_id
 		JOIN v2_routing.queue_members AS m ON m.tenant_id = a.tenant_id AND m.agent_id = a.agent_id
+		JOIN v2_routing.queues q ON q.tenant_id=m.tenant_id AND q.id=m.queue_id
 		WHERE a.tenant_id = $1 AND a.available AND u.active AND u.role = 'agent'`+session+`
+		AND `+membershipReady+`
 		AND m.queue_id IN (SELECT queue_id::uuid FROM unnest($2::text[]) AS queues(queue_id))
 		AND NOT EXISTS (SELECT FROM v2_routing.interactions AS current_work
 			WHERE current_work.tenant_id = a.tenant_id AND current_work.assigned_agent_id = a.agent_id
 			AND current_work.state IN `+occupiedStates+`)
-		ORDER BY a.idle_since,a.agent_id,m.queue_id LIMIT $3`, tenant, queues, maxMembershipCandidates+1)
+		ORDER BY m.reserve_agent,m.dispatch_priority,a.idle_since,a.agent_id,m.queue_id LIMIT $3`, tenant, queues, maxMembershipCandidates+1)
 	if err != nil {
 		return nil, err
 	}
@@ -103,14 +115,24 @@ func (s *Store) readyCandidates(ctx context.Context, tx *sql.Tx, tenant string, 
 		}
 		rowsRead++
 		var agent, queue string
-		if err := rows.Scan(&agent, &queue); err != nil {
+		var reserve bool
+		if err := rows.Scan(&agent, &queue, &reserve); err != nil {
 			return nil, err
+		}
+		primary := !reserve && requested[queue+primaryOnly]
+		if !primary && !requested[queue] {
+			continue
 		}
 		if len(agents) == 0 || agents[len(agents)-1].ID != agent {
 			agents = append(agents, ReadyCandidate{ID: agent})
 		}
 		current := &agents[len(agents)-1]
-		current.QueueIDs = append(current.QueueIDs, queue)
+		if requested[queue] {
+			current.QueueIDs = append(current.QueueIDs, queue)
+		}
+		if primary {
+			current.QueueIDs = append(current.QueueIDs, queue+primaryOnly)
+		}
 	}
 	return agents, rows.Err()
 }
@@ -147,7 +169,9 @@ func validateCandidates(snapshot CandidateSnapshot, candidates []Candidate) ([]p
 	}
 	ready := make(map[string][]string, len(snapshot.Agents))
 	for _, agent := range snapshot.Agents {
-		ready[agent.ID] = agent.QueueIDs
+		// Per-membership priority may place the same agent at different
+		// ranks in two queues. The global capacity key remains the agent ID.
+		ready[agent.ID] = append(ready[agent.ID], agent.QueueIDs...)
 	}
 	previousRank := -1
 	offers := make([]preparedOffer, 0, len(candidates))
@@ -166,7 +190,7 @@ func validateCandidates(snapshot CandidateSnapshot, candidates []Candidate) ([]p
 		}
 		previousRank = rank
 		delete(ready, candidate.AgentID)
-		offers = append(offers, preparedOffer{interaction: task.ID, queue: task.QueueID, agent: candidate.AgentID, revision: revision})
+		offers = append(offers, preparedOffer{interaction: task.ID, queue: strings.TrimSuffix(task.QueueID, primaryOnly), agent: candidate.AgentID, revision: revision})
 	}
 	return offers, nil
 }
@@ -177,10 +201,11 @@ func commitCandidate(ctx context.Context, tx *sql.Tx, tenant string, offer prepa
 		assigned_agent_id = $3, offer_expires_at = least(voice_deadline, clock_timestamp() + interval '30 seconds'), revision = revision + 1
 		WHERE i.tenant_id = $1 AND i.id = $2 AND i.revision = $4 AND i.queue_id = $5 AND `+matchableWork+`
 		AND EXISTS (SELECT FROM v2_routing.queue_members AS m
+			JOIN v2_routing.queues q ON q.tenant_id=m.tenant_id AND q.id=m.queue_id
 			JOIN v2_routing.agent_state AS a ON a.tenant_id = m.tenant_id AND a.agent_id = m.agent_id
 			JOIN v2_identity.users AS u ON u.tenant_id = a.tenant_id AND u.id = a.agent_id
 			WHERE m.tenant_id = i.tenant_id AND m.queue_id = i.queue_id AND m.agent_id = $3
-			AND a.available AND u.active AND u.role = 'agent')
+			AND a.available AND u.active AND u.role = 'agent' AND `+eligibleMembership+`)
 		AND NOT EXISTS (SELECT FROM v2_routing.interactions AS current_work
 			WHERE current_work.tenant_id = i.tenant_id AND current_work.assigned_agent_id = $3
 			AND current_work.state IN `+occupiedStates+`)

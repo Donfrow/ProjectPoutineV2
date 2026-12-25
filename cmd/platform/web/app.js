@@ -4625,6 +4625,9 @@ function changeAgent(action, input, control) {
     updateAgentControls();
     try {
       const snapshot = await request("/api/agent/" + action, input);
+      if (action === "availability" && typeof snapshot?.available !== "boolean") {
+        throw new RequestError(0, "Incomplete availability response.");
+      }
       if (action === "availability") presenceLost = false;
       renderAgent(snapshot);
       if (nextHadFocus && (snapshot.work?.channel === "voice" || snapshot.callbackOffer) &&
@@ -4637,6 +4640,14 @@ function changeAgent(action, input, control) {
     } catch (error) {
       if (error.status === 409 || (error.status === 404 && (action === "accept" || action === "decline"))) {
         await refreshAgent().catch(() => {});
+      }
+      if (action === "availability" && (error.status === 0 || error.status >= 500)) {
+        // The server may have acquired or released the lease before the reply was lost.
+        agentLease = null;
+        presenceLost = false;
+        markAgentStale();
+        void pollAgent(true);
+        throw new RequestError(error.status, "Could not confirm availability. Check the refreshed status before trying again.");
       }
       if (error.status === 0) markAgentStale();
       throw error;
@@ -5021,7 +5032,16 @@ bindAdminMutation("assign-agent", "members", "Agent assigned to the queue.");
 find("create-interaction").addEventListener("input", updateIntakeControls);
 bindForm("create-interaction", async (data, form) => {
   const account = session;
-  const receipt = await request("/api/admin/interactions", data);
+  let receipt;
+  try {
+    receipt = await request("/api/admin/interactions", data);
+    if (!receipt?.id || !receipt.state) throw new RequestError(0, "Incomplete intake receipt.");
+  } catch (error) {
+    if (error.status === 0 || error.status >= 500) {
+      throw new RequestError(error.status, "Could not confirm intake. Retry with the same external ID, queue and subject to recover the receipt.");
+    }
+    throw error;
+  }
   if (account !== session || account?.role !== "admin") return;
   form.reset();
   if (receipt.state === "received") {

@@ -26,7 +26,8 @@ function workspace(request) {
     pollAgent: demand => { assert.equal(demand, true); state.polls++; },
     renderAdmin: () => state.renders++,
   };
-  runInNewContext(section("function changeAgent(", "function completeInteraction(") +
+  runInNewContext(section("class RequestError", "async function request(") +
+    section("function changeAgent(", "function completeInteraction(") +
     section("let agentLease =", "function renderAgent(data)") +
     section("let adminRead =", "async function refreshHistory()"), state);
   return state;
@@ -90,6 +91,38 @@ for (const status of [401, 409, "expired"]) {
     await ui.changeAgent("availability", { available: true });
     await ui.renewPresence();
     assert.deepEqual(paths, ["/api/agent/availability", "/api/agent/presence"]);
+  });
+}
+
+for (const status of [0, 502, 503, "truncated"]) {
+  test("reconciles availability before further actions after " + status, async () => {
+    const ui = workspace(async () => {
+      if (status === "truncated") return null;
+      throw {status};
+    });
+    ui.syncPresence(lease("previous"));
+    await assert.rejects(ui.changeAgent("availability", {available:false}), /confirm availability/);
+    assert.equal(ui.stale, true);
+    assert.equal(ui.polls, 1);
+    let renewals = 0;
+    ui.request = async () => { renewals++; };
+    await ui.renewPresence();
+    assert.equal(renewals, 0);
+    assert.equal(ui.syncPresence(lease("confirmed")).available, true);
+  });
+  test("keeps the intake form for an identical retry after " + status, async () => {
+    let submit;
+    const ui = {
+      session: {role:"admin"},
+      bindForm: (_, action) => { submit = action; },
+      request: async () => {
+        if (status === "truncated") return null;
+        throw {status};
+      },
+    };
+    runInNewContext(section("class RequestError", "async function request(") +
+      section('bindForm("create-interaction"', 'bindForm("disposition-form"'), ui);
+    await assert.rejects(submit({externalId:"retry"}, {reset: () => assert.fail("lost retry values")}), /same external ID/);
   });
 }
 

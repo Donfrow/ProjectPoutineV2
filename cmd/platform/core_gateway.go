@@ -28,6 +28,8 @@ var coreRoles = map[string]string{
 	"reporting":        "v2_ops_reporting",
 	"report-exports":   "v2_report_export",
 	"queue-position":   "v2_routing",
+	"directory":        "v2_directory",
+	"workflow-preview": coreSessionRole,
 }
 
 const (
@@ -155,6 +157,9 @@ func forwardCore(w http.ResponseWriter, r *http.Request, mode string, transport 
 		limitBytes := int64(coreRequestLimit)
 		if mode == "media-library" && r.URL.Path == "/api/admin/media-library/upload" {
 			limitBytes = 2 << 20
+		}
+		if mode == "workflow-preview" && r.URL.Path == "/api/admin/workflows/preview" {
+			limitBytes = workflowRequestLimit
 		}
 		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limitBytes))
 		if err != nil {

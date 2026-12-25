@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"slices"
 	"time"
+
+	"projectpoutinev2/internal/servicehealth"
 )
 
 // OPC-6, TOP-2. These are the only service identities accepted from the
@@ -28,26 +30,31 @@ var healthProfiles = []struct{ id, name string }{
 	{"reporting", "Reporting"}, {"report-exports", "Report exports"},
 	{"queue-position", "Queue position"}, {"interaction-log", "Interaction log"},
 	{"schedule", "Schedules"}, {"worker-pool", "Worker pool"}, {"media-library", "Media library"},
+	{"directory", "Contacts and data tables"}, {"workflow-preview", "Workflow preview"},
+	{"queue-insights", "Queue insights"}, {"delivery-health", "Delivery health"}, {"worker-health", "Worker health"},
 }
 
 type healthInstance struct {
-	Service    string    `json:"service"`
-	PodUID     string    `json:"podUid"`
-	BootID     string    `json:"bootId"`
-	PodName    string    `json:"podName"`
-	PID        int       `json:"pid"`
-	Ready      bool      `json:"ready"`
-	Stopped    bool      `json:"stopped"`
-	Profiles   []string  `json:"profiles"`
-	Supervised bool      `json:"supervised"`
-	LastSeen   time.Time `json:"lastSeen"`
-	StartedAt  time.Time `json:"startedAt"`
-	Stale      bool      `json:"stale"`
-	CanRestart bool      `json:"canRestart"`
-	Blocked    string    `json:"blocked"`
+	CanTerminate bool      `json:"canTerminate"`
+	ControlV2    bool      `json:"controlV2"`
+	Service      string    `json:"service"`
+	PodUID       string    `json:"podUid"`
+	BootID       string    `json:"bootId"`
+	PodName      string    `json:"podName"`
+	PID          int       `json:"pid"`
+	Ready        bool      `json:"ready"`
+	Stopped      bool      `json:"stopped"`
+	Profiles     []string  `json:"profiles"`
+	Supervised   bool      `json:"supervised"`
+	LastSeen     time.Time `json:"lastSeen"`
+	StartedAt    time.Time `json:"startedAt"`
+	Stale        bool      `json:"stale"`
+	CanRestart   bool      `json:"canRestart"`
+	Blocked      string    `json:"blocked"`
 }
 
 type healthEvent struct {
+	Operation string    `json:"operation,omitempty"`
 	Service   string    `json:"service"`
 	At        time.Time `json:"at"`
 	Kind      string    `json:"kind"`
@@ -59,6 +66,10 @@ type healthEvent struct {
 }
 
 type healthReceipt struct {
+	Operation string    `json:"operation"`
+	Reason    string    `json:"reason"`
+	BootID    string    `json:"bootId"`
+	CanCancel bool      `json:"canCancel"`
 	RequestID string    `json:"requestId"`
 	Status    string    `json:"status"`
 	Service   string    `json:"service"`
@@ -76,6 +87,7 @@ type healthService struct {
 }
 
 type healthView struct {
+	Pending    []healthReceipt `json:"pending"`
 	TenantID   string          `json:"tenantId"`
 	ObservedAt time.Time       `json:"observedAt"`
 	Active     bool            `json:"active"`
@@ -102,7 +114,12 @@ func (in healthCommand) valid() bool {
 	if in.Action == "inspect" {
 		return in == (healthCommand{Action: "inspect"})
 	}
-	return in.Action == "restart" && in.Service == "report-exports" && in.Impact == "all-tenants" &&
+	switch in.Action {
+	case "restart", "terminate", "cancel-restart", "cancel-terminate":
+	default:
+		return false
+	}
+	return servicehealth.Controllable(in.Service) && in.Impact == "all-tenants" &&
 		ids(in.PodUID, in.BootID, in.RequestID) && (in.Reason == "maintenance" || in.Reason == "diagnostics" || in.Reason == "recovery")
 }
 
@@ -128,7 +145,7 @@ func (app *application) consoleHealth(w http.ResponseWriter, r *http.Request) {
 		writeError(w, errAccess)
 		return
 	}
-	if in.Action == "restart" && a.Role != "owner" {
+	if in.Action != "inspect" && a.Role != "owner" {
 		writeError(w, errAccess)
 		return
 	}
@@ -141,14 +158,14 @@ func (app *application) consoleHealth(w http.ResponseWriter, r *http.Request) {
 	// current permissions, records the decision and reads a coherent snapshot.
 	var raw []byte
 	err := app.systemAccounts.db.QueryRowContext(r.Context(),
-		`SELECT v2_health.console($1,$2,$3,$4,$5,nullif($6,'')::uuid,nullif($7,'')::uuid,nullif($8,'')::uuid,$9,$10)`,
+		`SELECT v2_health.console_v2($1,$2,$3,$4,$5,nullif($6,'')::uuid,nullif($7,'')::uuid,nullif($8,'')::uuid,$9,$10)`,
 		tenant, a.Username, a.revision, in.Action, in.Service, in.PodUID, in.BootID, in.RequestID, in.Reason, in.Impact).Scan(&raw)
 	var data struct {
 		healthView
 		Instances []healthInstance `json:"instances"`
 	}
 	if err == nil && len(raw) == 0 {
-		write(w, 409, map[string]string{"error": "Access, tenant state or restart eligibility changed. Refresh service health."})
+		write(w, 409, map[string]string{"error": "Access, tenant state or instance eligibility changed. Refresh service health."})
 		return
 	}
 	if err != nil || json.Unmarshal(raw, &data) != nil || data.ObservedAt.IsZero() || data.Instances == nil || data.Events == nil {
@@ -193,8 +210,8 @@ func healthStatus(instances []healthInstance) string {
 func buildHealthServices(v healthView, instances []healthInstance, role string) []healthService {
 	byName := make(map[string][]healthInstance)
 	for _, inst := range instances {
-		if inst.Service != "report-exports" || inst.Stopped {
-			inst.CanRestart = false
+		if !servicehealth.Controllable(inst.Service) || !inst.ControlV2 || inst.Stopped {
+			inst.CanRestart, inst.CanTerminate = false, false
 		}
 		byName[inst.Service] = append(byName[inst.Service], inst)
 	}
@@ -223,7 +240,9 @@ func buildHealthServices(v healthView, instances []healthInstance, role string) 
 	// Absent telemetry is not evidence that an embedded fallback is active.
 	gateways := slices.DeleteFunc(slices.Clone(byName["platform-tenant"]), func(g healthInstance) bool { return g.Stopped })
 	mapped := len(gateways) > 0
+	upgraded := mapped
 	for _, g := range gateways {
+		upgraded = upgraded && g.ControlV2
 		if g.Stale || !g.Ready || !slices.Equal(g.Profiles, gateways[0].Profiles) {
 			mapped = false
 		}
@@ -240,16 +259,18 @@ func buildHealthServices(v healthView, instances []healthInstance, role string) 
 			}
 		case privateServices[profile.id].role != "":
 			row.Scope, row.Status, row.Summary = "disabled", "disabled", "This profile is off in the tenant gateway."
+		case profile.id == "directory":
+			row.Scope, row.Status, row.Summary = "unknown", "unknown", "No private directory selected. Check the gateway for optional embedded directory access."
 		default:
 			row.Scope, row.Status, row.Summary = "embedded", "unknown", "Runs inside the tenant gateway. Check gateway health. No separate process probe."
 		}
 		for n := range row.Instances {
 			i := &row.Instances[n]
-			if role != "owner" || !v.Active || v.Archived || row.Scope != "shared" || i.Service != "report-exports" ||
+			if role != "owner" || !v.Active || v.Archived || row.Scope != "shared" || !upgraded || !i.ControlV2 || !servicehealth.Controllable(i.Service) ||
 				!i.Supervised || i.Stale || !i.Ready || !slices.ContainsFunc(row.Instances, func(peer healthInstance) bool {
-				return !peer.Stopped && !peer.Stale && peer.Ready && peer.PodUID != i.PodUID && peer.PodName != i.PodName
+				return peer.ControlV2 && !peer.Stopped && !peer.Stale && peer.Ready && peer.PodUID != i.PodUID && peer.PodName != i.PodName
 			}) {
-				i.CanRestart = false
+				i.CanRestart, i.CanTerminate = false, false
 				if i.Blocked == "" {
 					i.Blocked = "A full administrator, active tenant and verified redundant service are required."
 				}

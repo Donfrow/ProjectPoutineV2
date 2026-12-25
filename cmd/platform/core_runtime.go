@@ -19,6 +19,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
+	"projectpoutinev2/internal/directory"
 	"projectpoutinev2/internal/identity"
 	"projectpoutinev2/internal/operations"
 	"projectpoutinev2/internal/routing"
@@ -48,6 +49,9 @@ var privateServices = map[string]privateService{
 	"schedule":        {"v2_schedule", scheduleCheck, (*application).scheduleRoutes, nil},
 	"worker-pool":     {"v2_worker_pool", workerPoolCheck, (*application).workerPoolRoutes, runWorkerPool},
 	"media-library":   {"v2_media_library", mediaLibraryCheck, (*application).mediaLibraryRoutes, nil},
+	"queue-insights":  {"v2_queue_insights", insightCheck("queue-insights"), insightRoutesFor("queue-insights"), nil},
+	"delivery-health": {"v2_delivery_health", insightCheck("delivery-health"), insightRoutesFor("delivery-health"), nil},
+	"worker-health":   {"v2_worker_health", insightCheck("worker-health"), insightRoutesFor("worker-health"), nil},
 }
 
 func init() {
@@ -70,11 +74,16 @@ func coreRuntimeEnv(mode string, env []string) bool {
 		case "V2_SERVICE_HEALTH_DB", "V2_POD_UID", "V2_POD_NAME":
 			continue
 		case "V2_HEALTH_SUPERVISED":
-			if mode != "report-exports" || value != "true" {
+			if !servicehealth.Controllable(mode) || value != "true" {
 				return false
 			}
 			continue
-		case "CORE_ADDR", "CORE_DB", "CORE_SESSION_DB", "CORE_TLS_DIR", "PLATFORM_MODE":
+		case "CORE_DB":
+			if mode == "workflow-preview" {
+				return false
+			}
+			continue
+		case "CORE_ADDR", "CORE_SESSION_DB", "CORE_TLS_DIR", "PLATFORM_MODE":
 			continue
 		}
 		if strings.HasSuffix(name, "_DB") || strings.HasSuffix(name, "_DSN") || strings.HasPrefix(name, "PG") {
@@ -172,6 +181,9 @@ func corePermissionCheck(mode string) string {
  AND r.rolcanlogin AND NOT (r.rolsuper OR r.rolinherit OR r.rolreplication OR r.rolcreatedb OR r.rolcreaterole OR r.rolbypassrls)
  AND NOT EXISTS (SELECT FROM pg_auth_members WHERE r.oid IN (member,roleid))`
 	const source = ` FROM pg_roles r WHERE r.rolname=current_user`
+	if mode == "directory" {
+		return login + " AND (" + directoryCheck + ")" + source
+	}
 	if svc, ok := privateServices[mode]; ok {
 		return login + " AND (" + svc.check + ")" + source
 	}
@@ -367,22 +379,27 @@ func runCoreService(mode string) error {
 	if err != nil {
 		return errCoreDB
 	}
-	domain, err := coreDBConfig(os.Getenv("CORE_DB"), coreRoles[mode])
-	if err != nil || sessions.Host != domain.Host || sessions.Port != domain.Port || sessions.Database != domain.Database {
-		return errCoreDB
-	}
-	if mode == "queue-position" {
-		domain.RuntimeParams["default_transaction_read_only"] = "on"
-	}
 	auth := newCorePool(sessions, "session", coreSessionPool)
 	defer auth.Close()
-	db := newCorePool(domain, mode, coreDomainPool)
-	defer db.Close()
+	// Preview has no domain storage. Never mount a workflow authoring login.
+	db := auth
+	if mode != "workflow-preview" {
+		domain, err := coreDBConfig(os.Getenv("CORE_DB"), coreRoles[mode])
+		if err != nil || sessions.Host != domain.Host || sessions.Port != domain.Port || sessions.Database != domain.Database {
+			return errCoreDB
+		}
+		switch mode {
+		case "queue-position", "queue-insights", "delivery-health", "worker-health":
+			domain.RuntimeParams["default_transaction_read_only"] = "on"
+		}
+		db = newCorePool(domain, mode, coreDomainPool)
+		defer db.Close()
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	ready := func(probe context.Context) bool {
-		return ctx.Err() == nil && auth.ready(probe) && db.ready(probe)
+		return ctx.Err() == nil && auth.ready(probe) && (db.DB == auth.DB || db.ready(probe))
 	}
 	startup, cancel := context.WithTimeout(ctx, 6*time.Second)
 	ok := ready(startup)
@@ -393,6 +410,8 @@ func runCoreService(mode string) error {
 
 	app := &application{identity: identity.NewSessionReader(auth.DB), coreDB: db.DB}
 	switch mode {
+	case "directory":
+		app.directory = directory.New(db.DB)
 	case "task-initiator", "agent-presence", "queue-position":
 		app.router = routing.NewSessionRouter(db.DB, nil)
 	case "admin-history":
@@ -404,10 +423,17 @@ func runCoreService(mode string) error {
 	}
 	mux := http.NewServeMux()
 	app.coreRoutes(mux, mode)
-	var draining atomic.Bool
+	var draining, terminating atomic.Bool
+	var active atomic.Int32
 	guard := coreGuard(mode, mux, ready)
 	srv := &http.Server{
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			// Publish admission before reading the drain flag. Once withdrawn,
+			// a zero count rules out any earlier request still using the store.
+			if r.URL.Path != "/healthz" && r.URL.Path != "/readyz" {
+				active.Add(1)
+				defer active.Add(-1)
+			}
 			// Keep liveness green while the readiness probe withdraws this
 			// endpoint. Existing downloads finish under normal server limits.
 			if draining.Load() && r.URL.Path != "/healthz" {
@@ -434,7 +460,10 @@ func runCoreService(mode string) error {
 	waitHealth, err := servicehealth.Start(ctx, mode, nil, ready, func(value bool) {
 		draining.Store(value)
 		srv.SetKeepAlivesEnabled(!value)
-	}, stop)
+	}, func(terminate bool) {
+		terminating.Store(terminate)
+		stop()
+	}, func() bool { return active.Load() != 0 })
 	if err != nil {
 		listener.Close()
 		return err
@@ -461,7 +490,11 @@ func runCoreService(mode string) error {
 		_ = srv.Close()
 		return errors.New("core service listener failed")
 	case <-ctx.Done():
-		drain, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		timeout := 10 * time.Second
+		if terminating.Load() {
+			timeout = 2 * time.Second
+		}
+		drain, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
 		if srv.Shutdown(drain) != nil {
 			_ = srv.Close()

@@ -247,6 +247,9 @@ func platformMain() {
 	}
 	if !app.system {
 		if os.Getenv("DIRECTORY_DB") != "" {
+			if app.core.uses("directory") {
+				log.Fatal("remove the embedded directory login before selecting the private directory")
+			}
 			db := openDB("DIRECTORY_DB")
 			db.SetMaxOpenConns(3)
 			db.SetMaxIdleConns(1)
@@ -903,9 +906,6 @@ func (app *application) tenantRoutes(mux *http.ServeMux) {
 	}
 	if app.tools != nil {
 		mux.HandleFunc("POST /api/agent/tools", app.authorized("agent", app.agentTools))
-	}
-	if app.directory != nil {
-		app.directoryRoutes(mux)
 	}
 	app.workflowRoutes(mux)
 	if app.workflowResources {

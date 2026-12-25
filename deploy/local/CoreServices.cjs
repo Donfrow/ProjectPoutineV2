@@ -21,7 +21,17 @@ const db = new Map([
   ["schedule", ["core-schedule-db","dsn"]],
   ["worker-pool", ["core-worker-pool-db","dsn"]],
   ["media-library", ["core-media-library-db","dsn"]],
+  ["directory", ["core-directory-db","dsn"]],
+  ["workflow-preview", []],
+  ["queue-insights", ["core-queue-insights-db","dsn"]],
+  ["delivery-health", ["core-delivery-health-db","dsn"]],
+  ["worker-health", ["core-worker-health-db","dsn"]],
 ]);
+
+function controllable(name) {
+  return ["report-exports","admin-history","live-supervision","reporting","queue-position",
+    "workflow-preview","queue-insights","delivery-health","worker-health"].includes(name);
+}
 
 function profiles(selection) {
   const list = selection.split(",");
@@ -46,7 +56,8 @@ const probe = (path,periodSeconds) => ({httpGet:{scheme:"HTTPS",path,port:"https
 const tcp = port => [{protocol:"TCP",port}];
 const peer = matchLabels => ({podSelector:{matchLabels}});
 
-function resources(name, image) {
+function resources(name, image, redundant) {
+  if (redundant && !controllable(name)) throw Error("Redundant control requires an eligible service");
   const labels = {"app.kubernetes.io/name":name,"app.kubernetes.io/part-of":"private-core",...version};
   const policy = (suffix,target,rules) => ({
     apiVersion:"networking.k8s.io/v1",kind:"NetworkPolicy",metadata:metadata("core-"+name+"-"+suffix),
@@ -69,7 +80,7 @@ function resources(name, image) {
     {apiVersion:"v1",kind:"Service",metadata:metadata(name),
       spec:{type:"ClusterIP",selector:labels,ports:[{name:"https",port:8443,targetPort:"https"}]}},
     {apiVersion:"apps/v1",kind:"Deployment",metadata:metadata(name),spec:{
-      replicas:name==="report-exports"?2:1,revisionHistoryLimit:2,selector:{matchLabels:labels},
+      replicas:redundant||name==="report-exports"?2:1,revisionHistoryLimit:2,selector:{matchLabels:labels},
       strategy:{type:"RollingUpdate",rollingUpdate:{maxSurge:1,maxUnavailable:0}},
       template:{metadata:{labels},spec:{
         automountServiceAccountToken:false,enableServiceLinks:false,terminationGracePeriodSeconds:30,
@@ -78,7 +89,8 @@ function resources(name, image) {
         containers:[{
           name,image,imagePullPolicy:"Never",
           env:[{name:"PLATFORM_MODE",value:name},tlsDir,
-            secret("CORE_SESSION_DB","core-session-db","dsn"),secret("CORE_DB",...db.get(name))],
+            secret("CORE_SESSION_DB","core-session-db","dsn"),
+            ...(name==="workflow-preview" ? [] : [secret("CORE_DB",...db.get(name))])],
           ports:[{name:"https",containerPort:8443}],
           readinessProbe:probe("/readyz",5),livenessProbe:probe("/healthz",10),
           securityContext:{allowPrivilegeEscalation:false,readOnlyRootFilesystem:true,capabilities:{drop:["ALL"]}},
@@ -91,9 +103,10 @@ function resources(name, image) {
   ];
 }
 
-function manifests(selection, image) {
+function manifests(selection, image, redundant=false) {
   checkImage(image);
-  return {apiVersion:"v1",kind:"List",items:profiles(selection).flatMap(name=>resources(name,image))};
+  if (typeof redundant!=="boolean") throw Error("Invalid replica selection");
+  return {apiVersion:"v1",kind:"List",items:profiles(selection).flatMap(name=>resources(name,image,redundant))};
 }
 
 // Pin the exact Deployment version used to resolve array indexes. Never echo a
@@ -119,6 +132,9 @@ function gatewayPatch(deploy, selection, image) {
   const env = name => c.env.find(e=>e.name===name);
   if (selection!==null) {
     const modes = profiles(selection);
+    if (modes.includes("directory") && env("DIRECTORY_DB")) {
+      throw Error("Remove the embedded directory login before selecting the private directory");
+    }
     if (modes.includes("admin-history") && env("V2_CALLBACK_ALERTS") && env("V2_CALLBACK_ALERTS").value!=="false") {
       throw Error("Keep Admin History embedded while callback alerts are configured");
     }
@@ -163,13 +179,13 @@ function gatewayPatch(deploy, selection, image) {
 if (require.main===module) {
   try {
     const [action,image,selection,...extra] = process.argv.slice(2);
-    if (extra.length || !image || !["manifests","gateway","embedded"].includes(action) ||
+    if (extra.length || !image || !["manifests","redundant","gateway","embedded"].includes(action) ||
         (action==="embedded")!==(selection===undefined)) {
-      throw Error("Use manifests IMAGE PROFILES, gateway IMAGE PROFILES or embedded IMAGE");
+      throw Error("Use manifests IMAGE PROFILES, redundant IMAGE PROFILES, gateway IMAGE PROFILES or embedded IMAGE");
     }
     checkImage(image);
     let result;
-    if (action==="manifests") result = manifests(selection,image);
+    if (action==="manifests" || action==="redundant") result = manifests(selection,image,action==="redundant");
     else {
       let deploy;
       try { deploy = JSON.parse(fs.readFileSync(0,"utf8")); }
@@ -183,4 +199,4 @@ if (require.main===module) {
   }
 }
 
-module.exports = {manifests,gatewayPatch,tenantGateway};
+module.exports = {manifests,gatewayPatch,tenantGateway,controllable};

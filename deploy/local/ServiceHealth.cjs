@@ -4,7 +4,7 @@
 // cluster access, administrator credentials or live environment values.
 const { readFileSync } = require("node:fs");
 const { isDeepStrictEqual: same } = require("node:util");
-const { manifests } = require("./CoreServices.cjs");
+const { manifests, controllable } = require("./CoreServices.cjs");
 const ns = "projectpoutine-v2";
 const app = "app.kubernetes.io/name";
 const version = {"projectpoutine.version":"v2"};
@@ -77,7 +77,7 @@ function servicePatch(deploy,image,mode) {
   if (mode==="off") {
     const supervised = managed.some(e=>e.name==="V2_HEALTH_SUPERVISED");
     if (!same(managed,settings(service,supervised)) ||
-        (supervised && (service!=="report-exports" || c.readinessProbe?.failureThreshold!==1))) {
+        (supervised && (!controllable(service) || c.readinessProbe?.failureThreshold!==1))) {
       throw Error("Reporter settings differ from the managed patch");
     }
     if (supervised) patch.push({op:"remove",path:probePath}); // restore kubelet default of three
@@ -89,7 +89,7 @@ function servicePatch(deploy,image,mode) {
     throw Error("Reporter settings already exist or overlap");
   }
   if (mode==="supervise") {
-    if (service!=="report-exports" || !supervisedOK(spec,pod,c)) throw Error("Restart supervision requires a redundant, probe-verified export deployment");
+    if (!controllable(service) || !supervisedOK(spec,pod,c)) throw Error("Lifecycle controls require an eligible, redundant deployment with verified probes");
     patch.push({op:"add",path:probePath,value:1});
   }
   const vars = settings(service,mode==="supervise");

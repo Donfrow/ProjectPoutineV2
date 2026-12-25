@@ -81,7 +81,10 @@ func launchCore(t *testing.T, mode, addr, dir string, client *http.Client) func(
 	t.Helper()
 	cmd := exec.CommandContext(t.Context(), "/tmp/platform")
 	cmd.Env = []string{"PLATFORM_MODE=" + mode, "CORE_ADDR=" + addr, "CORE_TLS_DIR=" + dir,
-		"CORE_DB=" + coreFixtureDSN + coreRoles[mode], "CORE_SESSION_DB=" + coreFixtureDSN + "v2_core_session"}
+		"CORE_SESSION_DB=" + coreFixtureDSN + "v2_core_session"}
+	if mode != "workflow-preview" {
+		cmd.Env = append(cmd.Env, "CORE_DB="+coreFixtureDSN+coreRoles[mode])
+	}
 	cmd.Stderr = os.Stderr
 	coreCheck(t, cmd.Start())
 	done := make(chan error, 1)
@@ -182,7 +185,7 @@ func TestCoreServices(t *testing.T) {
 		_, err := owner.ExecContext(ctx, query, args...)
 		check(err)
 	}
-	modes := []string{"task-initiator", "agent-presence", "admin-history", "live-supervision", "reporting", "interaction-log", "queue-position", "schedule", "worker-pool", "media-library", "report-exports"}
+	modes := []string{"task-initiator", "agent-presence", "admin-history", "live-supervision", "reporting", "interaction-log", "queue-position", "schedule", "worker-pool", "media-library", "report-exports", "directory", "workflow-preview", "queue-insights", "delivery-health", "worker-health"}
 	if len(modes) != len(coreRoles) {
 		t.Fatal("missing private profile in integration test")
 	}
@@ -282,13 +285,16 @@ func TestCoreServices(t *testing.T) {
 			"admin/history": "admin-history", "supervisor": "live-supervision", "reporting": "reporting",
 			"admin/intake/id": "task-initiator", "admin/interactions": "task-initiator",
 			"admin/campaigns": "task-initiator", "admin/priority/id": "task-initiator",
+			"directory/rows": "directory", "directory/contacts": "directory",
+			"admin/workflows/catalog": "workflow-preview", "admin/workflows/preview": "workflow-preview",
+			"admin/queue-insights": "queue-insights", "admin/delivery-health": "delivery-health", "admin/worker-health": "worker-health",
 			"agent/availability": "agent-presence", "agent/presence": "agent-presence",
 		} {
 			if mode == owner {
 				continue
 			}
 			payload := ""
-			if path == "admin/interactions" || path == "reporting/exports" || owner == "agent-presence" || owner == "queue-position" {
+			if owner == "directory" || path == "admin/workflows/preview" || path == "admin/interactions" || path == "reporting/exports" || owner == "agent-presence" || owner == "queue-position" {
 				payload = "{}"
 			}
 			res, err := direct.Do(coreQARequest(service(mode), admin, path, payload))
@@ -442,6 +448,8 @@ func TestCoreServices(t *testing.T) {
 		t.Fatal("history crossed tenant boundary")
 	}
 	fixture := coreFixture{admin: admin, foreign: foreign, member: member, tenant: primary, other: other, task: first.ID, queue: q.ID, db: owner, call: call, boss: boss, base: app.origin, client: client}
+	testInsights(t, fixture)
+	testDirectoryPreview(t, fixture)
 	testInteractionLog(t, fixture)
 	testSchedule(t, fixture)
 	testWorkerPool(t, fixture)
@@ -639,6 +647,11 @@ func TestCoreServices(t *testing.T) {
 		mode, cookie, path, body string
 		budget                   time.Duration
 	}{
+		{"directory", admin, "directory/contacts", `{"action":"books"}`, 10 * time.Second},
+		{"workflow-preview", admin, "admin/workflows/catalog", "", 10 * time.Second},
+		{"queue-insights", admin, "admin/queue-insights", "", 10 * time.Second},
+		{"delivery-health", admin, "admin/delivery-health", "", 10 * time.Second},
+		{"worker-health", admin, "admin/worker-health", "", 10 * time.Second},
 		{"task-initiator", admin, receiptPath, "", 10 * time.Second},
 		{"admin-history", admin, "admin/history", "", 10 * time.Second},
 		{"reporting", analyst, report, "", 10 * time.Second},

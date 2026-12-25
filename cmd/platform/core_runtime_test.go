@@ -14,6 +14,12 @@ import (
 func TestCoreRuntimeEnvironment(t *testing.T) {
 	for mode, role := range coreRoles {
 		env := []string{"PLATFORM_MODE=" + mode, "CORE_DB=x", "CORE_SESSION_DB=y", "CORE_TLS_DIR=/core-tls", "CORE_ADDR=:8443", "PATH=/bin"}
+		if mode == "workflow-preview" {
+			if coreRuntimeEnv(mode, env) {
+				t.Fatal("preview accepted an authoring credential")
+			}
+			env = append(env[:1], env[2:]...)
+		}
 		if !coreRuntimeEnv(mode, env) {
 			t.Fatalf("denied own configuration for %s", mode)
 		}

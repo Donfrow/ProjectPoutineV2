@@ -17,6 +17,11 @@ var routes = func() *http.ServeMux {
 		"GET /api/admin/dispositions",
 		"GET /api/admin/history",
 		"GET /api/admin/services",
+		"GET /api/admin/queue-insights",
+		"GET /api/admin/delivery-health",
+		"GET /api/admin/worker-health",
+		"POST /api/directory/contacts",
+		"POST /api/directory/rows",
 		"GET /api/admin/campaigns",
 		"POST /api/admin/campaigns/save",
 		"POST /api/admin/campaigns/remove",
@@ -154,6 +159,15 @@ var routes = func() *http.ServeMux {
 	}
 	return mux
 }()
+
+// The two directory routes enforce book access and personal ownership in
+// their service. The workspace host must still match the signed-in role.
+func workspaceRoleAllowed(resource, role string) bool {
+	if resource == "directory" {
+		return role == "agent" || role == "supervisor" || role == "admin"
+	}
+	return resource == role
+}
 
 func allowedRoute(r *http.Request) bool {
 	if r.Method != "GET" && r.Method != "POST" && r.Method != "PUT" {

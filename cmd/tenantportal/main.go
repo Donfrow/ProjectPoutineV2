@@ -376,7 +376,7 @@ func (p portal) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		role = strings.Split(path, "/")[2]
-		if host[2] != "" && host[2] != role {
+		if host[2] != "" && !workspaceRoleAllowed(role, host[2]) {
 			fail(w, 403)
 			return
 		}
@@ -401,7 +401,7 @@ func (p portal) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		fail(w, 502)
 		return
 	}
-	if !a.matches(host) || (role != "" && a.Role != role) {
+	if !a.matches(host) || (role != "" && !workspaceRoleAllowed(role, a.Role)) {
 		fail(w, 403)
 		return
 	}

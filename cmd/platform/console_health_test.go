@@ -8,10 +8,10 @@ import (
 )
 
 func TestServiceHealthPlacementAndReadiness(t *testing.T) {
-	gateway := healthInstance{Service: "platform-tenant", Ready: true, Profiles: []string{"report-exports"}}
+	gateway := healthInstance{Service: "platform-tenant", ControlV2: true, Ready: true, Profiles: []string{"report-exports"}}
 	stopped := healthInstance{Service: "platform-tenant", Stopped: true, Stale: true}
-	target := healthInstance{Service: "report-exports", PodUID: "first", PodName: "exports-a", Ready: true, CanRestart: true, Supervised: true}
-	peer := healthInstance{Service: "report-exports", PodUID: "second", PodName: "exports-b", Ready: true}
+	target := healthInstance{Service: "report-exports", PodUID: "first", PodName: "exports-a", ControlV2: true, Ready: true, CanRestart: true, Supervised: true}
+	peer := healthInstance{Service: "report-exports", PodUID: "second", PodName: "exports-b", ControlV2: true, Ready: true}
 	rows := func(role string, v healthView, instances ...healthInstance) map[string]healthService {
 		t.Helper()
 		result := map[string]healthService{}
@@ -63,6 +63,19 @@ func TestServiceHealthPlacementAndReadiness(t *testing.T) {
 	}
 	if healthStatus([]healthInstance{stopped}) != "unavailable" || healthStatus([]healthInstance{{Stale: true}}) != "stale" {
 		t.Fatal("lost stopped or stale distinction")
+	}
+}
+
+func TestLifecycleProfileScope(t *testing.T) {
+	enabled := map[string]bool{"admin-history": true, "reporting": true, "live-supervision": true, "report-exports": true, "queue-position": true, "workflow-preview": true, "queue-insights": true, "delivery-health": true, "worker-health": true}
+	for _, s := range buildHealthServices(healthView{}, nil, "owner") {
+		for _, op := range []string{"restart", "terminate", "cancel-restart", "cancel-terminate", "kill", "stop-all"} {
+			allowed := enabled[s.ID] && op != "kill" && op != "stop-all"
+			cmd := healthCommand{op, s.ID, "00000000-0000-4000-b000-000000000001", "00000000-0000-4000-b000-000000000002", "00000000-0000-4000-b000-000000000003", "maintenance", "all-tenants"}
+			if cmd.valid() != allowed {
+				t.Fatalf("incorrect command scope %s %s", s.ID, op)
+			}
+		}
 	}
 }
 

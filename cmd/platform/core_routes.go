@@ -84,6 +84,12 @@ func (app *application) coreRoutes(mux *http.ServeMux, only string) {
 	for _, svc := range privateServices {
 		svc.routes(app, bind)
 	}
+	if only == "workflow-preview" || app.core.uses("workflow-preview") {
+		workflowPreviewRoutes(bind)
+	}
+	if only == "directory" || app.core.uses("directory") || only == "" && app.directory != nil {
+		app.directoryRoutes(bind)
+	}
 	if only == "" || only == "report-exports" {
 		app.reportRoutes(bind, only != "")
 	}

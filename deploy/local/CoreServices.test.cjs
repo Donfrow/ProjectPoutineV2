@@ -20,6 +20,11 @@ const expected = {
   schedule: ["core-schedule-db","dsn"],
   "worker-pool": ["core-worker-pool-db","dsn"],
   "media-library": ["core-media-library-db","dsn"],
+  "directory": ["core-directory-db","dsn"],
+  "workflow-preview": [],
+  "queue-insights": ["core-queue-insights-db","dsn"],
+  "delivery-health": ["core-delivery-health-db","dsn"],
+  "worker-health": ["core-worker-health-db","dsn"],
 };
 const all = Object.keys(expected).join(",");
 const tenant = {"app.kubernetes.io/name":"platform-tenant", "projectpoutine.version":"v2"};
@@ -84,9 +89,9 @@ test("TOP-2 private profiles bind only their own credentials and declared networ
       {name:"PLATFORM_MODE",value:name},
       {name:"CORE_TLS_DIR",value:"/core-tls"},
       {name:"CORE_SESSION_DB",valueFrom:{secretKeyRef:{name:"core-session-db",key:"dsn"}}},
-      {name:"CORE_DB",valueFrom:{secretKeyRef:{name:secret,key}}},
+      ...(secret ? [{name:"CORE_DB",valueFrom:{secretKeyRef:{name:secret,key}}}] : []),
     ]);
-    if (!secret.startsWith("core-")) assert.ok(base.includes("name: "+secret+", key: "+key));
+    if (secret && !secret.startsWith("core-")) assert.ok(base.includes("name: "+secret+", key: "+key));
     assert.deepEqual(privateNet.podSelector, peer(labels).podSelector);
     assert.deepEqual(privateNet.policyTypes, ["Ingress","Egress"]);
     assert.deepEqual(privateNet.ingress, [{from:[peer(tenant)], ports:port(8443)}]);
@@ -107,6 +112,17 @@ test("explicit profiles and an immutable V2 image are required", () => {
   for (const value of ["", "platform:latest", image+"x", image.replace("platform","other")]) {
     assert.throws(() => manifests(all, value));
   }
+});
+
+test("C9 reviewed replica pairs and directory credential separation",()=>{
+  const eligible = "admin-history,reporting,report-exports,queue-position,live-supervision,workflow-preview,queue-insights,delivery-health,worker-health";
+  const pairs = manifests(eligible,image,true).items.filter(d=>d.kind==="Deployment");
+  assert.equal(pairs.length,9);
+  assert.ok(pairs.every(d=>d.spec.replicas===2));
+  for (const name of Object.keys(expected).filter(p=>!eligible.split(",").includes(p))) {
+    assert.throws(()=>manifests(name,image,true));
+  }
+  assert.throws(()=>gatewayPatch(deployment([{name:"DIRECTORY_DB",value:"embedded"}]),"directory",image),/embedded directory/);
 });
 
 function deployment(extraEnv = []) {

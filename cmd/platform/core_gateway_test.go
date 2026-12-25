@@ -41,6 +41,11 @@ func TestCoreSelection(t *testing.T) {
 
 func TestCoreBusinessRoutes(t *testing.T) {
 	patterns := map[string][]string{
+		"directory":        {"POST /api/directory/rows", "POST /api/directory/contacts"},
+		"workflow-preview": {"GET /api/admin/workflows/catalog", "POST /api/admin/workflows/preview"},
+		"queue-insights":   {"GET /api/admin/queue-insights"},
+		"delivery-health":  {"GET /api/admin/delivery-health"},
+		"worker-health":    {"GET /api/admin/worker-health"},
 		"task-initiator":   {"POST /api/admin/interactions", "GET /api/admin/intake/id"},
 		"agent-presence":   {"POST /api/agent/availability", "POST /api/agent/presence"},
 		"admin-history":    {"GET /api/admin/history"},

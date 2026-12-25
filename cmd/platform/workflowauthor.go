@@ -15,26 +15,13 @@ import (
 
 const workflowRequestLimit = 144 << 10
 
-func (app *application) workflowRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /api/admin/workflows/catalog", app.authorized("admin", func(w http.ResponseWriter, _ *http.Request, _ identity.Session) {
+// Preview and catalog never need a workflow database login. Use the same
+// validation rules, limits and response contract in either deployment.
+func workflowPreviewRoutes(bind coreBinder) {
+	bind("workflow-preview", "GET /api/admin/workflows/catalog", "admin", func(w http.ResponseWriter, _ *http.Request, _ identity.Session) {
 		write(w, http.StatusOK, workflow.Catalog())
-	}))
-	mux.HandleFunc("GET /api/admin/workflows", app.authorized("admin", func(w http.ResponseWriter, r *http.Request, s identity.Session) {
-		items, err := app.workflows.List(r.Context(), s.TenantID)
-		workflowResult(w, http.StatusOK, map[string]any{"workflows": items}, err)
-	}))
-	mux.HandleFunc("POST /api/admin/workflows", app.authorized("admin", func(w http.ResponseWriter, r *http.Request, s identity.Session) {
-		var input struct {
-			Name  string         `json:"name"`
-			Graph workflow.Graph `json:"graph"`
-		}
-		if !decodeBounded(w, r, &input, workflowRequestLimit) {
-			return
-		}
-		value, err := app.workflows.Create(r.Context(), s.TenantID, s.UserID, input.Name, input.Graph)
-		workflowResult(w, http.StatusCreated, value, err)
-	}))
-	mux.HandleFunc("POST /api/admin/workflows/preview", app.authorized("admin", func(w http.ResponseWriter, r *http.Request, _ identity.Session) {
+	})
+	bind("workflow-preview", "POST /api/admin/workflows/preview", "admin", func(w http.ResponseWriter, r *http.Request, _ identity.Session) {
 		var input struct {
 			Graph           workflow.Graph             `json:"graph"`
 			Variables       map[string]json.RawMessage `json:"variables"`
@@ -89,6 +76,29 @@ func (app *application) workflowRoutes(mux *http.ServeMux) {
 			status = http.StatusRequestTimeout
 		}
 		write(w, status, result)
+	})
+}
+
+func (app *application) workflowRoutes(mux *http.ServeMux) {
+	if !app.core.uses("workflow-preview") {
+		workflowPreviewRoutes(func(_ string, pattern, role string, run signedHandler) {
+			mux.HandleFunc(pattern, app.authorized(role, run))
+		})
+	}
+	mux.HandleFunc("GET /api/admin/workflows", app.authorized("admin", func(w http.ResponseWriter, r *http.Request, s identity.Session) {
+		items, err := app.workflows.List(r.Context(), s.TenantID)
+		workflowResult(w, http.StatusOK, map[string]any{"workflows": items}, err)
+	}))
+	mux.HandleFunc("POST /api/admin/workflows", app.authorized("admin", func(w http.ResponseWriter, r *http.Request, s identity.Session) {
+		var input struct {
+			Name  string         `json:"name"`
+			Graph workflow.Graph `json:"graph"`
+		}
+		if !decodeBounded(w, r, &input, workflowRequestLimit) {
+			return
+		}
+		value, err := app.workflows.Create(r.Context(), s.TenantID, s.UserID, input.Name, input.Graph)
+		workflowResult(w, http.StatusCreated, value, err)
 	}))
 	mux.HandleFunc("GET /api/admin/workflows/{id}", app.workflowByID(func(w http.ResponseWriter, r *http.Request, s identity.Session, id string) {
 		value, err := app.workflows.Get(r.Context(), s.TenantID, id)

@@ -109,6 +109,33 @@ func portalRequest(host, path, body string) *http.Request {
 	}
 	return r
 }
+func TestDirectoryAndInsightsScope(t *testing.T) {
+	for _, role := range []string{"admin", "agent", "supervisor", "quality", "reporting"} {
+		f := fakeTenantService{t: t, tenant: "acme", role: role}
+		for _, host := range []string{"acme.portal.localhost:28445", "acme." + role + ".localhost:28445"} {
+			directory, insights := 403, 403
+			if role == "admin" || role == "agent" || role == "supervisor" {
+				directory = 200
+			}
+			if role == "admin" {
+				insights = 200
+			}
+			for _, path := range []string{"/api/directory/contacts", "/api/directory/rows"} {
+				f.execute(portalRequest(host, path, `{"action":"books"}`), directory)
+				f.execute(portalRequest(host, path, ""), 403)
+				f.execute(portalRequest("foreign.portal.localhost:28445", path, "{}"), 403)
+				if role != "admin" {
+					f.execute(portalRequest("acme.admin.localhost:28445", path, "{}"), 403)
+				}
+			}
+			for _, name := range []string{"queue-insights", "delivery-health", "worker-health"} {
+				f.execute(portalRequest(host, "/api/admin/"+name, ""), insights)
+				f.execute(portalRequest(host, "/api/admin/"+name, "{}"), 403)
+			}
+		}
+	}
+}
+
 func TestPortalHostAndPath(t *testing.T) {
 	f := fakeTenantService{t: t, tenant: "acme", role: "agent"}
 	for _, host := range []string{"localhost:28445", "acme.bad.localhost:28445", "acme.localhost.example:28445", "acme.agent.localhost:28443", "acme.agent.localhost.evil:28445"} {

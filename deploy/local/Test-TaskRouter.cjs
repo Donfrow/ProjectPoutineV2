@@ -78,9 +78,40 @@ try {
       "CREATE ROLE v2_event_relay NOLOGIN; CREATE ROLE v2_event_projector NOLOGIN; SET ROLE v2_schema_owner;\n"+
       ["history/schema","operations/history_grants","identity/system_accounts","identity/console"].map(name=>fs.readFileSync(path.join(root,"internal",name+".sql"),"utf8")).join("\n")+
       "\nRESET ROLE;\n"+grants+"\n"+grants);
+    const directory=fs.readFileSync(path.join(root,"internal/directory/schema.sql"),"utf8");
+    const insights=fs.readFileSync(path.join(__dirname,"Insights.sql"),"utf8");
+    sql(db,"SET client_min_messages=warning; CREATE ROLE v2_directory LOGIN NOINHERIT; SET ROLE v2_schema_owner;\n"+
+      directory+"\nRESET ROLE;\n"+insights+"\n"+insights);
     const health=fs.readFileSync(path.join(__dirname,"ServiceHealth.sql"),"utf8");
-    sql(db,"SET client_min_messages=warning;\n"+health+"\n"+health+"\n"+
-      "ALTER ROLE v2_health_platform_tenant LOGIN; ALTER ROLE v2_health_report_exports LOGIN; ALTER ROLE v2_health_reporting LOGIN;");
+    // A durable C8 receipt and the old unversioned controller must survive
+    // and retire respectively. Keep this fixture independent of Git history.
+    const prior = `
+      SET client_min_messages=warning;
+      CREATE SCHEMA v2_health AUTHORIZATION v2_schema_owner;
+      SET ROLE v2_schema_owner;
+      CREATE TABLE v2_health.requests(
+        request_id uuid PRIMARY KEY,tenant_id uuid NOT NULL,actor text NOT NULL,
+        account_revision bigint NOT NULL,config_revision bigint NOT NULL,lifecycle_revision bigint NOT NULL,
+        reason_code text NOT NULL CHECK(reason_code IN ('maintenance','diagnostics','recovery')),
+        service text NOT NULL CHECK(service='report-exports'),pod_uid uuid NOT NULL,boot_id uuid NOT NULL,
+        gateways jsonb NOT NULL,state text NOT NULL CHECK(state IN ('requested','draining','restarting','recovered','cancelled','unconfirmed')),
+        requested_at timestamptz NOT NULL,changed_at timestamptz NOT NULL,deadline timestamptz NOT NULL);
+      CREATE UNIQUE INDEX one_shared_restart ON v2_health.requests(service) WHERE state IN ('requested','draining','restarting');
+      INSERT INTO v2_health.requests VALUES(gen_random_uuid(),gen_random_uuid(),'legacy',1,0,0,'maintenance','report-exports',
+        gen_random_uuid(),gen_random_uuid(),'[]','recovered',now()-interval '1 day',now()-interval '1 day',now()-interval '1 day');
+      CREATE FUNCTION v2_health.console(uuid,text,bigint,text,text,uuid,uuid,uuid,text,text)
+        RETURNS jsonb LANGUAGE sql AS $legacy$ SELECT '{}'::jsonb $legacy$;
+      RESET ROLE;
+    `;
+    sql(db,prior+"\n"+health+"\n"+health+"\n"+`
+      DO $check$ BEGIN
+        IF to_regprocedure('v2_health.console(uuid,text,bigint,text,text,uuid,uuid,uuid,text,text)') IS NOT NULL OR
+          to_regclass('v2_health.one_shared_restart') IS NOT NULL OR
+          (SELECT count(*) FROM v2_health.requests WHERE actor='legacy' AND state='recovered' AND operation='restart')<>1
+        THEN RAISE EXCEPTION 'Check the service health upgrade'; END IF;
+      END $check$;
+    `+
+      "ALTER ROLE v2_health_platform_tenant LOGIN; ALTER ROLE v2_health_report_exports LOGIN; ALTER ROLE v2_health_reporting LOGIN; ALTER ROLE v2_health_workflow_preview LOGIN;");
     // Race two first installs. Both must commit a complete, reusable schema.
     docker(["exec","-i",pg,"sh","-ec",`
       cat >/tmp/exports.sql

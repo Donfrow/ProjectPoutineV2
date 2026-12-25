@@ -20,16 +20,29 @@ import (
 const (
 	registryHost = "postgres.projectpoutine-v2.svc.cluster.local"
 	exports      = "report-exports"
+	startPhase   = "start-v2"
 	beatTimeout  = 1500 * time.Millisecond
 )
 
 var profiles = []string{
 	"task-initiator", "agent-presence", "admin-history", "live-supervision", "reporting",
 	exports, "queue-position", "interaction-log", "schedule", "worker-pool", "media-library",
+	"directory", "workflow-preview", "queue-insights", "delivery-health", "worker-health",
 }
 var hosts = []string{
 	"platform-tenant", "platform-system", "taskrouter", "workflow", "events-relay",
 	"events-projector", "voicewatch", "tenantadmin", "callbackservice", "tenantportal",
+}
+
+// Controllable limits supervision to services with reviewed drain behavior.
+// Other roles may report their readiness but cannot act on exit requests.
+func Controllable(mode string) bool {
+	switch mode {
+	case exports, "reporting", "admin-history", "queue-position", "live-supervision",
+		"workflow-preview", "queue-insights", "delivery-health", "worker-health":
+		return true
+	}
+	return false
 }
 
 var (
@@ -56,7 +69,7 @@ func configure(service string, selection []string, env func(string) string) (*re
 	}
 	if dsn == "" || !uidPattern.MatchString(uid) || uid == "00000000-0000-0000-0000-000000000000" ||
 		!namePattern.MatchString(name) || len(name) > 253 ||
-		(supervised != "" && (supervised != "true" || service != exports)) ||
+		(supervised != "" && (supervised != "true" || !Controllable(service))) ||
 		(!slices.Contains(profiles, service) && !slices.Contains(hosts, service)) {
 		return nil, invalid
 	}
@@ -112,8 +125,9 @@ func (r *reporter) beat(ctx context.Context, phase string, ready bool) (string, 
 
 // Start validates the opt-in environment synchronously, then reports readiness
 // independently of the request path. Stop the parent context before waiting.
-// Only the stateless export server supplies drain and graceful exit callbacks.
-func Start(ctx context.Context, service string, selection []string, ready func(context.Context) bool, draining func(bool), exit func()) (wait func(), err error) {
+// A supervised server must close admission before counting active requests.
+// Its exit callback receives true only for a confirmed idle termination.
+func Start(ctx context.Context, service string, selection []string, ready func(context.Context) bool, draining func(bool), exit func(terminate bool), active ...func() bool) (wait func(), err error) {
 	r, err := configure(service, selection, os.Getenv)
 	if err != nil {
 		return nil, err
@@ -121,11 +135,14 @@ func Start(ctx context.Context, service string, selection []string, ready func(c
 	if r == nil {
 		return func() {}, nil
 	}
-	if ready == nil || r.supervised && (draining == nil || exit == nil) {
+	if ready == nil || r.supervised && (draining == nil || exit == nil || len(active) != 1 || active[0] == nil) {
 		return nil, invalid
 	}
 	loop := reportingLoop{ready: ready, draining: draining, exit: exit, supervised: r.supervised, beat: r.beat,
 		pulse: 3 * time.Second, quiesce: 7 * time.Second}
+	if r.supervised {
+		loop.active = active[0]
+	}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -138,20 +155,21 @@ func Start(ctx context.Context, service string, selection []string, ready func(c
 type reportingLoop struct {
 	ready          func(context.Context) bool
 	draining       func(bool)
-	exit           func()
+	exit           func(bool)
+	active         func() bool
 	supervised     bool
 	beat           func(context.Context, string, bool) (string, error)
 	pulse, quiesce time.Duration
 }
 
 func (l reportingLoop) run(ctx context.Context) {
-	phase := "start"
+	phase := startPhase
 	delay := time.Duration(0)
 	failed := false
 	for {
 		select {
 		case <-ctx.Done():
-			if phase != "start" {
+			if phase != startPhase {
 				short, cancel := context.WithTimeout(context.Background(), beatTimeout)
 				_, _ = l.beat(short, "stop", false)
 				cancel()
@@ -162,6 +180,9 @@ func (l reportingLoop) run(ctx context.Context) {
 		probe, cancel := context.WithTimeout(ctx, beatTimeout)
 		ok := l.ready(probe) && probe.Err() == nil
 		cancel()
+		if phase == "drained" && l.active() {
+			phase = "busy"
+		}
 		call, cancel := context.WithTimeout(ctx, beatTimeout)
 		action, err := l.beat(call, phase, ok)
 		if err == nil {
@@ -178,11 +199,12 @@ func (l reportingLoop) run(ctx context.Context) {
 			log.Print("service health reporting restored")
 			failed = false
 		}
-		if phase == "drained" {
+		if phase == "drained" || phase == "busy" {
 			// Fail closed on ambiguous commit or lost acknowledgement. A late
 			// result must never terminate an instance without a live grant.
-			if err == nil && ok && action == "exit" && ctx.Err() == nil {
-				l.exit()
+			terminate := action == "terminate" && phase == "drained" && !l.active()
+			if err == nil && ok && (action == "exit" || terminate) && ctx.Err() == nil {
+				l.exit(terminate)
 				return
 			}
 			l.draining(false)
@@ -190,7 +212,7 @@ func (l reportingLoop) run(ctx context.Context) {
 		} else if phase == "pulse" && l.supervised && ok && err == nil && action == "drain" && ctx.Err() == nil {
 			l.draining(true)
 			phase, delay = "drained", l.quiesce
-		} else if phase == "start" && err == nil && action == "continue" {
+		} else if phase == startPhase && err == nil && action == "continue" {
 			phase = "pulse"
 		}
 		if err == nil && action == "rejected" {

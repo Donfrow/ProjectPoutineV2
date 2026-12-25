@@ -1,5 +1,19 @@
 # Core service implementation and verification
 
+## C7 station recovery and signed-in workspaces
+
+C7 v1, iteration 1, December 25, 2026. The independent design review approved local implementation at **82/100**. Security scored 22/25 for session, identity and assignment checks. Scalability scored 14/20 for bounded connections and serialized admission. Architecture scored 21/25 for shared PostgreSQL state and recoverable receipts. Experience scored 13/15 for visible reconnect, assignment switching and review feedback. Functionality scored 12/15 for limited channel and evidence coverage. The score applies to the proposal. See [verification and remaining release checks](evidence/core-services-2026-12-25/workspaces.md).
+
+| Owner | Delivered and verified locally | Release dependency |
+| --- | --- | --- |
+| Voice operations | [Guarded station recovery](../deploy/local/FreeSwitch.md) checks all five failed identities and preserves enrollment receipts. | Replacement blocked. The six retirement records are absent and the reset identity no longer matches. Keep registration and routes disabled. |
+| Routing, Admin and Agent | [One to four digital assignments per agent](../deploy/local/core-services.md#shared-digital-capacity) across queues. Lower limits preserve work. Supervisor totals respect queue scope. | Apply the schema, update every reader and writer, then qualify installed load. Voice, callbacks and voicemail are exclusive. Per-channel limits and interruptible work remain open. |
+| Gateway and Supervisor | [WebSocket change notifications](../deploy/local/core-services.md#workspace-update-transport) use a single-use ticket across replicas. Full snapshots enforce current scope. Polling continues through reconnect. | Provision the shared key, qualify the installed proxy and measure reconnect load. |
+| Digital channels | [WhatsApp](../deploy/local/StandaloneConnectors.md) adds opt-in assigned-agent text replies, consent checks, throttling and signed status reconciliation. | Local tests use synthetic TLS endpoints. Provider account, approved egress and webhook ingress, retention and failover require qualification. |
+| Quality and Agent | [Completed chat reviews](../deploy/local/QualityFeedback.md) support independent calibration, sharing, dispute resolution and coaching. Unfinished work protects its participants against removal. | The reviewer role has tenant-wide chat access. Queue grants, recording consent, sampled assignments and reporting integration remain separate. |
+
+These changes extend the existing services. The private deployment catalogue stays at eleven profiles.
+
 ## C6 shared report downloads
 
 C6 v1, iteration 1, December 25, 2026. The independent design review approved local implementation at 87/100. Security scored 23/25 for transaction-time access checks and audit. Scalability scored 16/20 for bounded storage with serialized admission. Architecture scored 22/25 for cross-instance claims with a shared database. Experience scored 13/15 for applied filters and explicit recovery. Functionality scored 13/15 for optional daily rows and compatibility.
@@ -31,7 +45,7 @@ C5 v1, iteration 1, December 25, 2026. Approved for staged local implementation 
 
 The [private service guide](../deploy/local/core-services.md) covers the first ten profiles. Tests here must distinguish embedded handling, private processes and installed behavior. A bounded refresh cannot qualify WebSockets. Multi-slot routing, production scale, external delivery, carrier registration and disaster recovery require separate evidence. Keep synthetic endpoints isolated.
 
-## What can be exercised locally
+## C5 local baseline before C6 and C7
 
 | User | Candidate behavior | Remaining release work |
 | --- | --- | --- |

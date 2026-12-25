@@ -16,7 +16,7 @@ The disposable PostgreSQL runs exercised background dispatch, simultaneous accou
 
 The local Kubernetes API accepted all ten rendered resources with strict validation in a server dry run using the installed image as a placeholder. This establishes manifest compatibility only. V2 service probes, image IDs, pod inventory and storage matched the prior snapshot. The wider host check failed because the Docker inventory hash outside V2 changed, with 19 containers in both snapshots. The cause is unresolved. No test containers remained. Keep the original baseline for investigation.
 
-The existing upgraded cluster requires a separately qualified migration. Public webhook ingress, a trusted browser origin, provider interoperability, WhatsApp outbound delivery, attachment processing, OAuth and the reporting relay remain open. See the [earlier engineering checklist](DeploymentRecheck.md) for native voice, station and execution dependencies outside this profile.
+The existing upgraded cluster requires a separately qualified migration. Public webhook ingress, a trusted browser origin, provider interoperability, live WhatsApp delivery qualification, attachment processing, OAuth and the reporting relay remain open. See the [earlier engineering checklist](DeploymentRecheck.md) for native voice, station and execution dependencies outside this profile.
 
 ## Offline review
 
@@ -138,6 +138,8 @@ The existing tenant HTTPS service listens on port 8443. No public listener, DNS 
 Both webhooks provide incoming delivery and local task routing. They never initiate provider replies, template submissions or media downloads.
 
 ### DCH-11 WhatsApp agent replies
+
+A verified STOP for the bound business and phone is saved before processing other events in the batch. If that write fails, the connector refuses further sends and returns an error to the webhook caller. Reconcile unacknowledged callbacks and restore durable storage before restarting the writer. A TLS failure before any HTTP write is a failed attempt. Once a write is attempted, a missing response requires delivery reconciliation.
 
 The December 25 source adds an optional Cloud API text sender. Existing bindings remain receive-only. In a separately approved installation, the operator adds a `cloud` object inside the existing `whatsapp` binding. These illustrative placeholders deliberately fail validation.
 

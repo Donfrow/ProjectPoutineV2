@@ -163,6 +163,8 @@ The tradeoff is a bounded SQL snapshot per matching pass and periodic scans acro
 
 ## Core service follow-up
 
+The [C7 local test record](evidence/core-services-2026-12-25/workspaces.md) covers multi-slot routing, WebSocket updates, opt-in WhatsApp text delivery, completed chat reviews and guarded launcher recovery. Installed station recovery remains blocked on predecessor retirement evidence.
+
 The [service catalogue and verification record](CORE_SERVICE_WORK.md) covers the December 25 C5 changes and C6 shared report downloads. The eleventh private profile, `report-exports`, moves both export routes together and keeps one-use CSV snapshots available across process restarts. The [activation guide](../deploy/local/core-services.md#report-exports) includes database, backup and rollback requirements. Installed verification remains separate.
 
 ## Second group of private services

@@ -305,7 +305,33 @@ edits and retirement. This does not redirect existing provider ingress.
 Queue membership defaults to enabled, with no skill restriction. Reserve
 delay is in seconds. Lower priority numbers rank first within a tier.
 Review live offers before changing eligibility. A rejected change requires
-a fresh queue snapshot. Agent capacity remains one task.
+a fresh queue snapshot.
+
+### Shared digital capacity
+
+Apply [Routing](../../internal/routing/schema.sql) and the updated
+[Operations grants](../../internal/operations/schema.sql) in the reviewed
+schema migration. Verify the `allocate_slot` trigger and the three-column
+`agent_one_open_with_callback_delivery` unique index before opening writes.
+Keep the default of one until all routers, gateways, queue position,
+presence and supervision processes and the browser assets are current.
+Legacy clients display only a single assignment.
+
+In Admin queue policy select a member and set a digital limit of one to
+four. It follows that agent across queues. Save against the queue revision
+and the member's capacity revision. On a conflict reload both. Offers,
+accepted tasks and wrap-up occupy slots. Reducing the limit preserves work
+and blocks new assignments until there is room. Voice, voicemail and
+callbacks require an empty workspace. A Redis dispatch pass proposes up
+to one new offer per eligible agent. Subsequent passes can fill more slots.
+Supervisors see occupancy within their assigned queues only.
+
+For rollback restore limits to one, suspend new admissions and let existing
+work drain before returning to a single-assignment client. Preserve slot
+metadata and the trigger until a reviewed reverse migration can prove
+every agent fits the original unique index.
+
+### Workspace update transport
 
 Apply [Updates](Updates.sql) after Identity and the core grants. Enable
 `V2_WORKSPACE_UPDATES=true` only on the tenant gateway. Sign in again and
@@ -313,7 +339,46 @@ check Agent and Supervisor refresh through the portal. Each poll needs a
 fresh, single-use ticket bound to the session, role and optional voice task.
 The ticket expires after 15 seconds. The ninth ticket displaces the oldest.
 Sign-out removes outstanding tickets. Disable the flag and reload the
-workspace to restore ordinary polling. Neither path establishes a WebSocket.
+workspace to restore ordinary polling.
+
+For WebSocket delivery, apply [WorkspaceStreams.sql](WorkspaceStreams.sql)
+after the ticket, routing and operations migrations. Verify all four enabled
+`workspace_changes` triggers. Allow one long-lived routing database connection
+per gateway for PostgreSQL LISTEN. Use a matching portal build and HTTP/1.1
+Upgrade over TLS on both hops. Exclude cookies and WebSocket subprotocols
+from proxy logs. Stream events contain only a type and sequence number.
+The browser retrieves authorized snapshots after refresh signals and keeps
+the five-second polling path during interruptions.
+
+The [offline patch renderer](WorkspaceStreams.cjs) reads the current
+`platform-tenant` Deployment JSON on standard input. Run
+`node deploy/local/WorkspaceStreams.cjs MODE IMAGE` with the exact pinned
+image digest. Review the JSON Patch, including UID and resource version
+checks, and use a fresh Deployment for each step. The renderer never reads
+the key or applies a patch.
+
+1. Use `tickets` on a clean gateway and verify polling. Skip this step if
+   ticketed polling is already enabled.
+2. Provision a dedicated Secret named `workspace-stream-signing` with key
+   `current` containing exactly 32 random binary bytes. All gateway replicas
+   need the same key. Use `stream` to mount the directory read-only for the
+   platform group and set `V2_WORKSPACE_SIGNING_KEY_FILE=/workspace-keys/current`.
+3. Sign in as Agent and Supervisor. Verify live status and revoke a session.
+   Rotate the projected Secret and confirm existing connections close and
+   authorized tabs reconnect after propagation. Never use a subPath mount.
+4. Use `poll` to withdraw the stream and retain tickets. After all replicas
+   have drained, `off` restores ordinary polling. Reload the browser after
+   either change. Leave the additive migrations in place.
+
+Per process, a portal permits 32 upgrades. A gateway permits 128 sessions
+and four per tenant user. Reauthorization occurs at each signal and every
+five seconds. A stream reconnects after at most 15 minutes. The local checks
+cover ticket races, scope changes, key rotation, slow peers and browser
+reconnect. Qualify proxy capacity and reconnect load before rollout.
+
+For the other signed-in workflows see [chat reviews](QualityFeedback.md),
+[WhatsApp delivery](StandaloneConnectors.md) and
+[dormant station recovery](FreeSwitch.md).
 
 ## Optional workflow and system features
 

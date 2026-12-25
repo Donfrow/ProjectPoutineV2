@@ -15,7 +15,10 @@ and local images described in the [Task Router guide](task-router.md). From
 the repository root run each check and stop on a nonzero exit.
 
 ```powershell
+node deploy/local/Test-Linux.cjs
 node deploy/local/Test-TaskRouter.cjs --core-services
+node deploy/local/Test-InsightsChrome.cjs
+node deploy/local/Test-ServiceHealthChrome.cjs
 node deploy/local/Test-TaskRouter.cjs --history
 node deploy/local/Test-TaskRouter.cjs
 node deploy/local/Test-TaskRouter.cjs --callback-service
@@ -26,16 +29,16 @@ node --test --test-isolation=none $tests deploy/local/CoreServices.test.cjs depl
 node postman/collection.mjs
 ```
 
-The first test boots eleven Linux profiles from the same binary, TLS test
+The core services test boots sixteen Linux profiles from the same binary, TLS test
 servers running the tenant and system routes and disposable PostgreSQL. Only cluster DNS
 resolution is substituted on the HTTPS client. Test certificates and database
 credentials stay inside the fixture. The test kills Task Initiator while a
 receipt is waiting, restarts every profile separately, checks a partial
 rollback and exercises failures of grants and row policies. It passes relay
 output directly to the projector. A second export process and tenant gateway
-exercise failover and race the same download. The second test exercises JetStream.
-The digital suite covers the embedded reporting routes. The Chrome test
-uses synthetic responses in a narrow viewport.
+exercise failover and race the same download. The history test exercises JetStream.
+The digital suite covers the embedded reporting routes. Chrome tests use
+synthetic responses in desktop and narrow viewports.
 The last two checks cover workspace behavior, deployment rendering and
 Postman script consistency offline. See the [report verification record](../../build_docs_v2/evidence/core-services-2026-12-25/report-exports.md).
 
@@ -67,13 +70,24 @@ restore service-local process state.
 
 The gateway budgets 2.5 seconds for Queue Position, three seconds for Presence and Live Supervision, eight
 for other operations, including its first authorization check. A POST accepts
-at most 16 KiB except the specific Media Library upload which accepts 2 MiB
-including base64. Upstream JSON is limited to 4 MiB. The gateway permits 16
+at most 16 KiB except Workflow Preview (144 KiB) and the Media Library upload
+(2 MiB including base64). Upstream JSON is limited to 4 MiB. The gateway permits 16
 connections per destination and never replays a POST. The service checks
 its database roles and grants on connect and readiness. Each readiness
 check has 1.5 seconds. After loss of a dependency, restore that dependency
 and verify readiness before resuming calls. Shutdown allows ten seconds for
 HTTP requests to drain.
+
+## Directory, Workflow Preview and operational diagnostics
+
+The [contract catalogue](../../build_docs_v2/V2_IMPLEMENTATION_PLAN.md#core-service-follow-up) describes five additional profiles. The private gateway authenticates the client at both hops and keeps the public paths unchanged. If a selected service fails, its requests return an error without a fallback write. A failed Directory write can have an unknown outcome. Refresh its scoped list and check IDs and revisions before deciding what to do next.
+
+* **Directory** owns the contacts and data-table API. Confirm the [existing directory schema](../../internal/directory/schema.sql) and provision the dedicated role with LOGIN, NOINHERIT, no memberships and no elevated privileges. The schema expects that role to exist. Use the existing approved directory grant migration on an installed site. Withdraw the embedded `DIRECTORY_DB` credential in the same reviewed gateway change as selection. The runtime and patch generator reject conflicting credentials. For rollback deselect the profile and restore the embedded credential together. Both paths use the same tenant data. Neither the API nor the operator console displays passwords.
+* **Workflow Preview** handles Admin catalog and preview requests in a separate process using only the session reader. Save, publish and execution stay with the existing workflow owner. Roll back by removing `workflow-preview` from the selection.
+* **Admin → History** displays Queue workload, Intake and history, and Wrap-up backlog independently when their profiles are selected. A failure clears the affected metrics. Refresh a snapshot after 30 seconds. Queue totals cover up to 2,000 oldest open interactions and 2,000 distinct enabled members plus agents assigned to the sampled work. A configured ceiling alone cannot predict an available agent. Intake shows the oldest 2,000 pending handoffs across all ages. Publication and projection use up to 2,000 newest receipt events and 2,000 newest routing events from the last hour. Jobs cover the oldest 2,000 unfinished records by due time. Truncated snapshots are labelled. No profile returns customer content or individual staff identities.
+* Apply [Insights.sql](Insights.sql) as bootstrap after Routing, History and Worker Pool. It grants the three read-only roles only the columns needed for their respective snapshots and sets explicit tenant policies. Review the cost and lock window for creating indexes on a populated site. Only provision credentials for enabled profiles. Remove the selected route before retiring any reader or credential. Restore source data and grants through the owning service, then recheck permissions. These readers own no additional business records or event cursors.
+
+To opt into redundant deployments, use `node deploy/local/CoreServices.cjs redundant $env:V2_APPROVED_IMAGE workflow-preview,queue-insights,delivery-health,worker-health` with an approved Linux image digest. This renders two replicas per requested eligible service. The ordinary `manifests` action keeps previous defaults. Apply [service monitoring and supervision](ServiceHealth.md) separately. Verify the [local acceptance cases](../../build_docs_v2/evidence/core-services-2026-12-25/linux-services.md) against the target environment before enabling operator controls.
 
 ## Before rollout
 
@@ -132,6 +146,11 @@ Keep credentials out of commands, manifests, logs and source control.
 | `schedule` | `core-schedule-db` / `dsn` | `v2_schedule` |
 | `worker-pool` | `core-worker-pool-db` / `dsn` | `v2_worker_pool` |
 | `media-library` | `core-media-library-db` / `dsn` | `v2_media_library` |
+| `directory` | `core-directory-db` / `dsn` | `v2_directory` |
+| `workflow-preview` | No domain Secret | Session reader only |
+| `queue-insights` | `core-queue-insights-db` / `dsn` | `v2_queue_insights` |
+| `delivery-health` | `core-delivery-health-db` / `dsn` | `v2_delivery_health` |
+| `worker-health` | `core-worker-health-db` / `dsn` | `v2_worker_health` |
 
 Each profile also reads `core-session-db` / `dsn` as `v2_core_session`.
 Use a dedicated CA for this hop. Mount a unique Secret per workload containing
@@ -149,8 +168,11 @@ incompatible names from the selection. Launching Task Initiator starts the
 receipt recovery loop for **all active tenants**, even before cutover.
 Allow overlap with the existing relay during a controlled handoff only.
 Account for up to two session and three domain connections per replica,
-including surge and draining pods. With the ten single replicas and both
-export replicas, allow up to 60 additional steady-state connections.
+including surge and draining pods. Workflow Preview uses only two session
+connections. The default sixteen profiles use up to 82 connections across
+17 pods. Redundant deployments of all nine eligible profiles use up to 119
+connections across 25 pods. Budget one more connection per monitored pod,
+plus gateway and host capacity. Verify the actual site limits first.
 Each replica admits 16 concurrent API requests.
 
 ## Report exports

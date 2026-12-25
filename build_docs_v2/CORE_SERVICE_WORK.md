@@ -1,5 +1,11 @@
 # Core service implementation and verification
 
+## C9 Linux services and instance controls
+
+C9 v1, iteration 1, December 25, 2026. The independent review approved local implementation at **85/100**. Security scored 22/25 for session checks, restricted tenant readers and audited owner actions. Scalability scored 15/20 for bounded samples and redundancy with database costs still to measure. Architecture scored 23/25 for separate ownership, versioned commands and verified drain. Experience scored 13/15 for explicit replacement warnings, expiry and keyboard access. Functionality scored 12/15 for five new private profiles and nine controllable services.
+
+The [five service contracts](V2_IMPLEMENTATION_PLAN.md#c9-linux-private-service-contracts) bring the private catalogue to sixteen. Each selected service can be deployed and recovered independently. The tradeoffs are added credentials, queries and replica capacity. A process must cooperate with shutdown. Permanent service removal and forced termination of hung processes stay outside the console. See [acceptance evidence and remaining rollout requirements](evidence/core-services-2026-12-25/linux-services.md).
+
 ## C8 System Admin tenant service health
 
 C8 v1, iteration 1, December 25, 2026. Independent design approval **84/100** for local implementation. Security scored 22/25 for named accounts, separate reporter roles and filtered audit. Scalability scored 15/20 for bounded polling and history with shared PostgreSQL contention still to measure. Architecture scored 22/25 for durable requests, identity checks and restart coordination without cluster credentials. Experience scored 13/15 for role-specific controls, visible scope and accessible recovery. Functionality scored 12/15 for coverage of all eleven private profiles and selective restart support.

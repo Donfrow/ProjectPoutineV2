@@ -163,6 +163,18 @@ The tradeoff is a bounded SQL snapshot per matching pass and periodic scans acro
 
 ## Core service follow-up
 
+### C9 Linux private service contracts
+
+All five profiles use the [existing private TLS gateway](../deploy/local/core-services.md#directory-workflow-preview-and-operational-diagnostics), versioned Linux image, independent readiness and direct PostgreSQL session validation. No external endpoints, stream groups or delivery cursors are added. Keep the owning data stores authoritative for purge and recovery. A selected unavailable process fails its own requests. Reconcile uncertain writes before retrying. The [operator procedure](../deploy/local/ServiceHealth.md) covers nine eligible supervised profiles, one process at a time per service.
+
+| Service and owner | Existing tenant gateway contract | Data and recovery |
+| --- | --- | --- |
+| `directory` · Identity | Admin, Agent and Supervisor `POST /api/directory/contacts` and `/api/directory/rows` under personal and book access rules | `v2_directory` owns scoped books, rows and contacts. Recover committed records and check revisions before another write. |
+| `workflow-preview` · Workflow | Admin `GET /api/admin/workflows/catalog` and `POST /api/admin/workflows/preview` | Only `v2_core_session`. Preview can be repeated with the same graph and expected digest. |
+| `queue-insights` · Routing | Admin `GET /api/admin/queue-insights` | `v2_queue_insights` reads open work and deduplicated slot ceilings. Refresh from Routing. |
+| `delivery-health` · History | Admin `GET /api/admin/delivery-health` | `v2_delivery_health` reads handoff, relay and projection facts. History retains checkpoint ownership. |
+| `worker-health` · Operations | Admin `GET /api/admin/worker-health` | `v2_worker_health` reads due, leased and failed jobs. Worker Pool retains all lease and retry authority. |
+
 The [C7 local test record](evidence/core-services-2026-12-25/workspaces.md) covers multi-slot routing, WebSocket updates, opt-in WhatsApp text delivery, completed chat reviews and guarded launcher recovery. Installed station recovery remains blocked on predecessor retirement evidence.
 
 The [service catalogue and verification record](CORE_SERVICE_WORK.md) covers the December 25 C5 changes and C6 shared report downloads. The eleventh private profile, `report-exports`, moves both export routes together and keeps one-use CSV snapshots available across process restarts. The [activation guide](../deploy/local/core-services.md#report-exports) includes database, backup and rollback requirements. Installed verification remains separate.

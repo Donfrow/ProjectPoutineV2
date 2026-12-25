@@ -2,7 +2,9 @@
 
 See the [Task Router deployment guide](task-router.md) for automatic matching, session prerequisites, recovery checks and rollback.
 
-See [private core services](core-services.md) for optional Task Initiator, Agent Presence, Admin History, Live Supervision and Reporting deployments.
+**The complete application targets Linux.** From a warmed checkout run `node deploy/local/Test-Linux.cjs` for the full Go build and tests plus focused vet in an offline Linux amd64 container. This uses Git, Node, the local `golang:1.27` image and the V2 module download cache. Windows hosts use the Docker Desktop Linux context. On Linux check the active local Docker context first. Operator and tenant workspaces run in browsers and have separate browser checks.
+
+See [private core services](core-services.md) for the sixteen opt-in profiles and [System Admin service health](ServiceHealth.md) for observation and instance controls.
 
 Omit development tools from a base installation. See the [optional Docker profiles](verification/README.md) for the System Admin verifier, one-shot validation and removal. Never register Poutine sign-in tasks.
 

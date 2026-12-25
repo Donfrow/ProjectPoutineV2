@@ -19,7 +19,7 @@ Open [System Admin](https://127.0.0.1:28444/) and use a System Admin account. Th
 
 Open **Tenants → select a tenant → Service health → View services**. Select a service to see its scope, readiness, Pod UID, process ID, boot ID, start time and last report. Expand **Application history** for recent transitions. **Needs attention** includes degraded, stale and unavailable services. Check **Unknown** separately for missing observations. A shared process can be healthy while a tenant is suspended or a route is unavailable.
 
-Full administrators and read-only auditors can inspect the panel. Only full administrators can select **Review restart** on an eligible Report exports instance. Confirm the reason, exact instance and effect on all tenants. Wait for **New process ready**. If the outcome is unknown, reconcile the request ID in history before considering any further action. See [monitoring, safeguards and rollback](ServiceHealth.md) for the opt-in migration and deployment steps.
+Full administrators and read-only auditors can inspect the panel. Only full administrators can select **Review restart** or **Review termination** for an eligible instance. Confirm the reason, exact process and impact on all tenants. **Cancel request** is available to the requesting owner until the final shutdown decision. Termination ends the selected process. Kubernetes can start another process immediately. Restart waits for a ready replacement. If the outcome is unknown, reconcile the request ID in history before taking further action. See [monitoring, safeguards and rollback](ServiceHealth.md) for supported services and rollout steps.
 
 ## NANP dial plans
 

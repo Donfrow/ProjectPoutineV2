@@ -1,5 +1,18 @@
 # Core service implementation and verification
 
+## C6 shared report downloads
+
+C6 v1, iteration 1, December 25, 2026. The independent design review approved local implementation at 87/100. Security scored 23/25 for transaction-time access checks and audit. Scalability scored 16/20 for bounded storage with serialized admission. Architecture scored 22/25 for cross-instance claims with a shared database. Experience scored 13/15 for applied filters and explicit recovery. Functionality scored 13/15 for optional daily rows and compatibility.
+
+* Reporting owns civil dates, the existing totals and an optional daily CSV. The portal requests a fresh snapshot using the last successful filters.
+* The private `report-exports` process owns session-bound snapshots. Verify two instances, restart, concurrent claims, authorization changes, limits, expiry and audit rollback. Database crash recovery can discard unlogged rows. A lost reply requires a fresh export.
+* The gateway routes creation and download together. Check both browser-facing hops for strict requests, bounded responses and no replay. Keep the embedded handler as the default.
+* Activation depends on migration, restricted credentials, mutual TLS, routing and installed validation of cleanup, backup exclusions and throughput. The score covers design only.
+
+The [local test record](evidence/core-services-2026-12-25/report-exports.md) covers the two-replica run, compatibility, audit and browser checks. See the [activation guide](../deploy/local/core-services.md#report-exports) for backup, rollback and cleanup steps.
+
+## C5 existing service work
+
 C5 v1, iteration 1, December 25, 2026. Approved for staged local implementation at 80/100. Security 21/25 for scoped, revocable access. Scalability 14/20 for bounded polling and single-slot capacity. Architecture 21/25 for durable replay and immutable input versions with shared PostgreSQL. Experience 12/15 for reconnect and review workflows. Functionality 12/15 for synthetic delivery and local recovery coverage. These scores assess the proposal. Each service needs separate verification.
 
 | Owner | Intended result and acceptance check |

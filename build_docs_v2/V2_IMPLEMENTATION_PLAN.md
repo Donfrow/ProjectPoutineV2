@@ -163,7 +163,7 @@ The tradeoff is a bounded SQL snapshot per matching pass and periodic scans acro
 
 ## Core service follow-up
 
-See the [C5 service catalogue and verification record](CORE_SERVICE_WORK.md) for the December 25 access, routing, workflow, delivery, voice, reporting, Quality and operator changes. These checks cover a disposable local candidate. Installed verification remains separate.
+The [service catalogue and verification record](CORE_SERVICE_WORK.md) covers the December 25 C5 changes and C6 shared report downloads. The eleventh private profile, `report-exports`, moves both export routes together and keeps one-use CSV snapshots available across process restarts. The [activation guide](../deploy/local/core-services.md#report-exports) includes database, backup and rollback requirements. Installed verification remains separate.
 
 ## Second group of private services
 
@@ -177,7 +177,7 @@ See the [C5 service catalogue and verification record](CORE_SERVICE_WORK.md) for
 | 4 · Operations, `worker-pool` | Consume durable completion facts, lease wrap-up jobs, track attempts and deduplicate at a controlled local recipient. Admin job status under `/api/admin/jobs`. Reclaim lost leases, reject stale completions and surface terminal failures (BWP-1, BWP-2). |
 | 5 · Media, `media-library` | Admin prompt upload, list, read, assignment and removal under `/api/admin/media-library`. Validate bounded mono 8 kHz µ-law WAV, immutable content and reference safety. Keep recording and voicemail access under their existing grants (INV-10, REF-5). |
 
-**Local checks.** The [ten-process test](../cmd/platform/core_services_linux_test.go) exercises independent outages and restarts, grant drift, cross-tenant denial, lost acknowledgements, concurrent changes and suspended-tenant purge guards. See the [deployment guide](../deploy/local/core-services.md) for reproduction and rollback. Shared PostgreSQL and gateway failure domains remain. Installed changes, capacity qualification, provider delivery, station commissioning and site recovery need separate evidence.
+**Local checks.** The [private service test](../cmd/platform/core_services_linux_test.go) exercises independent outages and restarts, grant drift, cross-tenant denial, lost acknowledgements, concurrent changes and suspended-tenant purge guards. See the [deployment guide](../deploy/local/core-services.md) for reproduction and rollback. Shared PostgreSQL and gateway failure domains remain. Installed changes, capacity qualification, provider delivery, station commissioning and site recovery need separate evidence.
 
 ## Five private core services
 

@@ -1,6 +1,6 @@
 # Private core services for local Kubernetes
 
-C3 and C4 are opt-in. The [base installer](Start-Platform.ps1) keeps the
+Private profiles are opt-in. The [base installer](Start-Platform.ps1) keeps the
 original handlers embedded. The new log, schedules, jobs and prompt APIs
 require their respective services. [CoreServices.cjs](CoreServices.cjs)
 renders Kubernetes JSON offline. It never connects to the cluster. The
@@ -19,20 +19,25 @@ node deploy/local/Test-TaskRouter.cjs --core-services
 node deploy/local/Test-TaskRouter.cjs --history
 node deploy/local/Test-TaskRouter.cjs
 node deploy/local/Test-TaskRouter.cjs --callback-service
+node deploy/local/Test-CallbackNext.cjs --digital
+node deploy/local/Test-ReportingChrome.cjs
 $tests = Get-ChildItem cmd/platform -File -Filter '*.test.*' | ForEach-Object { $_.FullName }
 node --test --test-isolation=none $tests deploy/local/CoreServices.test.cjs deploy/local/ConnectorLab.test.cjs deploy/local/StandaloneConnectors.test.cjs deploy/local/FreeSwitchTopology.test.cjs
 node postman/collection.mjs
 ```
 
-The first test boots ten Linux processes from the same binary, TLS test
+The first test boots eleven Linux profiles from the same binary, TLS test
 servers running the tenant and system routes and disposable PostgreSQL. Only cluster DNS
 resolution is substituted on the HTTPS client. Test certificates and database
 credentials stay inside the fixture. The test kills Task Initiator while a
 receipt is waiting, restarts every profile separately, checks a partial
 rollback and exercises failures of grants and row policies. It passes relay
-output directly to the projector. The second test exercises JetStream.
+output directly to the projector. A second export process and tenant gateway
+exercise failover and race the same download. The second test exercises JetStream.
+The digital suite covers the embedded reporting routes. The Chrome test
+uses synthetic responses in a narrow viewport.
 The last two checks cover workspace behavior, deployment rendering and
-Postman script consistency offline.
+Postman script consistency offline. See the [report verification record](../../build_docs_v2/evidence/core-services-2026-12-25/report-exports.md).
 
 ## Ownership and limits
 
@@ -51,6 +56,7 @@ to the tenant directory, staff email or password fields.
 | Routing and Identity | Agent Presence uses the existing agent state and session-bound 30-second lease. On uncertain availability, stop renewal until the workspace reads a fresh snapshot. After expiration or ownership loss, require an explicit availability action. |
 | History | Admin History reads the latest 50 projected events. Existing relay and projector processes retain their own durable checkpoints. Retry reads after recovery. A delayed projection never authorizes another intake. |
 | Operations | Live Supervision checks current queue scope on every read. Reporting uses the existing projected cohorts, an exclusive end and a maximum of 31 days. Retry against the same window after an outage. Neither profile maintains a local copy. |
+| Report Exports | Both replicas use the same PostgreSQL primary. Every issue and claim rechecks the session, account, role and tenant. Claim and audit commit together before delivery. Database crash recovery can discard unlogged snapshots. Request a fresh export after failure. |
 
 The first five profiles use existing stores. On tenant removal,
 use the existing Identity lifecycle and owner purge procedures. On restore,
@@ -88,7 +94,7 @@ Operations, History, the relay and projector are current. Run
 [CoreServices.sql](CoreServices.sql) as `v2_bootstrap` against `poutine_v2`
 with `psql -X -v ON_ERROR_STOP=1`. It includes its own transaction.
 
-For C4 apply the selected scripts below after the base grant migration.
+Apply the selected scripts below after the base grant migration.
 Each is a separate transaction. Use the same bootstrap connection and
 stop on any failure. The Queue Position API uses the Router's existing
 identity, voice position and deferral migrations. Its connection starts
@@ -101,6 +107,7 @@ read-only, though the shared routing login still has write privileges.
 | `schedule` | [Schedules.sql](Schedules.sql) | Versioned calendars and owner references. Use the stored time zone for DST. Retire only after all required references have been removed. |
 | `worker-pool` | [WorkerPool.sql](WorkerPool.sql) | Completion jobs, claims, attempt results, local receipts and manual retry audit. Starting the process selects existing completion events too. |
 | `media-library` | [MediaLibrary.sql](MediaLibrary.sql) | Immutable prompt bytes with a digest, version and slot assignments. Clear active assignments before removal. |
+| `report-exports` | [ReportExports.sql](ReportExports.sql) after [reporting grants](../../internal/operations/history_grants.sql) | Session-bound, one-use snapshots and content-free issue and claim audit. |
 
 Provision independent passwords for new login roles through the site's
 secret manager. Use the same direct PostgreSQL host
@@ -119,6 +126,7 @@ Keep credentials out of commands, manifests, logs and source control.
 | `admin-history` | `core-history-db` / `dsn` | `v2_core_history` |
 | `live-supervision` | `platform-operations-db` / `supervisor` | `v2_ops_supervisor` |
 | `reporting` | `platform-operations-db` / `reporting` | `v2_ops_reporting` |
+| `report-exports` | `core-report-exports-db` / `dsn` | `v2_report_export` |
 | `interaction-log` | `core-interaction-log-db` / `dsn` | `v2_interaction_log` |
 | `queue-position` | `platform-tenant-db` / `routing` | `v2_routing` |
 | `schedule` | `core-schedule-db` / `dsn` | `v2_schedule` |
@@ -141,8 +149,44 @@ incompatible names from the selection. Launching Task Initiator starts the
 receipt recovery loop for **all active tenants**, even before cutover.
 Allow overlap with the existing relay during a controlled handoff only.
 Account for up to two session and three domain connections per replica,
-including surge and draining pods. Ten single replicas can add 50
-connections at steady state. Each replica admits 16 concurrent API requests.
+including surge and draining pods. With the ten single replicas and both
+export replicas, allow up to 60 additional steady-state connections.
+Each replica admits 16 concurrent API requests.
+
+## Report exports
+
+Upgrade the tenant gateway, portal and selected profiles together. Apply
+the reporting grants as schema owner before installing the export role.
+Allow time for the two review date indexes to build during the upgrade.
+Enable `report-exports` independently of `reporting`. Both export routes
+move together. The Reporting workspace uses civil dates including UTC.
+The end date is exclusive. The preview and callback reads check the displayed
+account against the current session. The CSV captures fresh data for the
+applied filters and shows its own snapshot time.
+
+The legacy POST to `/api/reporting/exports` takes `from`, `to` and `zone`.
+Adding `"daily":true` appends Local date and Abandoned columns and one
+Day row per date, including empty dates. The workspace also sends
+`tenantId` and `userId` as assertions. A 201 response contains an opaque
+`id` for one GET at `/api/reporting/exports/{id}`. Never log that path,
+request parameters, cookies or CSV bytes. Disable intermediary retries,
+prefetch and caching. After ambiguous delivery, check downloads first.
+
+Limits are 200 queues, 256 KiB, one pending file per session, eight per tenant
+and 64 across replicas. A new file replaces the previous one for that session.
+Expiry is the earlier of one minute and session expiry. Each replica sweeps
+expired rows on startup and every 15 seconds. Verify 404 on replay, 429 at
+capacity, immediate revocation, restart between requests and cleanup after
+idle periods. Keep this state on the primary. Exclude table data for
+`v2_exports.slots` and `v2_exports.snapshots` from all logical backups and
+clones. Retain schema and `v2_exports.audit`. Audit rows remain until tenant
+purge. Qualify audit retention and storage capacity before activation.
+
+For rollback, withdraw the profile from the tenant selection and drain old
+gateways. Keep the private workers running for at least 75 seconds after
+the last issue. Confirm the expiry sweep emptied both temporary tables
+before scaling down. Reissue pending exports after switching stores.
+Embedded downloads remain local to the issuing tenant process.
 
 ## Admin and Agent verification
 
@@ -171,7 +215,8 @@ before using Retry. Avoid a second request while the outcome is unknown.
 
 For tenant removal, suspend intake, drain workers and fence restoration first.
 The authorized lifecycle operator must include `v2_interaction_log.purge`,
-`v2_schedule.purge`, `v2_worker.purge_tenant` and `v2_media_library.purge`
+`v2_schedule.purge`, `v2_worker.purge_tenant`, `v2_exports.purge_tenant`
+and `v2_media_library.purge`
 for the installed profiles. Use a transaction per owner with
 `SELECT set_config('app.current_tenant',$1,true)` and the same tenant UUID for
 the purge argument. Remove owner references under the applicable lifecycle
@@ -188,7 +233,7 @@ Run from the repository root. Set `$image` to the approved full reference
 Choose the complete desired subset. No spaces or trailing comma.
 
 ```powershell
-$profiles = 'task-initiator,agent-presence,admin-history,live-supervision,reporting,interaction-log,queue-position,schedule,worker-pool,media-library'
+$profiles = 'task-initiator,agent-presence,admin-history,live-supervision,reporting,interaction-log,queue-position,schedule,worker-pool,media-library,report-exports'
 $renderer = '.\deploy\local\CoreServices.cjs'
 node --test --test-isolation=none deploy/local/CoreServices.test.cjs
 if ($LASTEXITCODE) { throw 'Core deployment checks failed' }

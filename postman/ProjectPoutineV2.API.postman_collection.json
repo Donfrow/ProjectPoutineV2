@@ -1,0 +1,3602 @@
+{
+  "info": {
+    "name": "Project Poutine V2 | API reference",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Read-only request and response examples grouped by purpose. Execution is disabled. For the chained disposable test use the task distribution collection."
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "pm.execution.skipRequest();"
+        ]
+      }
+    }
+  ],
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "https://tenant.example.invalid"
+    }
+  ],
+  "item": [
+    {
+      "name": "Sign-in and sessions",
+      "description": "Connexion et sessions",
+      "item": [
+        {
+          "name": "Sign in to a tenant",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/login",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "description": "Se connecter à un locataire\n\nUse dedicated test credentials. Retain the secure session cookie and use the same origin on writes.\n\n**Français (Canada)** — Utilisez un compte d’essai. Conservez le témoin de session sécurisé et la même origine pour les modifications.\n\n**Access** — Public",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"tenant\": \"example\",\n  \"email\": \"admin@example.invalid\",\n  \"password\": \"{{password}}\"\n}"
+            }
+          },
+          "response": [
+            {
+              "name": "200 · The current tenant, role and user.",
+              "code": 200,
+              "status": "OK",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"userId\": \"33333333-3333-4333-8333-333333333333\",\n  \"email\": \"admin@example.invalid\",\n  \"displayName\": \"Sample Admin\",\n  \"role\": \"admin\",\n  \"tenantId\": \"22222222-2222-4222-8222-222222222222\",\n  \"tenantSlug\": \"example\",\n  \"tenantName\": \"Example\"\n}"
+            },
+            {
+              "name": "400 · Correct malformed JSON, fields or query parameters.",
+              "code": 400,
+              "status": "Bad Request",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"request is not valid JSON for this action\"\n}"
+            },
+            {
+              "name": "401 · Sign in again. The credentials or session are invalid.",
+              "code": 401,
+              "status": "Unauthorized",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"Sign in again.\"\n}"
+            },
+            {
+              "name": "403 · Check the role, owner, host and Origin before retrying.",
+              "code": 403,
+              "status": "Forbidden",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"access denied\"\n}"
+            },
+            {
+              "name": "413 · Reduce the request size.",
+              "code": 413,
+              "status": "Payload Too Large",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"request is too large\"\n}"
+            },
+            {
+              "name": "415 · Send Content-Type application/json.",
+              "code": 415,
+              "status": "Unsupported Media Type",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"send an application/json request\"\n}"
+            },
+            {
+              "name": "429 · Respect Retry-After when present. Reuse the same request identity.",
+              "code": 429,
+              "status": "Too Many Requests",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"too many requests\"\n}"
+            },
+            {
+              "name": "503 · Service unavailable. Verify state before retrying a write.",
+              "code": 503,
+              "status": "Service Unavailable",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"request could not be completed. Try again\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Identify the signed-in user",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/session",
+            "header": [],
+            "description": "Identifier la personne connectée\n\nRead the effective tenant and role before using a workspace.\n\n**Français (Canada)** — Vérifiez le locataire et le rôle avant d’ouvrir un espace de travail.\n\n**Access** — Signed-in user"
+          },
+          "response": [
+            {
+              "name": "200 · The current tenant, role and user.",
+              "code": 200,
+              "status": "OK",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"userId\": \"33333333-3333-4333-8333-333333333333\",\n  \"email\": \"admin@example.invalid\",\n  \"displayName\": \"Sample Admin\",\n  \"role\": \"admin\",\n  \"tenantId\": \"22222222-2222-4222-8222-222222222222\",\n  \"tenantSlug\": \"example\",\n  \"tenantName\": \"Example\"\n}"
+            },
+            {
+              "name": "401 · Sign in again. The credentials or session are invalid.",
+              "code": 401,
+              "status": "Unauthorized",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"Sign in again.\"\n}"
+            },
+            {
+              "name": "403 · Check the role, owner, host and Origin before retrying.",
+              "code": 403,
+              "status": "Forbidden",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"access denied\"\n}"
+            },
+            {
+              "name": "503 · Service unavailable. Verify state before retrying a write.",
+              "code": 503,
+              "status": "Service Unavailable",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"request could not be completed. Try again\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "End the session",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/logout",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "description": "Fermer la session\n\nInvalidate the current session and clear its cookie.\n\n**Français (Canada)** — Invalidez la session en cours et effacez son témoin.\n\n**Access** — Signed-in user",
+            "body": {
+              "mode": "raw",
+              "raw": "{}"
+            }
+          },
+          "response": [
+            {
+              "name": "200 · Session ended.",
+              "code": 200,
+              "status": "OK",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"status\": \"signed_out\"\n}"
+            },
+            {
+              "name": "400 · Correct malformed JSON, fields or query parameters.",
+              "code": 400,
+              "status": "Bad Request",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"request is not valid JSON for this action\"\n}"
+            },
+            {
+              "name": "401 · Sign in again. The credentials or session are invalid.",
+              "code": 401,
+              "status": "Unauthorized",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"Sign in again.\"\n}"
+            },
+            {
+              "name": "403 · Check the role, owner, host and Origin before retrying.",
+              "code": 403,
+              "status": "Forbidden",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"access denied\"\n}"
+            },
+            {
+              "name": "413 · Reduce the request size.",
+              "code": 413,
+              "status": "Payload Too Large",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"request is too large\"\n}"
+            },
+            {
+              "name": "415 · Send Content-Type application/json.",
+              "code": 415,
+              "status": "Unsupported Media Type",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"send an application/json request\"\n}"
+            },
+            {
+              "name": "503 · Service unavailable. Verify state before retrying a write.",
+              "code": 503,
+              "status": "Service Unavailable",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"request could not be completed. Try again\"\n}"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Queues and membership",
+      "description": "Files et affectations",
+      "item": [
+        {
+          "name": "Find queues and agents",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/admin",
+            "header": [],
+            "description": "Trouver les files et les agents\n\nOmit agentIds for the routing snapshot. Supply 1 to 100 comma-separated agent IDs for directory results only.\n\n**Français (Canada)** — Omettez agentIds pour consulter le routage. Fournissez de 1 à 100 identifiants séparés par des virgules pour limiter la recherche au répertoire.\n\n**Access** — Tenant Admin\n\nquery · agentIds — Comma-separated agent UUIDs."
+          },
+          "response": [
+            {
+              "name": "200 · Directory or full routing snapshot.",
+              "code": 200,
+              "status": "OK",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"agents\": [],\n  \"queues\": [\n    {\n      \"id\": \"22222222-2222-4222-8222-222222222222\",\n      \"name\": \"Sample queue\"\n    }\n  ],\n  \"waitingIntake\": 0\n}"
+            },
+            {
+              "name": "400 · Correct malformed JSON, fields or query parameters.",
+              "code": 400,
+              "status": "Bad Request",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"request is not valid JSON for this action\"\n}"
+            },
+            {
+              "name": "401 · Sign in again. The credentials or session are invalid.",
+              "code": 401,
+              "status": "Unauthorized",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"Sign in again.\"\n}"
+            },
+            {
+              "name": "403 · Check the role, owner, host and Origin before retrying.",
+              "code": 403,
+              "status": "Forbidden",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"access denied\"\n}"
+            },
+            {
+              "name": "503 · Service unavailable. Verify state before retrying a write.",
+              "code": 503,
+              "status": "Service Unavailable",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"request could not be completed. Try again\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Create a queue",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/admin/queues",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "description": "Créer une file\n\nUse a unique trimmed name of up to 100 bytes. Save the returned ID for assignments.\n\n**Français (Canada)** — Choisissez un nom unique de 100 octets au maximum. Conservez l’identifiant pour les affectations.\n\n**Access** — Tenant Admin",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Sample queue\"\n}"
+            }
+          },
+          "response": [
+            {
+              "name": "201 · Queue created.",
+              "code": 201,
+              "status": "Created",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"id\": \"22222222-2222-4222-8222-222222222222\",\n  \"name\": \"Sample queue\"\n}"
+            },
+            {
+              "name": "400 · Correct malformed JSON, fields or query parameters.",
+              "code": 400,
+              "status": "Bad Request",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"request is not valid JSON for this action\"\n}"
+            },
+            {
+              "name": "401 · Sign in again. The credentials or session are invalid.",
+              "code": 401,
+              "status": "Unauthorized",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"Sign in again.\"\n}"
+            },
+            {
+              "name": "403 · Check the role, owner, host and Origin before retrying.",
+              "code": 403,
+              "status": "Forbidden",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"access denied\"\n}"
+            },
+            {
+              "name": "409 · Refresh the revision or reconcile the previous request before retrying.",
+              "code": 409,
+              "status": "Conflict",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"the request conflicts with current work. Refresh and try again\"\n}"
+            },
+            {
+              "name": "413 · Reduce the request size.",
+              "code": 413,
+              "status": "Payload Too Large",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"request is too large\"\n}"
+            },
+            {
+              "name": "415 · Send Content-Type application/json.",
+              "code": 415,
+              "status": "Unsupported Media Type",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"send an application/json request\"\n}"
+            },
+            {
+              "name": "422 · Correct invalid values or graph issues before resubmission.",
+              "code": 422,
+              "status": "Unprocessable Entity",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"invalid input\"\n}"
+            },
+            {
+              "name": "503 · Service unavailable. Verify state before retrying a write.",
+              "code": 503,
+              "status": "Service Unavailable",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"request could not be completed. Try again\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Assign an agent to a queue",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/admin/members",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "description": "Affecter un agent à une file\n\nUse an active agent and a queue from the same tenant.\n\n**Français (Canada)** — Utilisez un agent actif et une file du même locataire.\n\n**Access** — Tenant Admin",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"queueId\": \"22222222-2222-4222-8222-222222222222\",\n  \"agentId\": \"33333333-3333-4333-8333-333333333333\"\n}"
+            }
+          },
+          "response": [
+            {
+              "name": "200 · Membership assigned.",
+              "code": 200,
+              "status": "OK",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"status\": \"assigned\"\n}"
+            },
+            {
+              "name": "400 · Correct malformed JSON, fields or query parameters.",
+              "code": 400,
+              "status": "Bad Request",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"request is not valid JSON for this action\"\n}"
+            },
+            {
+              "name": "401 · Sign in again. The credentials or session are invalid.",
+              "code": 401,
+              "status": "Unauthorized",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"Sign in again.\"\n}"
+            },
+            {
+              "name": "403 · Check the role, owner, host and Origin before retrying.",
+              "code": 403,
+              "status": "Forbidden",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"access denied\"\n}"
+            },
+            {
+              "name": "404 · Refresh the identifiers in the current tenant.",
+              "code": 404,
+              "status": "Not Found",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"this work item or resource is unavailable\"\n}"
+            },
+            {
+              "name": "409 · Refresh the revision or reconcile the previous request before retrying.",
+              "code": 409,
+              "status": "Conflict",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"the request conflicts with current work. Refresh and try again\"\n}"
+            },
+            {
+              "name": "413 · Reduce the request size.",
+              "code": 413,
+              "status": "Payload Too Large",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"request is too large\"\n}"
+            },
+            {
+              "name": "415 · Send Content-Type application/json.",
+              "code": 415,
+              "status": "Unsupported Media Type",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"send an application/json request\"\n}"
+            },
+            {
+              "name": "503 · Service unavailable. Verify state before retrying a write.",
+              "code": 503,
+              "status": "Service Unavailable",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"request could not be completed. Try again\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Inspect priority and capacity",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/admin/priority/{{id}}",
+            "header": [],
+            "description": "Consulter la priorité et la capacité\n\nRead queue and member revisions before editing capacity.\n\n**Français (Canada)** — Lisez les révisions de la file et du membre avant de modifier la capacité.\n\n**Access** — Tenant Admin with routing access\n\npath · id — Queue ID."
+          },
+          "response": [
+            {
+              "name": "200 · Current queue policy, member settings and offer ages.",
+              "code": 200,
+              "status": "OK",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"revision\": 1,\n  \"requiredSkill\": \"\",\n  \"overflowSeconds\": 0,\n  \"members\": [],\n  \"offeredSeconds\": {}\n}"
+            },
+            {
+              "name": "401 · Sign in again. The credentials or session are invalid.",
+              "code": 401,
+              "status": "Unauthorized",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"Sign in again.\"\n}"
+            },
+            {
+              "name": "403 · Check the role, owner, host and Origin before retrying.",
+              "code": 403,
+              "status": "Forbidden",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"access denied\"\n}"
+            },
+            {
+              "name": "404 · Refresh the identifiers in the current tenant.",
+              "code": 404,
+              "status": "Not Found",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"this work item or resource is unavailable\"\n}"
+            },
+            {
+              "name": "503 · Service unavailable. Verify state before retrying a write.",
+              "code": 503,
+              "status": "Service Unavailable",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"request could not be completed. Try again\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Update routing policy",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/admin/priority/{{id}}",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "description": "Modifier les règles de routage\n\nSend the current revision. For a capacity change include the member, capacityRevision and all six channel limits. Refresh after a conflict.\n\n**Français (Canada)** — Fournissez la révision actuelle. Pour modifier la capacité, indiquez le membre, capacityRevision et les six limites de canal. Actualisez les données après un conflit.\n\n**Access** — Tenant Admin with routing access\n\npath · id — Queue ID.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"revision\": 1,\n  \"requiredSkill\": \"\",\n  \"overflowSeconds\": 0\n}"
+            }
+          },
+          "response": [
+            {
+              "name": "200 · Current queue policy, member settings and offer ages.",
+              "code": 200,
+              "status": "OK",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"revision\": 1,\n  \"requiredSkill\": \"\",\n  \"overflowSeconds\": 0,\n  \"members\": [],\n  \"offeredSeconds\": {}\n}"
+            },
+            {
+              "name": "400 · Correct malformed JSON, fields or query parameters.",
+              "code": 400,
+              "status": "Bad Request",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"request is not valid JSON for this action\"\n}"
+            },
+            {
+              "name": "401 · Sign in again. The credentials or session are invalid.",
+              "code": 401,
+              "status": "Unauthorized",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"Sign in again.\"\n}"
+            },
+            {
+              "name": "403 · Check the role, owner, host and Origin before retrying.",
+              "code": 403,
+              "status": "Forbidden",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"access denied\"\n}"
+            },
+            {
+              "name": "404 · Refresh the identifiers in the current tenant.",
+              "code": 404,
+              "status": "Not Found",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"this work item or resource is unavailable\"\n}"
+            },
+            {
+              "name": "409 · Refresh the revision or reconcile the previous request before retrying.",
+              "code": 409,
+              "status": "Conflict",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"the request conflicts with current work. Refresh and try again\"\n}"
+            },
+            {
+              "name": "413 · Reduce the request size.",
+              "code": 413,
+              "status": "Payload Too Large",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"request is too large\"\n}"
+            },
+            {
+              "name": "415 · Send Content-Type application/json.",
+              "code": 415,
+              "status": "Unsupported Media Type",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"send an application/json request\"\n}"
+            },
+            {
+              "name": "422 · Correct invalid values or graph issues before resubmission.",
+              "code": 422,
+              "status": "Unprocessable Entity",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"invalid input\"\n}"
+            },
+            {
+              "name": "503 · Service unavailable. Verify state before retrying a write.",
+              "code": 503,
+              "status": "Service Unavailable",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"request could not be completed. Try again\"\n}"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Interaction intake",
+      "description": "Réception des interactions",
+      "item": [
+        {
+          "name": "Submit a synthetic interaction",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/admin/interactions",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "description": "Soumettre une interaction fictive\n\nRetry identical content with the same externalId. Changed content conflicts. Use up to 120 bytes for the external ID and 200 for the subject.\n\n**Français (Canada)** — Réessayez avec le même contenu et le même externalId. Un changement de contenu crée un conflit. Limites de 120 octets pour l’identifiant et de 200 pour l’objet.\n\n**Access** — Tenant Admin",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"queueId\": \"22222222-2222-4222-8222-222222222222\",\n  \"externalId\": \"example-42\",\n  \"subject\": \"Example\"\n}"
+            }
+          },
+          "response": [
+            {
+              "name": "201 · Admitted to routing. Retain the receipt and event IDs.",
+              "code": 201,
+              "status": "Created",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"id\": \"33333333-3333-4333-8333-333333333333\",\n  \"queueId\": \"22222222-2222-4222-8222-222222222222\",\n  \"subject\": \"Example\",\n  \"state\": \"pending\",\n  \"revision\": 1,\n  \"offerExpiresAt\": null,\n  \"eventId\": \"44444444-4444-4444-8444-444444444444\",\n  \"receivedAt\": \"2026-12-07T15:00:00Z\"\n}"
+            },
+            {
+              "name": "202 · Stored for admission. Poll the receipt path with this ID.",
+              "code": 202,
+              "status": "Accepted",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"id\": \"33333333-3333-4333-8333-333333333333\",\n  \"queueId\": \"22222222-2222-4222-8222-222222222222\",\n  \"subject\": \"Example\",\n  \"state\": \"received\",\n  \"revision\": 0,\n  \"offerExpiresAt\": null,\n  \"eventId\": \"44444444-4444-4444-8444-444444444444\",\n  \"receivedAt\": \"2026-12-07T15:00:00Z\"\n}"
+            },
+            {
+              "name": "400 · Correct malformed JSON, fields or query parameters.",
+              "code": 400,
+              "status": "Bad Request",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"request is not valid JSON for this action\"\n}"
+            },
+            {
+              "name": "401 · Sign in again. The credentials or session are invalid.",
+              "code": 401,
+              "status": "Unauthorized",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"Sign in again.\"\n}"
+            },
+            {
+              "name": "403 · Check the role, owner, host and Origin before retrying.",
+              "code": 403,
+              "status": "Forbidden",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"access denied\"\n}"
+            },
+            {
+              "name": "404 · Refresh the identifiers in the current tenant.",
+              "code": 404,
+              "status": "Not Found",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"this work item or resource is unavailable\"\n}"
+            },
+            {
+              "name": "409 · Refresh the revision or reconcile the previous request before retrying.",
+              "code": 409,
+              "status": "Conflict",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"the request conflicts with current work. Refresh and try again\"\n}"
+            },
+            {
+              "name": "413 · Reduce the request size.",
+              "code": 413,
+              "status": "Payload Too Large",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"request is too large\"\n}"
+            },
+            {
+              "name": "415 · Send Content-Type application/json.",
+              "code": 415,
+              "status": "Unsupported Media Type",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"send an application/json request\"\n}"
+            },
+            {
+              "name": "422 · Correct invalid values or graph issues before resubmission.",
+              "code": 422,
+              "status": "Unprocessable Entity",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"invalid input\"\n}"
+            },
+            {
+              "name": "429 · Respect Retry-After when present. Reuse the same request identity.",
+              "code": 429,
+              "status": "Too Many Requests",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"too many requests\"\n}"
+            },
+            {
+              "name": "503 · Service unavailable. Verify state before retrying a write.",
+              "code": 503,
+              "status": "Service Unavailable",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"request could not be completed. Try again\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Check routing admission",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/admin/intake/{{id}}",
+            "header": [],
+            "description": "Vérifier l’admission au routage\n\nPoll the receipt until the state leaves received. Do not submit a second task.\n\n**Français (Canada)** — Consultez le reçu jusqu’à ce que l’état change. Ne soumettez pas une deuxième tâche.\n\n**Access** — Tenant Admin\n\npath · id — Interaction ID."
+          },
+          "response": [
+            {
+              "name": "200 · Current receipt state.",
+              "code": 200,
+              "status": "OK",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"id\": \"33333333-3333-4333-8333-333333333333\",\n  \"queueId\": \"22222222-2222-4222-8222-222222222222\",\n  \"subject\": \"Example\",\n  \"state\": \"pending\",\n  \"revision\": 1,\n  \"offerExpiresAt\": null,\n  \"eventId\": \"44444444-4444-4444-8444-444444444444\",\n  \"receivedAt\": \"2026-12-07T15:00:00Z\"\n}"
+            },
+            {
+              "name": "401 · Sign in again. The credentials or session are invalid.",
+              "code": 401,
+              "status": "Unauthorized",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"Sign in again.\"\n}"
+            },
+            {
+              "name": "403 · Check the role, owner, host and Origin before retrying.",
+              "code": 403,
+              "status": "Forbidden",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"access denied\"\n}"
+            },
+            {
+              "name": "404 · Refresh the identifiers in the current tenant.",
+              "code": 404,
+              "status": "Not Found",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"this work item or resource is unavailable\"\n}"
+            },
+            {
+              "name": "503 · Service unavailable. Verify state before retrying a write.",
+              "code": 503,
+              "status": "Service Unavailable",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"request could not be completed. Try again\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Inspect recent routing events",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/admin/history",
+            "header": [],
+            "description": "Consulter les événements de routage récents\n\nRead up to 50 recent events. History can lag admission.\n\n**Français (Canada)** — Consultez les 50 derniers événements. L’historique peut être en retard sur l’admission.\n\n**Access** — Tenant Admin"
+          },
+          "response": [
+            {
+              "name": "200 · Recent tenant events.",
+              "code": 200,
+              "status": "OK",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"events\": []\n}"
+            },
+            {
+              "name": "401 · Sign in again. The credentials or session are invalid.",
+              "code": 401,
+              "status": "Unauthorized",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"Sign in again.\"\n}"
+            },
+            {
+              "name": "403 · Check the role, owner, host and Origin before retrying.",
+              "code": 403,
+              "status": "Forbidden",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"access denied\"\n}"
+            },
+            {
+              "name": "503 · Service unavailable. Verify state before retrying a write.",
+              "code": 503,
+              "status": "Service Unavailable",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"request could not be completed. Try again\"\n}"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Agent availability",
+      "description": "Disponibilité des agents",
+      "item": [
+        {
+          "name": "Set availability",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/agent/availability",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "description": "Modifier la disponibilité\n\nRequest or release a presence lease for this session. Another session may already own the lease.\n\n**Français (Canada)** — Demandez ou libérez le bail de présence de cette session. Une autre session peut déjà le détenir.\n\n**Access** — Agent",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"available\": true\n}"
+            }
+          },
+          "response": [
+            {
+              "name": "200 · Updated agent state. Use the returned work revision on the next action.",
+              "code": 200,
+              "status": "OK",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"available\": true,\n  \"work\": null,\n  \"presence\": {\n    \"generation\": \"22222222-2222-4222-8222-222222222222\",\n    \"expiresAt\": \"2026-12-07T15:00:00Z\"\n  }\n}"
+            },
+            {
+              "name": "400 · Correct malformed JSON, fields or query parameters.",
+              "code": 400,
+              "status": "Bad Request",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"request is not valid JSON for this action\"\n}"
+            },
+            {
+              "name": "401 · Sign in again. The credentials or session are invalid.",
+              "code": 401,
+              "status": "Unauthorized",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"Sign in again.\"\n}"
+            },
+            {
+              "name": "403 · Check the role, owner, host and Origin before retrying.",
+              "code": 403,
+              "status": "Forbidden",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"access denied\"\n}"
+            },
+            {
+              "name": "404 · Refresh the identifiers in the current tenant.",
+              "code": 404,
+              "status": "Not Found",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"this work item or resource is unavailable\"\n}"
+            },
+            {
+              "name": "409 · Refresh the revision or reconcile the previous request before retrying.",
+              "code": 409,
+              "status": "Conflict",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"the request conflicts with current work. Refresh and try again\"\n}"
+            },
+            {
+              "name": "413 · Reduce the request size.",
+              "code": 413,
+              "status": "Payload Too Large",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"request is too large\"\n}"
+            },
+            {
+              "name": "415 · Send Content-Type application/json.",
+              "code": 415,
+              "status": "Unsupported Media Type",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"send an application/json request\"\n}"
+            },
+            {
+              "name": "422 · Correct invalid values or graph issues before resubmission.",
+              "code": 422,
+              "status": "Unprocessable Entity",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"invalid input\"\n}"
+            },
+            {
+              "name": "503 · Service unavailable. Verify state before retrying a write.",
+              "code": 503,
+              "status": "Service Unavailable",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"request could not be completed. Try again\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Renew the presence lease",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/agent/presence",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "description": "Renouveler le bail de présence\n\nRenew every five seconds with the current generation. A stale lease requires a fresh availability request.\n\n**Français (Canada)** — Renouvelez toutes les cinq secondes avec la génération actuelle. Si le bail a expiré, demandez de nouveau la disponibilité.\n\n**Access** — Agent",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"generation\": \"22222222-2222-4222-8222-222222222222\"\n}"
+            }
+          },
+          "response": [
+            {
+              "name": "200 · Renewed generation and expiration.",
+              "code": 200,
+              "status": "OK",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"generation\": \"22222222-2222-4222-8222-222222222222\",\n  \"expiresAt\": \"2026-12-07T15:00:00Z\"\n}"
+            },
+            {
+              "name": "400 · Correct malformed JSON, fields or query parameters.",
+              "code": 400,
+              "status": "Bad Request",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"request is not valid JSON for this action\"\n}"
+            },
+            {
+              "name": "401 · Sign in again. The credentials or session are invalid.",
+              "code": 401,
+              "status": "Unauthorized",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"Sign in again.\"\n}"
+            },
+            {
+              "name": "403 · Check the role, owner, host and Origin before retrying.",
+              "code": 403,
+              "status": "Forbidden",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"access denied\"\n}"
+            },
+            {
+              "name": "404 · Refresh the identifiers in the current tenant.",
+              "code": 404,
+              "status": "Not Found",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"this work item or resource is unavailable\"\n}"
+            },
+            {
+              "name": "409 · Refresh the revision or reconcile the previous request before retrying.",
+              "code": 409,
+              "status": "Conflict",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"the request conflicts with current work. Refresh and try again\"\n}"
+            },
+            {
+              "name": "413 · Reduce the request size.",
+              "code": 413,
+              "status": "Payload Too Large",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"request is too large\"\n}"
+            },
+            {
+              "name": "415 · Send Content-Type application/json.",
+              "code": 415,
+              "status": "Unsupported Media Type",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"send an application/json request\"\n}"
+            },
+            {
+              "name": "422 · Correct invalid values or graph issues before resubmission.",
+              "code": 422,
+              "status": "Unprocessable Entity",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"invalid input\"\n}"
+            },
+            {
+              "name": "503 · Service unavailable. Verify state before retrying a write.",
+              "code": 503,
+              "status": "Service Unavailable",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"request could not be completed. Try again\"\n}"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Offer handling",
+      "description": "Traitement des offres",
+      "item": [
+        {
+          "name": "Check assigned work",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/agent",
+            "header": [],
+            "description": "Consulter les tâches attribuées\n\nRead current assignments and offer deadlines. Reading does not renew presence.\n\n**Français (Canada)** — Consultez les tâches attribuées et les échéances. La consultation ne renouvelle pas la présence.\n\n**Access** — Agent\n\nquery · voiceId — Optional voice interaction ID to check for withdrawal."
+          },
+          "response": [
+            {
+              "name": "200 · Updated agent state. Use the returned work revision on the next action.",
+              "code": 200,
+              "status": "OK",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"available\": true,\n  \"work\": null,\n  \"presence\": {\n    \"generation\": \"22222222-2222-4222-8222-222222222222\",\n    \"expiresAt\": \"2026-12-07T15:00:00Z\"\n  }\n}"
+            },
+            {
+              "name": "401 · Sign in again. The credentials or session are invalid.",
+              "code": 401,
+              "status": "Unauthorized",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"Sign in again.\"\n}"
+            },
+            {
+              "name": "403 · Check the role, owner, host and Origin before retrying.",
+              "code": 403,
+              "status": "Forbidden",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"access denied\"\n}"
+            },
+            {
+              "name": "404 · Refresh the identifiers in the current tenant.",
+              "code": 404,
+              "status": "Not Found",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"this work item or resource is unavailable\"\n}"
+            },
+            {
+              "name": "409 · Refresh the revision or reconcile the previous request before retrying.",
+              "code": 409,
+              "status": "Conflict",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"the request conflicts with current work. Refresh and try again\"\n}"
+            },
+            {
+              "name": "422 · Correct invalid values or graph issues before resubmission.",
+              "code": 422,
+              "status": "Unprocessable Entity",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"invalid input\"\n}"
+            },
+            {
+              "name": "503 · Service unavailable. Verify state before retrying a write.",
+              "code": 503,
+              "status": "Service Unavailable",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"request could not be completed. Try again\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Request the next offer",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/agent/next",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "description": "Demander la prochaine offre\n\nRequest work while available. Check work for an existing or new offer.\n\n**Français (Canada)** — Demandez une tâche lorsque vous êtes disponible. Consultez le champ work pour voir l’offre.\n\n**Access** — Agent",
+            "body": {
+              "mode": "raw",
+              "raw": "{}"
+            }
+          },
+          "response": [
+            {
+              "name": "200 · Updated agent state. Use the returned work revision on the next action.",
+              "code": 200,
+              "status": "OK",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"available\": true,\n  \"work\": {\n    \"id\": \"33333333-3333-4333-8333-333333333333\",\n    \"queueId\": \"22222222-2222-4222-8222-222222222222\",\n    \"subject\": \"Example\",\n    \"state\": \"offered\",\n    \"revision\": 1,\n    \"offerExpiresAt\": \"2026-12-07T15:00:00Z\"\n  },\n  \"presence\": {\n    \"generation\": \"22222222-2222-4222-8222-222222222222\",\n    \"expiresAt\": \"2026-12-07T15:00:00Z\"\n  }\n}"
+            },
+            {
+              "name": "400 · Correct malformed JSON, fields or query parameters.",
+              "code": 400,
+              "status": "Bad Request",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"request is not valid JSON for this action\"\n}"
+            },
+            {
+              "name": "401 · Sign in again. The credentials or session are invalid.",
+              "code": 401,
+              "status": "Unauthorized",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"Sign in again.\"\n}"
+            },
+            {
+              "name": "403 · Check the role, owner, host and Origin before retrying.",
+              "code": 403,
+              "status": "Forbidden",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"access denied\"\n}"
+            },
+            {
+              "name": "404 · Refresh the identifiers in the current tenant.",
+              "code": 404,
+              "status": "Not Found",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"this work item or resource is unavailable\"\n}"
+            },
+            {
+              "name": "409 · Refresh the revision or reconcile the previous request before retrying.",
+              "code": 409,
+              "status": "Conflict",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"the request conflicts with current work. Refresh and try again\"\n}"
+            },
+            {
+              "name": "413 · Reduce the request size.",
+              "code": 413,
+              "status": "Payload Too Large",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"request is too large\"\n}"
+            },
+            {
+              "name": "415 · Send Content-Type application/json.",
+              "code": 415,
+              "status": "Unsupported Media Type",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"send an application/json request\"\n}"
+            },
+            {
+              "name": "422 · Correct invalid values or graph issues before resubmission.",
+              "code": 422,
+              "status": "Unprocessable Entity",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"invalid input\"\n}"
+            },
+            {
+              "name": "503 · Service unavailable. Verify state before retrying a write.",
+              "code": 503,
+              "status": "Service Unavailable",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"request could not be completed. Try again\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Accept the current offer",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/agent/accept",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "description": "Accepter l’offre en cours\n\nRequires offered and the current work revision. Refresh on conflict.\n\n**Français (Canada)** — État requis : offered. Utilisez la révision actuelle et actualisez les données en cas de conflit.\n\n**Access** — Agent",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": \"33333333-3333-4333-8333-333333333333\",\n  \"revision\": 2\n}"
+            }
+          },
+          "response": [
+            {
+              "name": "200 · Updated agent state. Use the returned work revision on the next action.",
+              "code": 200,
+              "status": "OK",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"available\": true,\n  \"work\": {\n    \"id\": \"33333333-3333-4333-8333-333333333333\",\n    \"queueId\": \"22222222-2222-4222-8222-222222222222\",\n    \"subject\": \"Example\",\n    \"state\": \"active\",\n    \"revision\": 3,\n    \"offerExpiresAt\": null\n  },\n  \"presence\": {\n    \"generation\": \"22222222-2222-4222-8222-222222222222\",\n    \"expiresAt\": \"2026-12-07T15:00:00Z\"\n  }\n}"
+            },
+            {
+              "name": "400 · Correct malformed JSON, fields or query parameters.",
+              "code": 400,
+              "status": "Bad Request",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"request is not valid JSON for this action\"\n}"
+            },
+            {
+              "name": "401 · Sign in again. The credentials or session are invalid.",
+              "code": 401,
+              "status": "Unauthorized",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"Sign in again.\"\n}"
+            },
+            {
+              "name": "403 · Check the role, owner, host and Origin before retrying.",
+              "code": 403,
+              "status": "Forbidden",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"access denied\"\n}"
+            },
+            {
+              "name": "404 · Refresh the identifiers in the current tenant.",
+              "code": 404,
+              "status": "Not Found",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"this work item or resource is unavailable\"\n}"
+            },
+            {
+              "name": "409 · Refresh the revision or reconcile the previous request before retrying.",
+              "code": 409,
+              "status": "Conflict",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"the request conflicts with current work. Refresh and try again\"\n}"
+            },
+            {
+              "name": "413 · Reduce the request size.",
+              "code": 413,
+              "status": "Payload Too Large",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"request is too large\"\n}"
+            },
+            {
+              "name": "415 · Send Content-Type application/json.",
+              "code": 415,
+              "status": "Unsupported Media Type",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"send an application/json request\"\n}"
+            },
+            {
+              "name": "422 · Correct invalid values or graph issues before resubmission.",
+              "code": 422,
+              "status": "Unprocessable Entity",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"invalid input\"\n}"
+            },
+            {
+              "name": "503 · Service unavailable. Verify state before retrying a write.",
+              "code": 503,
+              "status": "Service Unavailable",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"request could not be completed. Try again\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Decline and become unavailable",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/agent/decline",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "description": "Refuser et devenir indisponible\n\nRequires offered and the current work revision. Refresh on conflict.\n\n**Français (Canada)** — État requis : offered. Utilisez la révision actuelle et actualisez les données en cas de conflit.\n\n**Access** — Agent",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": \"33333333-3333-4333-8333-333333333333\",\n  \"revision\": 2\n}"
+            }
+          },
+          "response": [
+            {
+              "name": "200 · Updated agent state. Use the returned work revision on the next action.",
+              "code": 200,
+              "status": "OK",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"available\": false,\n  \"work\": null\n}"
+            },
+            {
+              "name": "400 · Correct malformed JSON, fields or query parameters.",
+              "code": 400,
+              "status": "Bad Request",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"request is not valid JSON for this action\"\n}"
+            },
+            {
+              "name": "401 · Sign in again. The credentials or session are invalid.",
+              "code": 401,
+              "status": "Unauthorized",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"Sign in again.\"\n}"
+            },
+            {
+              "name": "403 · Check the role, owner, host and Origin before retrying.",
+              "code": 403,
+              "status": "Forbidden",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"access denied\"\n}"
+            },
+            {
+              "name": "404 · Refresh the identifiers in the current tenant.",
+              "code": 404,
+              "status": "Not Found",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"this work item or resource is unavailable\"\n}"
+            },
+            {
+              "name": "409 · Refresh the revision or reconcile the previous request before retrying.",
+              "code": 409,
+              "status": "Conflict",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"the request conflicts with current work. Refresh and try again\"\n}"
+            },
+            {
+              "name": "413 · Reduce the request size.",
+              "code": 413,
+              "status": "Payload Too Large",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"request is too large\"\n}"
+            },
+            {
+              "name": "415 · Send Content-Type application/json.",
+              "code": 415,
+              "status": "Unsupported Media Type",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"send an application/json request\"\n}"
+            },
+            {
+              "name": "422 · Correct invalid values or graph issues before resubmission.",
+              "code": 422,
+              "status": "Unprocessable Entity",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"invalid input\"\n}"
+            },
+            {
+              "name": "503 · Service unavailable. Verify state before retrying a write.",
+              "code": 503,
+              "status": "Service Unavailable",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"request could not be completed. Try again\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Start wrap-up",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/agent/wrap",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "description": "Commencer le suivi\n\nRequires active and the current work revision. Refresh on conflict.\n\n**Français (Canada)** — État requis : active. Utilisez la révision actuelle et actualisez les données en cas de conflit.\n\n**Access** — Agent",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": \"33333333-3333-4333-8333-333333333333\",\n  \"revision\": 3\n}"
+            }
+          },
+          "response": [
+            {
+              "name": "200 · Updated agent state. Use the returned work revision on the next action.",
+              "code": 200,
+              "status": "OK",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"available\": true,\n  \"work\": {\n    \"id\": \"33333333-3333-4333-8333-333333333333\",\n    \"queueId\": \"22222222-2222-4222-8222-222222222222\",\n    \"subject\": \"Example\",\n    \"state\": \"wrap_up\",\n    \"revision\": 4,\n    \"offerExpiresAt\": null\n  },\n  \"presence\": {\n    \"generation\": \"22222222-2222-4222-8222-222222222222\",\n    \"expiresAt\": \"2026-12-07T15:00:00Z\"\n  }\n}"
+            },
+            {
+              "name": "400 · Correct malformed JSON, fields or query parameters.",
+              "code": 400,
+              "status": "Bad Request",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"request is not valid JSON for this action\"\n}"
+            },
+            {
+              "name": "401 · Sign in again. The credentials or session are invalid.",
+              "code": 401,
+              "status": "Unauthorized",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"Sign in again.\"\n}"
+            },
+            {
+              "name": "403 · Check the role, owner, host and Origin before retrying.",
+              "code": 403,
+              "status": "Forbidden",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"access denied\"\n}"
+            },
+            {
+              "name": "404 · Refresh the identifiers in the current tenant.",
+              "code": 404,
+              "status": "Not Found",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"this work item or resource is unavailable\"\n}"
+            },
+            {
+              "name": "409 · Refresh the revision or reconcile the previous request before retrying.",
+              "code": 409,
+              "status": "Conflict",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"the request conflicts with current work. Refresh and try again\"\n}"
+            },
+            {
+              "name": "413 · Reduce the request size.",
+              "code": 413,
+              "status": "Payload Too Large",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"request is too large\"\n}"
+            },
+            {
+              "name": "415 · Send Content-Type application/json.",
+              "code": 415,
+              "status": "Unsupported Media Type",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"send an application/json request\"\n}"
+            },
+            {
+              "name": "422 · Correct invalid values or graph issues before resubmission.",
+              "code": 422,
+              "status": "Unprocessable Entity",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"invalid input\"\n}"
+            },
+            {
+              "name": "503 · Service unavailable. Verify state before retrying a write.",
+              "code": 503,
+              "status": "Service Unavailable",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"request could not be completed. Try again\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Finish wrap-up",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/agent/complete",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "description": "Terminer le suivi\n\nRequires wrap_up and the current work revision. Refresh on conflict. Include a requestId for a disposition.\n\n**Français (Canada)** — État requis : wrap_up. Utilisez la révision actuelle et actualisez les données en cas de conflit. Ajoutez requestId pour un code de conclusion.\n\n**Access** — Agent",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": \"33333333-3333-4333-8333-333333333333\",\n  \"revision\": 4\n}"
+            }
+          },
+          "response": [
+            {
+              "name": "200 · Updated agent state. Use the returned work revision on the next action.",
+              "code": 200,
+              "status": "OK",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"available\": true,\n  \"work\": null,\n  \"presence\": {\n    \"generation\": \"22222222-2222-4222-8222-222222222222\",\n    \"expiresAt\": \"2026-12-07T15:00:00Z\"\n  }\n}"
+            },
+            {
+              "name": "400 · Correct malformed JSON, fields or query parameters.",
+              "code": 400,
+              "status": "Bad Request",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"request is not valid JSON for this action\"\n}"
+            },
+            {
+              "name": "401 · Sign in again. The credentials or session are invalid.",
+              "code": 401,
+              "status": "Unauthorized",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"Sign in again.\"\n}"
+            },
+            {
+              "name": "403 · Check the role, owner, host and Origin before retrying.",
+              "code": 403,
+              "status": "Forbidden",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"access denied\"\n}"
+            },
+            {
+              "name": "404 · Refresh the identifiers in the current tenant.",
+              "code": 404,
+              "status": "Not Found",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"this work item or resource is unavailable\"\n}"
+            },
+            {
+              "name": "409 · Refresh the revision or reconcile the previous request before retrying.",
+              "code": 409,
+              "status": "Conflict",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"the request conflicts with current work. Refresh and try again\"\n}"
+            },
+            {
+              "name": "413 · Reduce the request size.",
+              "code": 413,
+              "status": "Payload Too Large",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"request is too large\"\n}"
+            },
+            {
+              "name": "415 · Send Content-Type application/json.",
+              "code": 415,
+              "status": "Unsupported Media Type",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"send an application/json request\"\n}"
+            },
+            {
+              "name": "422 · Correct invalid values or graph issues before resubmission.",
+              "code": 422,
+              "status": "Unprocessable Entity",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"invalid input\"\n}"
+            },
+            {
+              "name": "503 · Service unavailable. Verify state before retrying a write.",
+              "code": 503,
+              "status": "Service Unavailable",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"request could not be completed. Try again\"\n}"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Tenant settings",
+      "description": "Paramètres du locataire",
+      "item": [
+        {
+          "name": "Inspect tenant settings",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/admin/setup",
+            "header": [],
+            "description": "Consulter les paramètres du locataire\n\nUse the tenant portal. Read Revision as a string. Check Owner, Actor and Permissions before editing or testing.\n\n**Français (Canada)** — Utilisez le portail du locataire. Lisez Revision comme texte. Vérifiez Owner, Actor et Permissions avant toute modification ou simulation.\n\n**Access** — Tenant Admin"
+          },
+          "response": [
+            {
+              "name": "200 · Permitted settings and current revision. Example is abbreviated.",
+              "code": 200,
+              "status": "OK",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"Revision\": \"1\",\n  \"Actor\": \"33333333-3333-4333-8333-333333333333\",\n  \"Owner\": \"33333333-3333-4333-8333-333333333333\",\n  \"Permissions\": [\n    \"variables\"\n  ],\n  \"Config\": {\n    \"Variables\": []\n  }\n}"
+            },
+            {
+              "name": "401 · Sign in again. The credentials or session are invalid.",
+              "code": 401,
+              "status": "Unauthorized",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"Sign in again.\"\n}"
+            },
+            {
+              "name": "403 · Check the role, owner, host and Origin before retrying.",
+              "code": 403,
+              "status": "Forbidden",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"access denied\"\n}"
+            },
+            {
+              "name": "503 · Service unavailable. Verify state before retrying a write.",
+              "code": 503,
+              "status": "Service Unavailable",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"request could not be completed. Try again\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Test a digital rule",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/admin/setup",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "description": "Essayer une règle numérique\n\nDocumented variant: expressionPreview only. Use the current Revision and synthetic values. No write or default lookup. Value is limited to 128 KiB. HTTP 200 contains JSON text in result or a typeProblem code. Other sections can change settings.\n\n**Français (Canada)** — Seule la variante expressionPreview est décrite. Utilisez la révision actuelle et des valeurs fictives. Aucun enregistrement. La limite de Value est de 128 Kio. Vérifiez result ou typeProblem. D’autres sections peuvent modifier les paramètres.\n\n**Access** — Tenant settings owner",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"Section\": \"expressionPreview\",\n  \"Revision\": \"1\",\n  \"Value\": {\n    \"operation\": \"condition\",\n    \"value\": \"count * 2 > 5\",\n    \"variables\": {\n      \"count\": 3\n    }\n  }\n}"
+            }
+          },
+          "response": [
+            {
+              "name": "200 · Check result or correct the reported problem.",
+              "code": 200,
+              "status": "OK",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"result\": \"true\"\n}"
+            },
+            {
+              "name": "400 · Correct malformed JSON, fields or query parameters.",
+              "code": 400,
+              "status": "Bad Request",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"request is not valid JSON for this action\"\n}"
+            },
+            {
+              "name": "401 · Sign in again. The credentials or session are invalid.",
+              "code": 401,
+              "status": "Unauthorized",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"Sign in again.\"\n}"
+            },
+            {
+              "name": "403 · Check the role, owner, host and Origin before retrying.",
+              "code": 403,
+              "status": "Forbidden",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"access denied\"\n}"
+            },
+            {
+              "name": "409 · Refresh the revision or reconcile the previous request before retrying.",
+              "code": 409,
+              "status": "Conflict",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"the request conflicts with current work. Refresh and try again\"\n}"
+            },
+            {
+              "name": "503 · Service unavailable. Verify state before retrying a write.",
+              "code": 503,
+              "status": "Service Unavailable",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"request could not be completed. Try again\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Test routing hours",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/admin/setup/preview",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "description": "Vérifier les heures de routage\n\nSend the current Revision and an explicit instant. Omit ResourceID to check business hours only.\n\n**Français (Canada)** — Fournissez la révision actuelle et un instant précis. Omettez ResourceID pour vérifier uniquement les heures d’ouverture.\n\n**Access** — Tenant Admin",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"Revision\": \"1\",\n  \"Value\": {\n    \"At\": \"2026-12-07T15:00:00Z\"\n  }\n}"
+            }
+          },
+          "response": [
+            {
+              "name": "200 · Local time and routing decision.",
+              "code": 200,
+              "status": "OK",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"LocalTime\": \"2026-12-07T15:00:00Z\",\n  \"Open\": true,\n  \"Reason\": \"Open\",\n  \"Eligible\": [],\n  \"Target\": {}\n}"
+            },
+            {
+              "name": "400 · Correct malformed JSON, fields or query parameters.",
+              "code": 400,
+              "status": "Bad Request",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"request is not valid JSON for this action\"\n}"
+            },
+            {
+              "name": "401 · Sign in again. The credentials or session are invalid.",
+              "code": 401,
+              "status": "Unauthorized",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"Sign in again.\"\n}"
+            },
+            {
+              "name": "403 · Check the role, owner, host and Origin before retrying.",
+              "code": 403,
+              "status": "Forbidden",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"access denied\"\n}"
+            },
+            {
+              "name": "409 · Refresh the revision or reconcile the previous request before retrying.",
+              "code": 409,
+              "status": "Conflict",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"the request conflicts with current work. Refresh and try again\"\n}"
+            },
+            {
+              "name": "503 · Service unavailable. Verify state before retrying a write.",
+              "code": 503,
+              "status": "Service Unavailable",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"request could not be completed. Try again\"\n}"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Workflow design",
+      "description": "Conception des flux",
+      "item": [
+        {
+          "name": "Explore available steps",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/admin/workflows/catalog",
+            "header": [],
+            "description": "Explorer les étapes disponibles\n\nRead supported contexts, exits and preview capabilities before composing a graph.\n\n**Français (Canada)** — Consultez les contextes, les sorties et les possibilités d’aperçu avant de créer un flux.\n\n**Access** — Tenant Admin"
+          },
+          "response": [
+            {
+              "name": "200 · Workflow palette. Example shows one context and step.",
+              "code": 200,
+              "status": "OK",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"version\": \"1\",\n  \"contexts\": [\n    \"digital/standard\"\n  ],\n  \"nodes\": [\n    {\n      \"kind\": \"start\",\n      \"name\": \"Start\",\n      \"contexts\": [\n        \"digital/standard\"\n      ],\n      \"previewAvailable\": true\n    }\n  ],\n  \"basicTreatment\": [],\n  \"basicTreatmentChannel\": \"voice\"\n}"
+            },
+            {
+              "name": "401 · Sign in again. The credentials or session are invalid.",
+              "code": 401,
+              "status": "Unauthorized",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"Sign in again.\"\n}"
+            },
+            {
+              "name": "403 · Check the role, owner, host and Origin before retrying.",
+              "code": 403,
+              "status": "Forbidden",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"access denied\"\n}"
+            },
+            {
+              "name": "503 · Service unavailable. Verify state before retrying a write.",
+              "code": 503,
+              "status": "Service Unavailable",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"request could not be completed. Try again\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Find workflows",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/admin/workflows",
+            "header": [],
+            "description": "Rechercher des flux\n\nRead up to 100 workflows. An active value of zero means unpublished.\n\n**Français (Canada)** — Consultez jusqu’à 100 flux. La valeur zéro du champ active indique un flux non publié.\n\n**Access** — Tenant Admin"
+          },
+          "response": [
+            {
+              "name": "200 · Workflow headers.",
+              "code": 200,
+              "status": "OK",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"workflows\": [\n    {\n      \"id\": \"22222222-2222-4222-8222-222222222222\",\n      \"name\": \"Trial\",\n      \"channel\": \"digital\",\n      \"role\": \"standard\",\n      \"head\": 1,\n      \"active\": 0\n    }\n  ]\n}"
+            },
+            {
+              "name": "401 · Sign in again. The credentials or session are invalid.",
+              "code": 401,
+              "status": "Unauthorized",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"Sign in again.\"\n}"
+            },
+            {
+              "name": "403 · Check the role, owner, host and Origin before retrying.",
+              "code": 403,
+              "status": "Forbidden",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"access denied\"\n}"
+            },
+            {
+              "name": "503 · Service unavailable. Verify state before retrying a write.",
+              "code": 503,
+              "status": "Service Unavailable",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"request could not be completed. Try again\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Create a draft",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/admin/workflows",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "description": "Créer un brouillon\n\nChoose a unique name. The first revision is saved without publication. Check the list before resubmitting after a timeout.\n\n**Français (Canada)** — Choisissez un nom unique. La première révision reste en brouillon. Consultez la liste avant de réessayer après un délai dépassé.\n\n**Access** — Tenant Admin",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Trial\",\n  \"graph\": {\n    \"channel\": \"digital\",\n    \"role\": \"standard\",\n    \"nodes\": [\n      {\n        \"id\": \"start\",\n        \"kind\": \"start\",\n        \"exits\": {\n          \"next\": \"raise\"\n        }\n      },\n      {\n        \"id\": \"raise\",\n        \"kind\": \"setVariable\",\n        \"config\": {\n          \"variable\": \"total\",\n          \"operation\": \"expression\",\n          \"resultKind\": \"int\",\n          \"value\": \"count * 2\"\n        },\n        \"exits\": {\n          \"next\": \"test\"\n        }\n      },\n      {\n        \"id\": \"test\",\n        \"kind\": \"condition\",\n        \"config\": {\n          \"branches\": [\n            {\n              \"exit\": \"branch:match\",\n              \"formula\": \"total == 6\"\n            }\n          ]\n        },\n        \"exits\": {\n          \"branch:match\": \"yes\",\n          \"otherwise\": \"no\"\n        }\n      },\n      {\n        \"id\": \"yes\",\n        \"kind\": \"disconnect\"\n      },\n      {\n        \"id\": \"no\",\n        \"kind\": \"disconnect\"\n      }\n    ]\n  }\n}"
+            }
+          },
+          "response": [
+            {
+              "name": "201 · Current draft, head, active revision and history.",
+              "code": 201,
+              "status": "Created",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"id\": \"22222222-2222-4222-8222-222222222222\",\n  \"name\": \"Trial\",\n  \"channel\": \"digital\",\n  \"role\": \"standard\",\n  \"head\": 1,\n  \"active\": 0,\n  \"revision\": {\n    \"number\": 1,\n    \"digest\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\n    \"createdAt\": \"2026-12-07T15:00:00Z\",\n    \"graph\": {\n      \"channel\": \"digital\",\n      \"role\": \"standard\",\n      \"nodes\": [\n        {\n          \"id\": \"start\",\n          \"kind\": \"start\",\n          \"exits\": {\n            \"next\": \"raise\"\n          }\n        },\n        {\n          \"id\": \"raise\",\n          \"kind\": \"setVariable\",\n          \"config\": {\n            \"variable\": \"total\",\n            \"operation\": \"expression\",\n            \"resultKind\": \"int\",\n            \"value\": \"count * 2\"\n          },\n          \"exits\": {\n            \"next\": \"test\"\n          }\n        },\n        {\n          \"id\": \"test\",\n          \"kind\": \"condition\",\n          \"config\": {\n            \"branches\": [\n              {\n                \"exit\": \"branch:match\",\n                \"formula\": \"total == 6\"\n              }\n            ]\n          },\n          \"exits\": {\n            \"branch:match\": \"yes\",\n            \"otherwise\": \"no\"\n          }\n        },\n        {\n          \"id\": \"yes\",\n          \"kind\": \"disconnect\"\n        },\n        {\n          \"id\": \"no\",\n          \"kind\": \"disconnect\"\n        }\n      ],\n      \"revision\": \"r1\"\n    },\n    \"graphText\": \"{\\\"channel\\\":\\\"digital\\\",\\\"role\\\":\\\"standard\\\",\\\"nodes\\\":[{\\\"id\\\":\\\"start\\\",\\\"kind\\\":\\\"start\\\",\\\"exits\\\":{\\\"next\\\":\\\"raise\\\"}},{\\\"id\\\":\\\"raise\\\",\\\"kind\\\":\\\"setVariable\\\",\\\"config\\\":{\\\"variable\\\":\\\"total\\\",\\\"operation\\\":\\\"expression\\\",\\\"resultKind\\\":\\\"int\\\",\\\"value\\\":\\\"count * 2\\\"},\\\"exits\\\":{\\\"next\\\":\\\"test\\\"}},{\\\"id\\\":\\\"test\\\",\\\"kind\\\":\\\"condition\\\",\\\"config\\\":{\\\"branches\\\":[{\\\"exit\\\":\\\"branch:match\\\",\\\"formula\\\":\\\"total == 6\\\"}]},\\\"exits\\\":{\\\"branch:match\\\":\\\"yes\\\",\\\"otherwise\\\":\\\"no\\\"}},{\\\"id\\\":\\\"yes\\\",\\\"kind\\\":\\\"disconnect\\\"},{\\\"id\\\":\\\"no\\\",\\\"kind\\\":\\\"disconnect\\\"}],\\\"revision\\\":\\\"r1\\\"}\"\n  },\n  \"revisions\": [\n    {\n      \"number\": 1,\n      \"digest\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\n      \"createdAt\": \"2026-12-07T15:00:00Z\"\n    }\n  ]\n}"
+            },
+            {
+              "name": "400 · Correct malformed JSON, fields or query parameters.",
+              "code": 400,
+              "status": "Bad Request",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"request is not valid JSON for this action\"\n}"
+            },
+            {
+              "name": "401 · Sign in again. The credentials or session are invalid.",
+              "code": 401,
+              "status": "Unauthorized",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"Sign in again.\"\n}"
+            },
+            {
+              "name": "403 · Check the role, owner, host and Origin before retrying.",
+              "code": 403,
+              "status": "Forbidden",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"access denied\"\n}"
+            },
+            {
+              "name": "409 · Refresh the revision or reconcile the previous request before retrying.",
+              "code": 409,
+              "status": "Conflict",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"the request conflicts with current work. Refresh and try again\"\n}"
+            },
+            {
+              "name": "413 · Reduce the request size.",
+              "code": 413,
+              "status": "Payload Too Large",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"request is too large\"\n}"
+            },
+            {
+              "name": "415 · Send Content-Type application/json.",
+              "code": 415,
+              "status": "Unsupported Media Type",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"send an application/json request\"\n}"
+            },
+            {
+              "name": "422 · Correct the graph, sample types or revision fields.",
+              "code": 422,
+              "status": "Unprocessable Entity",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"invalid workflow\",\n  \"issues\": [\n    {\n      \"code\": \"formula_type\",\n      \"nodeId\": \"test\",\n      \"message\": \"Check the formula, its input types and the requested result.\"\n    }\n  ]\n}"
+            },
+            {
+              "name": "503 · Service unavailable. Verify state before retrying a write.",
+              "code": 503,
+              "status": "Service Unavailable",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"request could not be completed. Try again\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Open a draft",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/admin/workflows/{{id}}",
+            "header": [],
+            "description": "Ouvrir un brouillon\n\nRead head and active before saving or publishing.\n\n**Français (Canada)** — Lisez les valeurs head et active avant d’enregistrer ou de publier.\n\n**Access** — Tenant Admin\n\npath · id — Workflow ID in the signed-in tenant."
+          },
+          "response": [
+            {
+              "name": "200 · Current draft, head, active revision and history.",
+              "code": 200,
+              "status": "OK",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"id\": \"22222222-2222-4222-8222-222222222222\",\n  \"name\": \"Trial\",\n  \"channel\": \"digital\",\n  \"role\": \"standard\",\n  \"head\": 1,\n  \"active\": 0,\n  \"revision\": {\n    \"number\": 1,\n    \"digest\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\n    \"createdAt\": \"2026-12-07T15:00:00Z\",\n    \"graph\": {\n      \"channel\": \"digital\",\n      \"role\": \"standard\",\n      \"nodes\": [\n        {\n          \"id\": \"start\",\n          \"kind\": \"start\",\n          \"exits\": {\n            \"next\": \"raise\"\n          }\n        },\n        {\n          \"id\": \"raise\",\n          \"kind\": \"setVariable\",\n          \"config\": {\n            \"variable\": \"total\",\n            \"operation\": \"expression\",\n            \"resultKind\": \"int\",\n            \"value\": \"count * 2\"\n          },\n          \"exits\": {\n            \"next\": \"test\"\n          }\n        },\n        {\n          \"id\": \"test\",\n          \"kind\": \"condition\",\n          \"config\": {\n            \"branches\": [\n              {\n                \"exit\": \"branch:match\",\n                \"formula\": \"total == 6\"\n              }\n            ]\n          },\n          \"exits\": {\n            \"branch:match\": \"yes\",\n            \"otherwise\": \"no\"\n          }\n        },\n        {\n          \"id\": \"yes\",\n          \"kind\": \"disconnect\"\n        },\n        {\n          \"id\": \"no\",\n          \"kind\": \"disconnect\"\n        }\n      ],\n      \"revision\": \"r1\"\n    },\n    \"graphText\": \"{\\\"channel\\\":\\\"digital\\\",\\\"role\\\":\\\"standard\\\",\\\"nodes\\\":[{\\\"id\\\":\\\"start\\\",\\\"kind\\\":\\\"start\\\",\\\"exits\\\":{\\\"next\\\":\\\"raise\\\"}},{\\\"id\\\":\\\"raise\\\",\\\"kind\\\":\\\"setVariable\\\",\\\"config\\\":{\\\"variable\\\":\\\"total\\\",\\\"operation\\\":\\\"expression\\\",\\\"resultKind\\\":\\\"int\\\",\\\"value\\\":\\\"count * 2\\\"},\\\"exits\\\":{\\\"next\\\":\\\"test\\\"}},{\\\"id\\\":\\\"test\\\",\\\"kind\\\":\\\"condition\\\",\\\"config\\\":{\\\"branches\\\":[{\\\"exit\\\":\\\"branch:match\\\",\\\"formula\\\":\\\"total == 6\\\"}]},\\\"exits\\\":{\\\"branch:match\\\":\\\"yes\\\",\\\"otherwise\\\":\\\"no\\\"}},{\\\"id\\\":\\\"yes\\\",\\\"kind\\\":\\\"disconnect\\\"},{\\\"id\\\":\\\"no\\\",\\\"kind\\\":\\\"disconnect\\\"}],\\\"revision\\\":\\\"r1\\\"}\"\n  },\n  \"revisions\": [\n    {\n      \"number\": 1,\n      \"digest\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\n      \"createdAt\": \"2026-12-07T15:00:00Z\"\n    }\n  ]\n}"
+            },
+            {
+              "name": "401 · Sign in again. The credentials or session are invalid.",
+              "code": 401,
+              "status": "Unauthorized",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"Sign in again.\"\n}"
+            },
+            {
+              "name": "403 · Check the role, owner, host and Origin before retrying.",
+              "code": 403,
+              "status": "Forbidden",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"access denied\"\n}"
+            },
+            {
+              "name": "404 · Refresh the identifiers in the current tenant.",
+              "code": 404,
+              "status": "Not Found",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"this work item or resource is unavailable\"\n}"
+            },
+            {
+              "name": "503 · Service unavailable. Verify state before retrying a write.",
+              "code": 503,
+              "status": "Service Unavailable",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"request could not be completed. Try again\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Inspect a saved revision",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/admin/workflows/{{id}}/revisions/{{number}}",
+            "header": [],
+            "description": "Consulter une révision enregistrée\n\nUse a positive revision number from the workflow history.\n\n**Français (Canada)** — Utilisez un numéro de révision positif provenant de l’historique du flux.\n\n**Access** — Tenant Admin\n\npath · id — Workflow ID in the signed-in tenant.\n\npath · number — Saved revision number."
+          },
+          "response": [
+            {
+              "name": "200 · Immutable graph and digest.",
+              "code": 200,
+              "status": "OK",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"number\": 1,\n  \"digest\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\n  \"createdAt\": \"2026-12-07T15:00:00Z\",\n  \"graph\": {\n    \"channel\": \"digital\",\n    \"role\": \"standard\",\n    \"nodes\": [\n      {\n        \"id\": \"start\",\n        \"kind\": \"start\",\n        \"exits\": {\n          \"next\": \"raise\"\n        }\n      },\n      {\n        \"id\": \"raise\",\n        \"kind\": \"setVariable\",\n        \"config\": {\n          \"variable\": \"total\",\n          \"operation\": \"expression\",\n          \"resultKind\": \"int\",\n          \"value\": \"count * 2\"\n        },\n        \"exits\": {\n          \"next\": \"test\"\n        }\n      },\n      {\n        \"id\": \"test\",\n        \"kind\": \"condition\",\n        \"config\": {\n          \"branches\": [\n            {\n              \"exit\": \"branch:match\",\n              \"formula\": \"total == 6\"\n            }\n          ]\n        },\n        \"exits\": {\n          \"branch:match\": \"yes\",\n          \"otherwise\": \"no\"\n        }\n      },\n      {\n        \"id\": \"yes\",\n        \"kind\": \"disconnect\"\n      },\n      {\n        \"id\": \"no\",\n        \"kind\": \"disconnect\"\n      }\n    ],\n    \"revision\": \"r1\"\n  },\n  \"graphText\": \"{\\\"channel\\\":\\\"digital\\\",\\\"role\\\":\\\"standard\\\",\\\"nodes\\\":[{\\\"id\\\":\\\"start\\\",\\\"kind\\\":\\\"start\\\",\\\"exits\\\":{\\\"next\\\":\\\"raise\\\"}},{\\\"id\\\":\\\"raise\\\",\\\"kind\\\":\\\"setVariable\\\",\\\"config\\\":{\\\"variable\\\":\\\"total\\\",\\\"operation\\\":\\\"expression\\\",\\\"resultKind\\\":\\\"int\\\",\\\"value\\\":\\\"count * 2\\\"},\\\"exits\\\":{\\\"next\\\":\\\"test\\\"}},{\\\"id\\\":\\\"test\\\",\\\"kind\\\":\\\"condition\\\",\\\"config\\\":{\\\"branches\\\":[{\\\"exit\\\":\\\"branch:match\\\",\\\"formula\\\":\\\"total == 6\\\"}]},\\\"exits\\\":{\\\"branch:match\\\":\\\"yes\\\",\\\"otherwise\\\":\\\"no\\\"}},{\\\"id\\\":\\\"yes\\\",\\\"kind\\\":\\\"disconnect\\\"},{\\\"id\\\":\\\"no\\\",\\\"kind\\\":\\\"disconnect\\\"}],\\\"revision\\\":\\\"r1\\\"}\"\n}"
+            },
+            {
+              "name": "401 · Sign in again. The credentials or session are invalid.",
+              "code": 401,
+              "status": "Unauthorized",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"Sign in again.\"\n}"
+            },
+            {
+              "name": "403 · Check the role, owner, host and Origin before retrying.",
+              "code": 403,
+              "status": "Forbidden",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"access denied\"\n}"
+            },
+            {
+              "name": "404 · Refresh the identifiers in the current tenant.",
+              "code": 404,
+              "status": "Not Found",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"this work item or resource is unavailable\"\n}"
+            },
+            {
+              "name": "503 · Service unavailable. Verify state before retrying a write.",
+              "code": 503,
+              "status": "Service Unavailable",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"request could not be completed. Try again\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Save a new revision",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/admin/workflows/{{id}}/save",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "description": "Enregistrer une nouvelle révision\n\nSend the last observed head. Refresh on conflict. Saving leaves the active revision unchanged.\n\n**Français (Canada)** — Fournissez la dernière valeur head connue. Actualisez les données en cas de conflit. La révision active reste inchangée.\n\n**Access** — Tenant Admin\n\npath · id — Workflow ID in the signed-in tenant.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"expectedHead\": 1,\n  \"graph\": {\n    \"channel\": \"digital\",\n    \"role\": \"standard\",\n    \"nodes\": [\n      {\n        \"id\": \"start\",\n        \"kind\": \"start\",\n        \"exits\": {\n          \"next\": \"raise\"\n        }\n      },\n      {\n        \"id\": \"raise\",\n        \"kind\": \"setVariable\",\n        \"config\": {\n          \"variable\": \"total\",\n          \"operation\": \"expression\",\n          \"resultKind\": \"int\",\n          \"value\": \"count * 2\"\n        },\n        \"exits\": {\n          \"next\": \"test\"\n        }\n      },\n      {\n        \"id\": \"test\",\n        \"kind\": \"condition\",\n        \"config\": {\n          \"branches\": [\n            {\n              \"exit\": \"branch:match\",\n              \"formula\": \"total == 6\"\n            }\n          ]\n        },\n        \"exits\": {\n          \"branch:match\": \"yes\",\n          \"otherwise\": \"no\"\n        }\n      },\n      {\n        \"id\": \"yes\",\n        \"kind\": \"disconnect\"\n      },\n      {\n        \"id\": \"no\",\n        \"kind\": \"disconnect\"\n      }\n    ]\n  }\n}"
+            }
+          },
+          "response": [
+            {
+              "name": "200 · New head revision.",
+              "code": 200,
+              "status": "OK",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"id\": \"22222222-2222-4222-8222-222222222222\",\n  \"name\": \"Trial\",\n  \"channel\": \"digital\",\n  \"role\": \"standard\",\n  \"head\": 2,\n  \"active\": 0,\n  \"revision\": {\n    \"number\": 2,\n    \"digest\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\n    \"createdAt\": \"2026-12-07T15:00:00Z\",\n    \"graph\": {\n      \"channel\": \"digital\",\n      \"role\": \"standard\",\n      \"nodes\": [\n        {\n          \"id\": \"start\",\n          \"kind\": \"start\",\n          \"exits\": {\n            \"next\": \"raise\"\n          }\n        },\n        {\n          \"id\": \"raise\",\n          \"kind\": \"setVariable\",\n          \"config\": {\n            \"variable\": \"total\",\n            \"operation\": \"expression\",\n            \"resultKind\": \"int\",\n            \"value\": \"count * 2\"\n          },\n          \"exits\": {\n            \"next\": \"test\"\n          }\n        },\n        {\n          \"id\": \"test\",\n          \"kind\": \"condition\",\n          \"config\": {\n            \"branches\": [\n              {\n                \"exit\": \"branch:match\",\n                \"formula\": \"total == 6\"\n              }\n            ]\n          },\n          \"exits\": {\n            \"branch:match\": \"yes\",\n            \"otherwise\": \"no\"\n          }\n        },\n        {\n          \"id\": \"yes\",\n          \"kind\": \"disconnect\"\n        },\n        {\n          \"id\": \"no\",\n          \"kind\": \"disconnect\"\n        }\n      ],\n      \"revision\": \"r2\"\n    },\n    \"graphText\": \"{\\\"channel\\\":\\\"digital\\\",\\\"role\\\":\\\"standard\\\",\\\"nodes\\\":[{\\\"id\\\":\\\"start\\\",\\\"kind\\\":\\\"start\\\",\\\"exits\\\":{\\\"next\\\":\\\"raise\\\"}},{\\\"id\\\":\\\"raise\\\",\\\"kind\\\":\\\"setVariable\\\",\\\"config\\\":{\\\"variable\\\":\\\"total\\\",\\\"operation\\\":\\\"expression\\\",\\\"resultKind\\\":\\\"int\\\",\\\"value\\\":\\\"count * 2\\\"},\\\"exits\\\":{\\\"next\\\":\\\"test\\\"}},{\\\"id\\\":\\\"test\\\",\\\"kind\\\":\\\"condition\\\",\\\"config\\\":{\\\"branches\\\":[{\\\"exit\\\":\\\"branch:match\\\",\\\"formula\\\":\\\"total == 6\\\"}]},\\\"exits\\\":{\\\"branch:match\\\":\\\"yes\\\",\\\"otherwise\\\":\\\"no\\\"}},{\\\"id\\\":\\\"yes\\\",\\\"kind\\\":\\\"disconnect\\\"},{\\\"id\\\":\\\"no\\\",\\\"kind\\\":\\\"disconnect\\\"}],\\\"revision\\\":\\\"r2\\\"}\"\n  },\n  \"revisions\": [\n    {\n      \"number\": 2,\n      \"digest\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\n      \"createdAt\": \"2026-12-07T15:00:00Z\"\n    },\n    {\n      \"number\": 1,\n      \"digest\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\n      \"createdAt\": \"2026-12-07T15:00:00Z\"\n    }\n  ]\n}"
+            },
+            {
+              "name": "400 · Correct malformed JSON, fields or query parameters.",
+              "code": 400,
+              "status": "Bad Request",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"request is not valid JSON for this action\"\n}"
+            },
+            {
+              "name": "401 · Sign in again. The credentials or session are invalid.",
+              "code": 401,
+              "status": "Unauthorized",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"Sign in again.\"\n}"
+            },
+            {
+              "name": "403 · Check the role, owner, host and Origin before retrying.",
+              "code": 403,
+              "status": "Forbidden",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"access denied\"\n}"
+            },
+            {
+              "name": "404 · Refresh the identifiers in the current tenant.",
+              "code": 404,
+              "status": "Not Found",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"this work item or resource is unavailable\"\n}"
+            },
+            {
+              "name": "409 · Refresh the revision or reconcile the previous request before retrying.",
+              "code": 409,
+              "status": "Conflict",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"the request conflicts with current work. Refresh and try again\"\n}"
+            },
+            {
+              "name": "413 · Reduce the request size.",
+              "code": 413,
+              "status": "Payload Too Large",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"request is too large\"\n}"
+            },
+            {
+              "name": "415 · Send Content-Type application/json.",
+              "code": 415,
+              "status": "Unsupported Media Type",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"send an application/json request\"\n}"
+            },
+            {
+              "name": "422 · Correct the graph, sample types or revision fields.",
+              "code": 422,
+              "status": "Unprocessable Entity",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"invalid workflow\",\n  \"issues\": [\n    {\n      \"code\": \"formula_type\",\n      \"nodeId\": \"test\",\n      \"message\": \"Check the formula, its input types and the requested result.\"\n    }\n  ]\n}"
+            },
+            {
+              "name": "503 · Service unavailable. Verify state before retrying a write.",
+              "code": 503,
+              "status": "Service Unavailable",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"request could not be completed. Try again\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Publish a validated draft",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/admin/workflows/{{id}}/publish",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "description": "Publier un brouillon validé\n\nMatch both the head and active revisions. Use zero for the first publication. Standard digital formulas are for synthetic execution.\n\n**Français (Canada)** — Vérifiez les révisions courante et active. Utilisez zéro pour la première publication. Les formules numériques standard servent aux essais fictifs.\n\n**Access** — Tenant Admin\n\npath · id — Workflow ID in the signed-in tenant.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"expectedHead\": 1,\n  \"expectedActive\": 0\n}"
+            }
+          },
+          "response": [
+            {
+              "name": "200 · Published workflow.",
+              "code": 200,
+              "status": "OK",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"id\": \"22222222-2222-4222-8222-222222222222\",\n  \"name\": \"Trial\",\n  \"channel\": \"digital\",\n  \"role\": \"standard\",\n  \"head\": 1,\n  \"active\": 1,\n  \"revision\": {\n    \"number\": 1,\n    \"digest\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\n    \"createdAt\": \"2026-12-07T15:00:00Z\",\n    \"graph\": {\n      \"channel\": \"digital\",\n      \"role\": \"standard\",\n      \"nodes\": [\n        {\n          \"id\": \"start\",\n          \"kind\": \"start\",\n          \"exits\": {\n            \"next\": \"raise\"\n          }\n        },\n        {\n          \"id\": \"raise\",\n          \"kind\": \"setVariable\",\n          \"config\": {\n            \"variable\": \"total\",\n            \"operation\": \"expression\",\n            \"resultKind\": \"int\",\n            \"value\": \"count * 2\"\n          },\n          \"exits\": {\n            \"next\": \"test\"\n          }\n        },\n        {\n          \"id\": \"test\",\n          \"kind\": \"condition\",\n          \"config\": {\n            \"branches\": [\n              {\n                \"exit\": \"branch:match\",\n                \"formula\": \"total == 6\"\n              }\n            ]\n          },\n          \"exits\": {\n            \"branch:match\": \"yes\",\n            \"otherwise\": \"no\"\n          }\n        },\n        {\n          \"id\": \"yes\",\n          \"kind\": \"disconnect\"\n        },\n        {\n          \"id\": \"no\",\n          \"kind\": \"disconnect\"\n        }\n      ],\n      \"revision\": \"r1\"\n    },\n    \"graphText\": \"{\\\"channel\\\":\\\"digital\\\",\\\"role\\\":\\\"standard\\\",\\\"nodes\\\":[{\\\"id\\\":\\\"start\\\",\\\"kind\\\":\\\"start\\\",\\\"exits\\\":{\\\"next\\\":\\\"raise\\\"}},{\\\"id\\\":\\\"raise\\\",\\\"kind\\\":\\\"setVariable\\\",\\\"config\\\":{\\\"variable\\\":\\\"total\\\",\\\"operation\\\":\\\"expression\\\",\\\"resultKind\\\":\\\"int\\\",\\\"value\\\":\\\"count * 2\\\"},\\\"exits\\\":{\\\"next\\\":\\\"test\\\"}},{\\\"id\\\":\\\"test\\\",\\\"kind\\\":\\\"condition\\\",\\\"config\\\":{\\\"branches\\\":[{\\\"exit\\\":\\\"branch:match\\\",\\\"formula\\\":\\\"total == 6\\\"}]},\\\"exits\\\":{\\\"branch:match\\\":\\\"yes\\\",\\\"otherwise\\\":\\\"no\\\"}},{\\\"id\\\":\\\"yes\\\",\\\"kind\\\":\\\"disconnect\\\"},{\\\"id\\\":\\\"no\\\",\\\"kind\\\":\\\"disconnect\\\"}],\\\"revision\\\":\\\"r1\\\"}\"\n  },\n  \"revisions\": [\n    {\n      \"number\": 1,\n      \"digest\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\n      \"createdAt\": \"2026-12-07T15:00:00Z\"\n    }\n  ],\n  \"publication\": {\n    \"number\": 1,\n    \"previous\": 0,\n    \"createdAt\": \"2026-12-07T15:00:00Z\"\n  }\n}"
+            },
+            {
+              "name": "400 · Correct malformed JSON, fields or query parameters.",
+              "code": 400,
+              "status": "Bad Request",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"request is not valid JSON for this action\"\n}"
+            },
+            {
+              "name": "401 · Sign in again. The credentials or session are invalid.",
+              "code": 401,
+              "status": "Unauthorized",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"Sign in again.\"\n}"
+            },
+            {
+              "name": "403 · Check the role, owner, host and Origin before retrying.",
+              "code": 403,
+              "status": "Forbidden",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"access denied\"\n}"
+            },
+            {
+              "name": "404 · Refresh the identifiers in the current tenant.",
+              "code": 404,
+              "status": "Not Found",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"this work item or resource is unavailable\"\n}"
+            },
+            {
+              "name": "409 · Refresh the revision or reconcile the previous request before retrying.",
+              "code": 409,
+              "status": "Conflict",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"the request conflicts with current work. Refresh and try again\"\n}"
+            },
+            {
+              "name": "413 · Reduce the request size.",
+              "code": 413,
+              "status": "Payload Too Large",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"request is too large\"\n}"
+            },
+            {
+              "name": "415 · Send Content-Type application/json.",
+              "code": 415,
+              "status": "Unsupported Media Type",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"send an application/json request\"\n}"
+            },
+            {
+              "name": "422 · Correct the graph, sample types or revision fields.",
+              "code": 422,
+              "status": "Unprocessable Entity",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"invalid workflow\",\n  \"issues\": [\n    {\n      \"code\": \"formula_type\",\n      \"nodeId\": \"test\",\n      \"message\": \"Check the formula, its input types and the requested result.\"\n    }\n  ]\n}"
+            },
+            {
+              "name": "503 · Service unavailable. Verify state before retrying a write.",
+              "code": 503,
+              "status": "Service Unavailable",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"request could not be completed. Try again\"\n}"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Workflow tests",
+      "description": "Essais des flux",
+      "item": [
+        {
+          "name": "Preview a draft with sample values",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/admin/workflows/preview",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "description": "Simuler un brouillon avec des valeurs fictives\n\nRun without saving or reading tenant defaults. Check status even on HTTP 200. An unhandled formula failure returns evaluation_error.\n\n**Français (Canada)** — Faites un essai sans enregistrement ni valeurs par défaut. Vérifiez status même après une réponse HTTP 200. Une erreur de formule non traitée produit evaluation_error.\n\n**Access** — Tenant Admin",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"graph\": {\n    \"channel\": \"digital\",\n    \"role\": \"standard\",\n    \"nodes\": [\n      {\n        \"id\": \"start\",\n        \"kind\": \"start\",\n        \"exits\": {\n          \"next\": \"raise\"\n        }\n      },\n      {\n        \"id\": \"raise\",\n        \"kind\": \"setVariable\",\n        \"config\": {\n          \"variable\": \"total\",\n          \"operation\": \"expression\",\n          \"resultKind\": \"int\",\n          \"value\": \"count * 2\"\n        },\n        \"exits\": {\n          \"next\": \"test\"\n        }\n      },\n      {\n        \"id\": \"test\",\n        \"kind\": \"condition\",\n        \"config\": {\n          \"branches\": [\n            {\n              \"exit\": \"branch:match\",\n              \"formula\": \"total == 6\"\n            }\n          ]\n        },\n        \"exits\": {\n          \"branch:match\": \"yes\",\n          \"otherwise\": \"no\"\n        }\n      },\n      {\n        \"id\": \"yes\",\n        \"kind\": \"disconnect\"\n      },\n      {\n        \"id\": \"no\",\n        \"kind\": \"disconnect\"\n      }\n    ]\n  },\n  \"variables\": {\n    \"count\": 3\n  }\n}"
+            }
+          },
+          "response": [
+            {
+              "name": "200 · Inspect status, issues and the ordered trace.",
+              "code": 200,
+              "status": "OK",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"status\": \"completed\",\n  \"revision\": \"draft\",\n  \"trace\": [\n    {\n      \"nodeId\": \"start\",\n      \"kind\": \"start\",\n      \"exit\": \"next\"\n    },\n    {\n      \"nodeId\": \"raise\",\n      \"kind\": \"setVariable\",\n      \"exit\": \"next\"\n    },\n    {\n      \"nodeId\": \"test\",\n      \"kind\": \"condition\",\n      \"exit\": \"branch:match\"\n    },\n    {\n      \"nodeId\": \"yes\",\n      \"kind\": \"disconnect\"\n    }\n  ]\n}"
+            },
+            {
+              "name": "400 · Correct malformed JSON, fields or query parameters.",
+              "code": 400,
+              "status": "Bad Request",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"request is not valid JSON for this action\"\n}"
+            },
+            {
+              "name": "401 · Sign in again. The credentials or session are invalid.",
+              "code": 401,
+              "status": "Unauthorized",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"Sign in again.\"\n}"
+            },
+            {
+              "name": "403 · Check the role, owner, host and Origin before retrying.",
+              "code": 403,
+              "status": "Forbidden",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"access denied\"\n}"
+            },
+            {
+              "name": "408 · Preview timed out. Simplify the graph.",
+              "code": 408,
+              "status": "Request Timeout",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"status\": \"canceled\"\n}"
+            },
+            {
+              "name": "409 · Reload the expected graph digest.",
+              "code": 409,
+              "status": "Conflict",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"status\": \"revision_mismatch\"\n}"
+            },
+            {
+              "name": "413 · Reduce the request size.",
+              "code": 413,
+              "status": "Payload Too Large",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"request is too large\"\n}"
+            },
+            {
+              "name": "415 · Send Content-Type application/json.",
+              "code": 415,
+              "status": "Unsupported Media Type",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"send an application/json request\"\n}"
+            },
+            {
+              "name": "422 · Correct the graph or sample inputs.",
+              "code": 422,
+              "status": "Unprocessable Entity",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"status\": \"invalid_input\"\n}"
+            },
+            {
+              "name": "503 · Service unavailable. Verify state before retrying a write.",
+              "code": 503,
+              "status": "Service Unavailable",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"request could not be completed. Try again\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Run a published workflow with samples",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/admin/workflows/{{id}}/runs",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{baseUrl}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "description": "Tester un flux publié avec des valeurs fictives\n\nUse the active revision and a fresh UUID. Repeat the identical request after a timeout. Changing the payload under the same ID conflicts.\n\n**Français (Canada)** — Utilisez la révision active et un nouvel UUID. En cas de délai dépassé, répétez la demande à l’identique. Un changement sous le même identifiant crée un conflit.\n\n**Access** — Tenant Admin\n\npath · id — Workflow ID in the signed-in tenant.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"requestId\": \"33333333-3333-4333-8333-333333333333\",\n  \"expectedActive\": 1,\n  \"variables\": {\n    \"count\": 3\n  }\n}"
+            }
+          },
+          "response": [
+            {
+              "name": "201 · Saved decision or exact replay. Inspect status and trace.",
+              "code": 201,
+              "status": "Created",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"requestId\": \"33333333-3333-4333-8333-333333333333\",\n  \"revision\": 1,\n  \"digest\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\n  \"createdAt\": \"2026-12-07T15:00:00Z\",\n  \"status\": \"completed\",\n  \"trace\": [\n    {\n      \"nodeId\": \"start\",\n      \"kind\": \"start\",\n      \"exit\": \"next\"\n    },\n    {\n      \"nodeId\": \"raise\",\n      \"kind\": \"setVariable\",\n      \"exit\": \"next\"\n    },\n    {\n      \"nodeId\": \"test\",\n      \"kind\": \"condition\",\n      \"exit\": \"branch:match\"\n    },\n    {\n      \"nodeId\": \"yes\",\n      \"kind\": \"disconnect\"\n    }\n  ]\n}"
+            },
+            {
+              "name": "400 · Correct malformed JSON, fields or query parameters.",
+              "code": 400,
+              "status": "Bad Request",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"request is not valid JSON for this action\"\n}"
+            },
+            {
+              "name": "401 · Sign in again. The credentials or session are invalid.",
+              "code": 401,
+              "status": "Unauthorized",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"Sign in again.\"\n}"
+            },
+            {
+              "name": "403 · Check the role, owner, host and Origin before retrying.",
+              "code": 403,
+              "status": "Forbidden",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"access denied\"\n}"
+            },
+            {
+              "name": "404 · Refresh the identifiers in the current tenant.",
+              "code": 404,
+              "status": "Not Found",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"this work item or resource is unavailable\"\n}"
+            },
+            {
+              "name": "409 · Refresh the revision or reconcile the previous request before retrying.",
+              "code": 409,
+              "status": "Conflict",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"the request conflicts with current work. Refresh and try again\"\n}"
+            },
+            {
+              "name": "413 · Reduce the request size.",
+              "code": 413,
+              "status": "Payload Too Large",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"request is too large\"\n}"
+            },
+            {
+              "name": "415 · Send Content-Type application/json.",
+              "code": 415,
+              "status": "Unsupported Media Type",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"send an application/json request\"\n}"
+            },
+            {
+              "name": "422 · Correct the graph, sample types or revision fields.",
+              "code": 422,
+              "status": "Unprocessable Entity",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"invalid workflow\",\n  \"issues\": [\n    {\n      \"code\": \"formula_type\",\n      \"nodeId\": \"test\",\n      \"message\": \"Check the formula, its input types and the requested result.\"\n    }\n  ]\n}"
+            },
+            {
+              "name": "503 · Service unavailable. Verify state before retrying a write.",
+              "code": 503,
+              "status": "Service Unavailable",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"request could not be completed. Try again\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Review synthetic decisions",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/admin/workflows/{{id}}/runs",
+            "header": [],
+            "description": "Consulter les décisions simulées\n\nReview recorded status and paths without resubmitting a run.\n\n**Français (Canada)** — Vérifiez les états et les chemins enregistrés sans relancer l’essai.\n\n**Access** — Tenant Admin\n\npath · id — Workflow ID in the signed-in tenant."
+          },
+          "response": [
+            {
+              "name": "200 · Recorded synthetic runs.",
+              "code": 200,
+              "status": "OK",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"runs\": [\n    {\n      \"requestId\": \"33333333-3333-4333-8333-333333333333\",\n      \"revision\": 1,\n      \"digest\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\n      \"createdAt\": \"2026-12-07T15:00:00Z\",\n      \"status\": \"completed\",\n      \"trace\": [\n        {\n          \"nodeId\": \"start\",\n          \"kind\": \"start\",\n          \"exit\": \"next\"\n        },\n        {\n          \"nodeId\": \"raise\",\n          \"kind\": \"setVariable\",\n          \"exit\": \"next\"\n        },\n        {\n          \"nodeId\": \"test\",\n          \"kind\": \"condition\",\n          \"exit\": \"branch:match\"\n        },\n        {\n          \"nodeId\": \"yes\",\n          \"kind\": \"disconnect\"\n        }\n      ]\n    }\n  ]\n}"
+            },
+            {
+              "name": "401 · Sign in again. The credentials or session are invalid.",
+              "code": 401,
+              "status": "Unauthorized",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"Sign in again.\"\n}"
+            },
+            {
+              "name": "403 · Check the role, owner, host and Origin before retrying.",
+              "code": 403,
+              "status": "Forbidden",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"access denied\"\n}"
+            },
+            {
+              "name": "404 · Refresh the identifiers in the current tenant.",
+              "code": 404,
+              "status": "Not Found",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"this work item or resource is unavailable\"\n}"
+            },
+            {
+              "name": "503 · Service unavailable. Verify state before retrying a write.",
+              "code": 503,
+              "status": "Service Unavailable",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"error\": \"request could not be completed. Try again\"\n}"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

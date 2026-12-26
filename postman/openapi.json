@@ -1,0 +1,4759 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Project Poutine V2",
+    "version": "2.0.0",
+    "description": "Reviewed V2 operations by purpose. See api/remaining.json for earlier routes awaiting documentation. Examples use synthetic data. Use a disposable tenant only."
+  },
+  "servers": [
+    {
+      "url": "https://tenant.example.invalid",
+      "description": "Replace with the authorized tenant HTTPS origin."
+    }
+  ],
+  "tags": [
+    {
+      "name": "Sign-in and sessions",
+      "description": "Connexion et sessions"
+    },
+    {
+      "name": "Queues and membership",
+      "description": "Files et affectations"
+    },
+    {
+      "name": "Interaction intake",
+      "description": "Réception des interactions"
+    },
+    {
+      "name": "Agent availability",
+      "description": "Disponibilité des agents"
+    },
+    {
+      "name": "Offer handling",
+      "description": "Traitement des offres"
+    },
+    {
+      "name": "Tenant settings",
+      "description": "Paramètres du locataire"
+    },
+    {
+      "name": "Workflow design",
+      "description": "Conception des flux"
+    },
+    {
+      "name": "Workflow tests",
+      "description": "Essais des flux"
+    }
+  ],
+  "paths": {
+    "/api/login": {
+      "post": {
+        "operationId": "signIn",
+        "tags": [
+          "Sign-in and sessions"
+        ],
+        "summary": "Sign in to a tenant",
+        "x-summary-fr-CA": "Se connecter à un locataire",
+        "description": "Use dedicated test credentials. Retain the secure session cookie and use the same origin on writes.\n\n**Français (Canada)** — Utilisez un compte d’essai. Conservez le témoin de session sécurisé et la même origine pour les modifications.\n\n**Access** — Public",
+        "x-description-fr-CA": "Utilisez un compte d’essai. Conservez le témoin de session sécurisé et la même origine pour les modifications.",
+        "x-access": "Public",
+        "security": [],
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Exact HTTPS origin of the current tenant. No trailing slash."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "JSON · 16384 bytes maximum",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "tenant": {
+                    "type": "string",
+                    "maxLength": 64
+                  },
+                  "email": {
+                    "type": "string",
+                    "maxLength": 254
+                  },
+                  "password": {
+                    "type": "string",
+                    "format": "password",
+                    "writeOnly": true,
+                    "maxLength": 256
+                  }
+                },
+                "required": [
+                  "tenant",
+                  "email",
+                  "password"
+                ]
+              },
+              "example": {
+                "tenant": "example",
+                "email": "admin@example.invalid",
+                "password": "{{password}}"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The current tenant, role and user.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Session"
+                },
+                "example": {
+                  "userId": "33333333-3333-4333-8333-333333333333",
+                  "email": "admin@example.invalid",
+                  "displayName": "Sample Admin",
+                  "role": "admin",
+                  "tenantId": "22222222-2222-4222-8222-222222222222",
+                  "tenantSlug": "example",
+                  "tenantName": "Example"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
+    "/api/session": {
+      "get": {
+        "operationId": "currentSession",
+        "tags": [
+          "Sign-in and sessions"
+        ],
+        "summary": "Identify the signed-in user",
+        "x-summary-fr-CA": "Identifier la personne connectée",
+        "description": "Read the effective tenant and role before using a workspace.\n\n**Français (Canada)** — Vérifiez le locataire et le rôle avant d’ouvrir un espace de travail.\n\n**Access** — Signed-in user",
+        "x-description-fr-CA": "Vérifiez le locataire et le rôle avant d’ouvrir un espace de travail.",
+        "x-access": "Signed-in user",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The current tenant, role and user.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Session"
+                },
+                "example": {
+                  "userId": "33333333-3333-4333-8333-333333333333",
+                  "email": "admin@example.invalid",
+                  "displayName": "Sample Admin",
+                  "role": "admin",
+                  "tenantId": "22222222-2222-4222-8222-222222222222",
+                  "tenantSlug": "example",
+                  "tenantName": "Example"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
+    "/api/logout": {
+      "post": {
+        "operationId": "signOut",
+        "tags": [
+          "Sign-in and sessions"
+        ],
+        "summary": "End the session",
+        "x-summary-fr-CA": "Fermer la session",
+        "description": "Invalidate the current session and clear its cookie.\n\n**Français (Canada)** — Invalidez la session en cours et effacez son témoin.\n\n**Access** — Signed-in user",
+        "x-description-fr-CA": "Invalidez la session en cours et effacez son témoin.",
+        "x-access": "Signed-in user",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Exact HTTPS origin of the current tenant. No trailing slash."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "JSON · 16384 bytes maximum",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {}
+              },
+              "example": {}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Session ended.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "status"
+                  ]
+                },
+                "example": {
+                  "status": "signed_out"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
+    "/api/admin": {
+      "get": {
+        "operationId": "listQueues",
+        "tags": [
+          "Queues and membership"
+        ],
+        "summary": "Find queues and agents",
+        "x-summary-fr-CA": "Trouver les files et les agents",
+        "description": "Omit agentIds for the routing snapshot. Supply 1 to 100 comma-separated agent IDs for directory results only.\n\n**Français (Canada)** — Omettez agentIds pour consulter le routage. Fournissez de 1 à 100 identifiants séparés par des virgules pour limiter la recherche au répertoire.\n\n**Access** — Tenant Admin",
+        "x-description-fr-CA": "Omettez agentIds pour consulter le routage. Fournissez de 1 à 100 identifiants séparés par des virgules pour limiter la recherche au répertoire.",
+        "x-access": "Tenant Admin",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "agentIds",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Comma-separated agent UUIDs."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Directory or full routing snapshot.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "agents": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "email": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "email"
+                        ]
+                      }
+                    },
+                    "queues": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Queue"
+                      }
+                    },
+                    "waitingIntake": {
+                      "type": "integer",
+                      "format": "int64"
+                    },
+                    "oldestIntakeId": {
+                      "type": "string",
+                      "format": "uuid"
+                    }
+                  },
+                  "required": [
+                    "agents"
+                  ]
+                },
+                "example": {
+                  "agents": [],
+                  "queues": [
+                    {
+                      "id": "22222222-2222-4222-8222-222222222222",
+                      "name": "Sample queue"
+                    }
+                  ],
+                  "waitingIntake": 0
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
+    "/api/admin/queues": {
+      "post": {
+        "operationId": "createQueue",
+        "tags": [
+          "Queues and membership"
+        ],
+        "summary": "Create a queue",
+        "x-summary-fr-CA": "Créer une file",
+        "description": "Use a unique trimmed name of up to 100 bytes. Save the returned ID for assignments.\n\n**Français (Canada)** — Choisissez un nom unique de 100 octets au maximum. Conservez l’identifiant pour les affectations.\n\n**Access** — Tenant Admin",
+        "x-description-fr-CA": "Choisissez un nom unique de 100 octets au maximum. Conservez l’identifiant pour les affectations.",
+        "x-access": "Tenant Admin",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Exact HTTPS origin of the current tenant. No trailing slash."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "JSON · 16384 bytes maximum",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100
+                  }
+                },
+                "required": [
+                  "name"
+                ]
+              },
+              "example": {
+                "name": "Sample queue"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Queue created.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Queue"
+                },
+                "example": {
+                  "id": "22222222-2222-4222-8222-222222222222",
+                  "name": "Sample queue"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
+    "/api/admin/members": {
+      "post": {
+        "operationId": "assignMember",
+        "tags": [
+          "Queues and membership"
+        ],
+        "summary": "Assign an agent to a queue",
+        "x-summary-fr-CA": "Affecter un agent à une file",
+        "description": "Use an active agent and a queue from the same tenant.\n\n**Français (Canada)** — Utilisez un agent actif et une file du même locataire.\n\n**Access** — Tenant Admin",
+        "x-description-fr-CA": "Utilisez un agent actif et une file du même locataire.",
+        "x-access": "Tenant Admin",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Exact HTTPS origin of the current tenant. No trailing slash."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "JSON · 16384 bytes maximum",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "queueId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "agentId": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                },
+                "required": [
+                  "queueId",
+                  "agentId"
+                ]
+              },
+              "example": {
+                "queueId": "22222222-2222-4222-8222-222222222222",
+                "agentId": "33333333-3333-4333-8333-333333333333"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Membership assigned.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "status"
+                  ]
+                },
+                "example": {
+                  "status": "assigned"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
+    "/api/admin/priority/{id}": {
+      "get": {
+        "operationId": "readPriority",
+        "tags": [
+          "Queues and membership"
+        ],
+        "summary": "Inspect priority and capacity",
+        "x-summary-fr-CA": "Consulter la priorité et la capacité",
+        "description": "Read queue and member revisions before editing capacity.\n\n**Français (Canada)** — Lisez les révisions de la file et du membre avant de modifier la capacité.\n\n**Access** — Tenant Admin with routing access",
+        "x-description-fr-CA": "Lisez les révisions de la file et du membre avant de modifier la capacité.",
+        "x-access": "Tenant Admin with routing access",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Queue ID."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current queue policy, member settings and offer ages.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Priority"
+                },
+                "example": {
+                  "revision": 1,
+                  "requiredSkill": "",
+                  "overflowSeconds": 0,
+                  "members": [],
+                  "offeredSeconds": {}
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      },
+      "post": {
+        "operationId": "changePriority",
+        "tags": [
+          "Queues and membership"
+        ],
+        "summary": "Update routing policy",
+        "x-summary-fr-CA": "Modifier les règles de routage",
+        "description": "Send the current revision. For a capacity change include the member, capacityRevision and all six channel limits. Refresh after a conflict.\n\n**Français (Canada)** — Fournissez la révision actuelle. Pour modifier la capacité, indiquez le membre, capacityRevision et les six limites de canal. Actualisez les données après un conflit.\n\n**Access** — Tenant Admin with routing access",
+        "x-description-fr-CA": "Fournissez la révision actuelle. Pour modifier la capacité, indiquez le membre, capacityRevision et les six limites de canal. Actualisez les données après un conflit.",
+        "x-access": "Tenant Admin with routing access",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Queue ID."
+          },
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Exact HTTPS origin of the current tenant. No trailing slash."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "JSON · 16384 bytes maximum",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "revision": {
+                    "type": "integer",
+                    "format": "int64"
+                  },
+                  "requiredSkill": {
+                    "type": "string"
+                  },
+                  "overflowSeconds": {
+                    "type": "integer",
+                    "format": "int64",
+                    "minimum": 0,
+                    "maximum": 86400
+                  },
+                  "member": {
+                    "$ref": "#/components/schemas/Member"
+                  }
+                },
+                "required": [
+                  "revision",
+                  "requiredSkill",
+                  "overflowSeconds"
+                ]
+              },
+              "example": {
+                "revision": 1,
+                "requiredSkill": "",
+                "overflowSeconds": 0
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Current queue policy, member settings and offer ages.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Priority"
+                },
+                "example": {
+                  "revision": 1,
+                  "requiredSkill": "",
+                  "overflowSeconds": 0,
+                  "members": [],
+                  "offeredSeconds": {}
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
+    "/api/admin/interactions": {
+      "post": {
+        "operationId": "submitInteraction",
+        "tags": [
+          "Interaction intake"
+        ],
+        "summary": "Submit a synthetic interaction",
+        "x-summary-fr-CA": "Soumettre une interaction fictive",
+        "description": "Retry identical content with the same externalId. Changed content conflicts. Use up to 120 bytes for the external ID and 200 for the subject.\n\n**Français (Canada)** — Réessayez avec le même contenu et le même externalId. Un changement de contenu crée un conflit. Limites de 120 octets pour l’identifiant et de 200 pour l’objet.\n\n**Access** — Tenant Admin",
+        "x-description-fr-CA": "Réessayez avec le même contenu et le même externalId. Un changement de contenu crée un conflit. Limites de 120 octets pour l’identifiant et de 200 pour l’objet.",
+        "x-access": "Tenant Admin",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Exact HTTPS origin of the current tenant. No trailing slash."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "JSON · 16384 bytes maximum",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "queueId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "externalId": {
+                    "type": "string",
+                    "maxLength": 120
+                  },
+                  "subject": {
+                    "type": "string",
+                    "maxLength": 200
+                  }
+                },
+                "required": [
+                  "queueId",
+                  "externalId",
+                  "subject"
+                ]
+              },
+              "example": {
+                "queueId": "22222222-2222-4222-8222-222222222222",
+                "externalId": "example-42",
+                "subject": "Example"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Admitted to routing. Retain the receipt and event IDs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Receipt"
+                },
+                "example": {
+                  "id": "33333333-3333-4333-8333-333333333333",
+                  "queueId": "22222222-2222-4222-8222-222222222222",
+                  "subject": "Example",
+                  "state": "pending",
+                  "revision": 1,
+                  "offerExpiresAt": null,
+                  "eventId": "44444444-4444-4444-8444-444444444444",
+                  "receivedAt": "2026-12-07T15:00:00Z"
+                }
+              }
+            },
+            "headers": {
+              "Location": {
+                "description": "Tenant receipt path.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Stored for admission. Poll the receipt path with this ID.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Receipt"
+                },
+                "example": {
+                  "id": "33333333-3333-4333-8333-333333333333",
+                  "queueId": "22222222-2222-4222-8222-222222222222",
+                  "subject": "Example",
+                  "state": "received",
+                  "revision": 0,
+                  "offerExpiresAt": null,
+                  "eventId": "44444444-4444-4444-8444-444444444444",
+                  "receivedAt": "2026-12-07T15:00:00Z"
+                }
+              }
+            },
+            "headers": {
+              "Location": {
+                "description": "Tenant receipt path.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
+    "/api/admin/intake/{id}": {
+      "get": {
+        "operationId": "readReceipt",
+        "tags": [
+          "Interaction intake"
+        ],
+        "summary": "Check routing admission",
+        "x-summary-fr-CA": "Vérifier l’admission au routage",
+        "description": "Poll the receipt until the state leaves received. Do not submit a second task.\n\n**Français (Canada)** — Consultez le reçu jusqu’à ce que l’état change. Ne soumettez pas une deuxième tâche.\n\n**Access** — Tenant Admin",
+        "x-description-fr-CA": "Consultez le reçu jusqu’à ce que l’état change. Ne soumettez pas une deuxième tâche.",
+        "x-access": "Tenant Admin",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Interaction ID."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current receipt state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Receipt"
+                },
+                "example": {
+                  "id": "33333333-3333-4333-8333-333333333333",
+                  "queueId": "22222222-2222-4222-8222-222222222222",
+                  "subject": "Example",
+                  "state": "pending",
+                  "revision": 1,
+                  "offerExpiresAt": null,
+                  "eventId": "44444444-4444-4444-8444-444444444444",
+                  "receivedAt": "2026-12-07T15:00:00Z"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
+    "/api/admin/history": {
+      "get": {
+        "operationId": "readHistory",
+        "tags": [
+          "Interaction intake"
+        ],
+        "summary": "Inspect recent routing events",
+        "x-summary-fr-CA": "Consulter les événements de routage récents",
+        "description": "Read up to 50 recent events. History can lag admission.\n\n**Français (Canada)** — Consultez les 50 derniers événements. L’historique peut être en retard sur l’admission.\n\n**Access** — Tenant Admin",
+        "x-description-fr-CA": "Consultez les 50 derniers événements. L’historique peut être en retard sur l’admission.",
+        "x-access": "Tenant Admin",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Recent tenant events.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "events": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "eventId": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "interactionId": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "revision": {
+                            "type": "integer",
+                            "format": "int64"
+                          },
+                          "kind": {
+                            "type": "string"
+                          },
+                          "occurredAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          }
+                        },
+                        "required": [
+                          "eventId",
+                          "interactionId",
+                          "revision",
+                          "kind",
+                          "occurredAt"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "events"
+                  ]
+                },
+                "example": {
+                  "events": []
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
+    "/api/agent/availability": {
+      "post": {
+        "operationId": "setAvailability",
+        "tags": [
+          "Agent availability"
+        ],
+        "summary": "Set availability",
+        "x-summary-fr-CA": "Modifier la disponibilité",
+        "description": "Request or release a presence lease for this session. Another session may already own the lease.\n\n**Français (Canada)** — Demandez ou libérez le bail de présence de cette session. Une autre session peut déjà le détenir.\n\n**Access** — Agent",
+        "x-description-fr-CA": "Demandez ou libérez le bail de présence de cette session. Une autre session peut déjà le détenir.",
+        "x-access": "Agent",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Exact HTTPS origin of the current tenant. No trailing slash."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "JSON · 16384 bytes maximum",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "available": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "available"
+                ]
+              },
+              "example": {
+                "available": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated agent state. Use the returned work revision on the next action.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Agent"
+                },
+                "example": {
+                  "available": true,
+                  "work": null,
+                  "presence": {
+                    "generation": "22222222-2222-4222-8222-222222222222",
+                    "expiresAt": "2026-12-07T15:00:00Z"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
+    "/api/agent/presence": {
+      "post": {
+        "operationId": "renewPresence",
+        "tags": [
+          "Agent availability"
+        ],
+        "summary": "Renew the presence lease",
+        "x-summary-fr-CA": "Renouveler le bail de présence",
+        "description": "Renew every five seconds with the current generation. A stale lease requires a fresh availability request.\n\n**Français (Canada)** — Renouvelez toutes les cinq secondes avec la génération actuelle. Si le bail a expiré, demandez de nouveau la disponibilité.\n\n**Access** — Agent",
+        "x-description-fr-CA": "Renouvelez toutes les cinq secondes avec la génération actuelle. Si le bail a expiré, demandez de nouveau la disponibilité.",
+        "x-access": "Agent",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Exact HTTPS origin of the current tenant. No trailing slash."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "JSON · 16384 bytes maximum",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "generation": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                },
+                "required": [
+                  "generation"
+                ]
+              },
+              "example": {
+                "generation": "22222222-2222-4222-8222-222222222222"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Renewed generation and expiration.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Presence"
+                },
+                "example": {
+                  "generation": "22222222-2222-4222-8222-222222222222",
+                  "expiresAt": "2026-12-07T15:00:00Z"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
+    "/api/agent": {
+      "get": {
+        "operationId": "readWork",
+        "tags": [
+          "Offer handling"
+        ],
+        "summary": "Check assigned work",
+        "x-summary-fr-CA": "Consulter les tâches attribuées",
+        "description": "Read current assignments and offer deadlines. Reading does not renew presence.\n\n**Français (Canada)** — Consultez les tâches attribuées et les échéances. La consultation ne renouvelle pas la présence.\n\n**Access** — Agent",
+        "x-description-fr-CA": "Consultez les tâches attribuées et les échéances. La consultation ne renouvelle pas la présence.",
+        "x-access": "Agent",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "voiceId",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Optional voice interaction ID to check for withdrawal."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Updated agent state. Use the returned work revision on the next action.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Agent"
+                },
+                "example": {
+                  "available": true,
+                  "work": null,
+                  "presence": {
+                    "generation": "22222222-2222-4222-8222-222222222222",
+                    "expiresAt": "2026-12-07T15:00:00Z"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
+    "/api/agent/next": {
+      "post": {
+        "operationId": "nextOffer",
+        "tags": [
+          "Offer handling"
+        ],
+        "summary": "Request the next offer",
+        "x-summary-fr-CA": "Demander la prochaine offre",
+        "description": "Request work while available. Check work for an existing or new offer.\n\n**Français (Canada)** — Demandez une tâche lorsque vous êtes disponible. Consultez le champ work pour voir l’offre.\n\n**Access** — Agent",
+        "x-description-fr-CA": "Demandez une tâche lorsque vous êtes disponible. Consultez le champ work pour voir l’offre.",
+        "x-access": "Agent",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Exact HTTPS origin of the current tenant. No trailing slash."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "JSON · 16384 bytes maximum",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {}
+              },
+              "example": {}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated agent state. Use the returned work revision on the next action.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Agent"
+                },
+                "example": {
+                  "available": true,
+                  "work": {
+                    "id": "33333333-3333-4333-8333-333333333333",
+                    "queueId": "22222222-2222-4222-8222-222222222222",
+                    "subject": "Example",
+                    "state": "offered",
+                    "revision": 1,
+                    "offerExpiresAt": "2026-12-07T15:00:00Z"
+                  },
+                  "presence": {
+                    "generation": "22222222-2222-4222-8222-222222222222",
+                    "expiresAt": "2026-12-07T15:00:00Z"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
+    "/api/agent/accept": {
+      "post": {
+        "operationId": "acceptWork",
+        "tags": [
+          "Offer handling"
+        ],
+        "summary": "Accept the current offer",
+        "x-summary-fr-CA": "Accepter l’offre en cours",
+        "description": "Requires offered and the current work revision. Refresh on conflict.\n\n**Français (Canada)** — État requis : offered. Utilisez la révision actuelle et actualisez les données en cas de conflit.\n\n**Access** — Agent",
+        "x-description-fr-CA": "État requis : offered. Utilisez la révision actuelle et actualisez les données en cas de conflit.",
+        "x-access": "Agent",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Exact HTTPS origin of the current tenant. No trailing slash."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "JSON · 16384 bytes maximum",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "revision": {
+                    "type": "integer",
+                    "format": "int64",
+                    "minimum": 1
+                  }
+                },
+                "required": [
+                  "id",
+                  "revision"
+                ]
+              },
+              "example": {
+                "id": "33333333-3333-4333-8333-333333333333",
+                "revision": 2
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated agent state. Use the returned work revision on the next action.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Agent"
+                },
+                "example": {
+                  "available": true,
+                  "work": {
+                    "id": "33333333-3333-4333-8333-333333333333",
+                    "queueId": "22222222-2222-4222-8222-222222222222",
+                    "subject": "Example",
+                    "state": "active",
+                    "revision": 3,
+                    "offerExpiresAt": null
+                  },
+                  "presence": {
+                    "generation": "22222222-2222-4222-8222-222222222222",
+                    "expiresAt": "2026-12-07T15:00:00Z"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
+    "/api/agent/decline": {
+      "post": {
+        "operationId": "declineWork",
+        "tags": [
+          "Offer handling"
+        ],
+        "summary": "Decline and become unavailable",
+        "x-summary-fr-CA": "Refuser et devenir indisponible",
+        "description": "Requires offered and the current work revision. Refresh on conflict.\n\n**Français (Canada)** — État requis : offered. Utilisez la révision actuelle et actualisez les données en cas de conflit.\n\n**Access** — Agent",
+        "x-description-fr-CA": "État requis : offered. Utilisez la révision actuelle et actualisez les données en cas de conflit.",
+        "x-access": "Agent",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Exact HTTPS origin of the current tenant. No trailing slash."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "JSON · 16384 bytes maximum",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "revision": {
+                    "type": "integer",
+                    "format": "int64",
+                    "minimum": 1
+                  }
+                },
+                "required": [
+                  "id",
+                  "revision"
+                ]
+              },
+              "example": {
+                "id": "33333333-3333-4333-8333-333333333333",
+                "revision": 2
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated agent state. Use the returned work revision on the next action.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Agent"
+                },
+                "example": {
+                  "available": false,
+                  "work": null
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
+    "/api/agent/wrap": {
+      "post": {
+        "operationId": "wrapWork",
+        "tags": [
+          "Offer handling"
+        ],
+        "summary": "Start wrap-up",
+        "x-summary-fr-CA": "Commencer le suivi",
+        "description": "Requires active and the current work revision. Refresh on conflict.\n\n**Français (Canada)** — État requis : active. Utilisez la révision actuelle et actualisez les données en cas de conflit.\n\n**Access** — Agent",
+        "x-description-fr-CA": "État requis : active. Utilisez la révision actuelle et actualisez les données en cas de conflit.",
+        "x-access": "Agent",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Exact HTTPS origin of the current tenant. No trailing slash."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "JSON · 16384 bytes maximum",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "revision": {
+                    "type": "integer",
+                    "format": "int64",
+                    "minimum": 1
+                  }
+                },
+                "required": [
+                  "id",
+                  "revision"
+                ]
+              },
+              "example": {
+                "id": "33333333-3333-4333-8333-333333333333",
+                "revision": 3
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated agent state. Use the returned work revision on the next action.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Agent"
+                },
+                "example": {
+                  "available": true,
+                  "work": {
+                    "id": "33333333-3333-4333-8333-333333333333",
+                    "queueId": "22222222-2222-4222-8222-222222222222",
+                    "subject": "Example",
+                    "state": "wrap_up",
+                    "revision": 4,
+                    "offerExpiresAt": null
+                  },
+                  "presence": {
+                    "generation": "22222222-2222-4222-8222-222222222222",
+                    "expiresAt": "2026-12-07T15:00:00Z"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
+    "/api/agent/complete": {
+      "post": {
+        "operationId": "completeWork",
+        "tags": [
+          "Offer handling"
+        ],
+        "summary": "Finish wrap-up",
+        "x-summary-fr-CA": "Terminer le suivi",
+        "description": "Requires wrap_up and the current work revision. Refresh on conflict. Include a requestId for a disposition.\n\n**Français (Canada)** — État requis : wrap_up. Utilisez la révision actuelle et actualisez les données en cas de conflit. Ajoutez requestId pour un code de conclusion.\n\n**Access** — Agent",
+        "x-description-fr-CA": "État requis : wrap_up. Utilisez la révision actuelle et actualisez les données en cas de conflit. Ajoutez requestId pour un code de conclusion.",
+        "x-access": "Agent",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Exact HTTPS origin of the current tenant. No trailing slash."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "JSON · 16384 bytes maximum",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "revision": {
+                    "type": "integer",
+                    "format": "int64",
+                    "minimum": 1
+                  },
+                  "requestId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "dispositionId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "attemptId": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                },
+                "required": [
+                  "id",
+                  "revision"
+                ]
+              },
+              "example": {
+                "id": "33333333-3333-4333-8333-333333333333",
+                "revision": 4
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated agent state. Use the returned work revision on the next action.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Agent"
+                },
+                "example": {
+                  "available": true,
+                  "work": null,
+                  "presence": {
+                    "generation": "22222222-2222-4222-8222-222222222222",
+                    "expiresAt": "2026-12-07T15:00:00Z"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
+    "/api/admin/workflows/catalog": {
+      "get": {
+        "operationId": "workflowCatalog",
+        "tags": [
+          "Workflow design"
+        ],
+        "summary": "Explore available steps",
+        "x-summary-fr-CA": "Explorer les étapes disponibles",
+        "description": "Read supported contexts, exits and preview capabilities before composing a graph.\n\n**Français (Canada)** — Consultez les contextes, les sorties et les possibilités d’aperçu avant de créer un flux.\n\n**Access** — Tenant Admin",
+        "x-description-fr-CA": "Consultez les contextes, les sorties et les possibilités d’aperçu avant de créer un flux.",
+        "x-access": "Tenant Admin",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Workflow palette. Example shows one context and step.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "version": {
+                      "type": "string"
+                    },
+                    "contexts": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "nodes": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "contexts": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "previewAvailable": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "name",
+                          "contexts",
+                          "previewAvailable"
+                        ]
+                      }
+                    },
+                    "basicTreatment": {
+                      "type": "array",
+                      "items": {
+                        "type": "object"
+                      }
+                    },
+                    "basicTreatmentChannel": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "version",
+                    "contexts",
+                    "nodes",
+                    "basicTreatment",
+                    "basicTreatmentChannel"
+                  ]
+                },
+                "example": {
+                  "version": "1",
+                  "contexts": [
+                    "digital/standard"
+                  ],
+                  "nodes": [
+                    {
+                      "kind": "start",
+                      "name": "Start",
+                      "contexts": [
+                        "digital/standard"
+                      ],
+                      "previewAvailable": true
+                    }
+                  ],
+                  "basicTreatment": [],
+                  "basicTreatmentChannel": "voice"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
+    "/api/admin/workflows": {
+      "get": {
+        "operationId": "listWorkflows",
+        "tags": [
+          "Workflow design"
+        ],
+        "summary": "Find workflows",
+        "x-summary-fr-CA": "Rechercher des flux",
+        "description": "Read up to 100 workflows. An active value of zero means unpublished.\n\n**Français (Canada)** — Consultez jusqu’à 100 flux. La valeur zéro du champ active indique un flux non publié.\n\n**Access** — Tenant Admin",
+        "x-description-fr-CA": "Consultez jusqu’à 100 flux. La valeur zéro du champ active indique un flux non publié.",
+        "x-access": "Tenant Admin",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Workflow headers.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "workflows": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Workflow"
+                      }
+                    }
+                  },
+                  "required": [
+                    "workflows"
+                  ]
+                },
+                "example": {
+                  "workflows": [
+                    {
+                      "id": "22222222-2222-4222-8222-222222222222",
+                      "name": "Trial",
+                      "channel": "digital",
+                      "role": "standard",
+                      "head": 1,
+                      "active": 0
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      },
+      "post": {
+        "operationId": "createWorkflow",
+        "tags": [
+          "Workflow design"
+        ],
+        "summary": "Create a draft",
+        "x-summary-fr-CA": "Créer un brouillon",
+        "description": "Choose a unique name. The first revision is saved without publication. Check the list before resubmitting after a timeout.\n\n**Français (Canada)** — Choisissez un nom unique. La première révision reste en brouillon. Consultez la liste avant de réessayer après un délai dépassé.\n\n**Access** — Tenant Admin",
+        "x-description-fr-CA": "Choisissez un nom unique. La première révision reste en brouillon. Consultez la liste avant de réessayer après un délai dépassé.",
+        "x-access": "Tenant Admin",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Exact HTTPS origin of the current tenant. No trailing slash."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "JSON · 147456 bytes maximum",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120
+                  },
+                  "graph": {
+                    "$ref": "#/components/schemas/Graph"
+                  }
+                },
+                "required": [
+                  "name",
+                  "graph"
+                ]
+              },
+              "example": {
+                "name": "Trial",
+                "graph": {
+                  "channel": "digital",
+                  "role": "standard",
+                  "nodes": [
+                    {
+                      "id": "start",
+                      "kind": "start",
+                      "exits": {
+                        "next": "raise"
+                      }
+                    },
+                    {
+                      "id": "raise",
+                      "kind": "setVariable",
+                      "config": {
+                        "variable": "total",
+                        "operation": "expression",
+                        "resultKind": "int",
+                        "value": "count * 2"
+                      },
+                      "exits": {
+                        "next": "test"
+                      }
+                    },
+                    {
+                      "id": "test",
+                      "kind": "condition",
+                      "config": {
+                        "branches": [
+                          {
+                            "exit": "branch:match",
+                            "formula": "total == 6"
+                          }
+                        ]
+                      },
+                      "exits": {
+                        "branch:match": "yes",
+                        "otherwise": "no"
+                      }
+                    },
+                    {
+                      "id": "yes",
+                      "kind": "disconnect"
+                    },
+                    {
+                      "id": "no",
+                      "kind": "disconnect"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Current draft, head, active revision and history.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                },
+                "example": {
+                  "id": "22222222-2222-4222-8222-222222222222",
+                  "name": "Trial",
+                  "channel": "digital",
+                  "role": "standard",
+                  "head": 1,
+                  "active": 0,
+                  "revision": {
+                    "number": 1,
+                    "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                    "createdAt": "2026-12-07T15:00:00Z",
+                    "graph": {
+                      "channel": "digital",
+                      "role": "standard",
+                      "nodes": [
+                        {
+                          "id": "start",
+                          "kind": "start",
+                          "exits": {
+                            "next": "raise"
+                          }
+                        },
+                        {
+                          "id": "raise",
+                          "kind": "setVariable",
+                          "config": {
+                            "variable": "total",
+                            "operation": "expression",
+                            "resultKind": "int",
+                            "value": "count * 2"
+                          },
+                          "exits": {
+                            "next": "test"
+                          }
+                        },
+                        {
+                          "id": "test",
+                          "kind": "condition",
+                          "config": {
+                            "branches": [
+                              {
+                                "exit": "branch:match",
+                                "formula": "total == 6"
+                              }
+                            ]
+                          },
+                          "exits": {
+                            "branch:match": "yes",
+                            "otherwise": "no"
+                          }
+                        },
+                        {
+                          "id": "yes",
+                          "kind": "disconnect"
+                        },
+                        {
+                          "id": "no",
+                          "kind": "disconnect"
+                        }
+                      ],
+                      "revision": "r1"
+                    },
+                    "graphText": "{\"channel\":\"digital\",\"role\":\"standard\",\"nodes\":[{\"id\":\"start\",\"kind\":\"start\",\"exits\":{\"next\":\"raise\"}},{\"id\":\"raise\",\"kind\":\"setVariable\",\"config\":{\"variable\":\"total\",\"operation\":\"expression\",\"resultKind\":\"int\",\"value\":\"count * 2\"},\"exits\":{\"next\":\"test\"}},{\"id\":\"test\",\"kind\":\"condition\",\"config\":{\"branches\":[{\"exit\":\"branch:match\",\"formula\":\"total == 6\"}]},\"exits\":{\"branch:match\":\"yes\",\"otherwise\":\"no\"}},{\"id\":\"yes\",\"kind\":\"disconnect\"},{\"id\":\"no\",\"kind\":\"disconnect\"}],\"revision\":\"r1\"}"
+                  },
+                  "revisions": [
+                    {
+                      "number": 1,
+                      "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                      "createdAt": "2026-12-07T15:00:00Z"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "422": {
+            "description": "Correct the graph, sample types or revision fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "issues": {
+                      "$ref": "#/components/schemas/Issues"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                },
+                "example": {
+                  "error": "invalid workflow",
+                  "issues": [
+                    {
+                      "code": "formula_type",
+                      "nodeId": "test",
+                      "message": "Check the formula, its input types and the requested result."
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
+    "/api/admin/workflows/{id}": {
+      "get": {
+        "operationId": "readWorkflow",
+        "tags": [
+          "Workflow design"
+        ],
+        "summary": "Open a draft",
+        "x-summary-fr-CA": "Ouvrir un brouillon",
+        "description": "Read head and active before saving or publishing.\n\n**Français (Canada)** — Lisez les valeurs head et active avant d’enregistrer ou de publier.\n\n**Access** — Tenant Admin",
+        "x-description-fr-CA": "Lisez les valeurs head et active avant d’enregistrer ou de publier.",
+        "x-access": "Tenant Admin",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Workflow ID in the signed-in tenant."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current draft, head, active revision and history.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                },
+                "example": {
+                  "id": "22222222-2222-4222-8222-222222222222",
+                  "name": "Trial",
+                  "channel": "digital",
+                  "role": "standard",
+                  "head": 1,
+                  "active": 0,
+                  "revision": {
+                    "number": 1,
+                    "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                    "createdAt": "2026-12-07T15:00:00Z",
+                    "graph": {
+                      "channel": "digital",
+                      "role": "standard",
+                      "nodes": [
+                        {
+                          "id": "start",
+                          "kind": "start",
+                          "exits": {
+                            "next": "raise"
+                          }
+                        },
+                        {
+                          "id": "raise",
+                          "kind": "setVariable",
+                          "config": {
+                            "variable": "total",
+                            "operation": "expression",
+                            "resultKind": "int",
+                            "value": "count * 2"
+                          },
+                          "exits": {
+                            "next": "test"
+                          }
+                        },
+                        {
+                          "id": "test",
+                          "kind": "condition",
+                          "config": {
+                            "branches": [
+                              {
+                                "exit": "branch:match",
+                                "formula": "total == 6"
+                              }
+                            ]
+                          },
+                          "exits": {
+                            "branch:match": "yes",
+                            "otherwise": "no"
+                          }
+                        },
+                        {
+                          "id": "yes",
+                          "kind": "disconnect"
+                        },
+                        {
+                          "id": "no",
+                          "kind": "disconnect"
+                        }
+                      ],
+                      "revision": "r1"
+                    },
+                    "graphText": "{\"channel\":\"digital\",\"role\":\"standard\",\"nodes\":[{\"id\":\"start\",\"kind\":\"start\",\"exits\":{\"next\":\"raise\"}},{\"id\":\"raise\",\"kind\":\"setVariable\",\"config\":{\"variable\":\"total\",\"operation\":\"expression\",\"resultKind\":\"int\",\"value\":\"count * 2\"},\"exits\":{\"next\":\"test\"}},{\"id\":\"test\",\"kind\":\"condition\",\"config\":{\"branches\":[{\"exit\":\"branch:match\",\"formula\":\"total == 6\"}]},\"exits\":{\"branch:match\":\"yes\",\"otherwise\":\"no\"}},{\"id\":\"yes\",\"kind\":\"disconnect\"},{\"id\":\"no\",\"kind\":\"disconnect\"}],\"revision\":\"r1\"}"
+                  },
+                  "revisions": [
+                    {
+                      "number": 1,
+                      "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                      "createdAt": "2026-12-07T15:00:00Z"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
+    "/api/admin/workflows/{id}/revisions/{number}": {
+      "get": {
+        "operationId": "readRevision",
+        "tags": [
+          "Workflow design"
+        ],
+        "summary": "Inspect a saved revision",
+        "x-summary-fr-CA": "Consulter une révision enregistrée",
+        "description": "Use a positive revision number from the workflow history.\n\n**Français (Canada)** — Utilisez un numéro de révision positif provenant de l’historique du flux.\n\n**Access** — Tenant Admin",
+        "x-description-fr-CA": "Utilisez un numéro de révision positif provenant de l’historique du flux.",
+        "x-access": "Tenant Admin",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Workflow ID in the signed-in tenant."
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 1
+            },
+            "description": "Saved revision number."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Immutable graph and digest.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Revision"
+                },
+                "example": {
+                  "number": 1,
+                  "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "createdAt": "2026-12-07T15:00:00Z",
+                  "graph": {
+                    "channel": "digital",
+                    "role": "standard",
+                    "nodes": [
+                      {
+                        "id": "start",
+                        "kind": "start",
+                        "exits": {
+                          "next": "raise"
+                        }
+                      },
+                      {
+                        "id": "raise",
+                        "kind": "setVariable",
+                        "config": {
+                          "variable": "total",
+                          "operation": "expression",
+                          "resultKind": "int",
+                          "value": "count * 2"
+                        },
+                        "exits": {
+                          "next": "test"
+                        }
+                      },
+                      {
+                        "id": "test",
+                        "kind": "condition",
+                        "config": {
+                          "branches": [
+                            {
+                              "exit": "branch:match",
+                              "formula": "total == 6"
+                            }
+                          ]
+                        },
+                        "exits": {
+                          "branch:match": "yes",
+                          "otherwise": "no"
+                        }
+                      },
+                      {
+                        "id": "yes",
+                        "kind": "disconnect"
+                      },
+                      {
+                        "id": "no",
+                        "kind": "disconnect"
+                      }
+                    ],
+                    "revision": "r1"
+                  },
+                  "graphText": "{\"channel\":\"digital\",\"role\":\"standard\",\"nodes\":[{\"id\":\"start\",\"kind\":\"start\",\"exits\":{\"next\":\"raise\"}},{\"id\":\"raise\",\"kind\":\"setVariable\",\"config\":{\"variable\":\"total\",\"operation\":\"expression\",\"resultKind\":\"int\",\"value\":\"count * 2\"},\"exits\":{\"next\":\"test\"}},{\"id\":\"test\",\"kind\":\"condition\",\"config\":{\"branches\":[{\"exit\":\"branch:match\",\"formula\":\"total == 6\"}]},\"exits\":{\"branch:match\":\"yes\",\"otherwise\":\"no\"}},{\"id\":\"yes\",\"kind\":\"disconnect\"},{\"id\":\"no\",\"kind\":\"disconnect\"}],\"revision\":\"r1\"}"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
+    "/api/admin/workflows/{id}/save": {
+      "post": {
+        "operationId": "saveWorkflow",
+        "tags": [
+          "Workflow design"
+        ],
+        "summary": "Save a new revision",
+        "x-summary-fr-CA": "Enregistrer une nouvelle révision",
+        "description": "Send the last observed head. Refresh on conflict. Saving leaves the active revision unchanged.\n\n**Français (Canada)** — Fournissez la dernière valeur head connue. Actualisez les données en cas de conflit. La révision active reste inchangée.\n\n**Access** — Tenant Admin",
+        "x-description-fr-CA": "Fournissez la dernière valeur head connue. Actualisez les données en cas de conflit. La révision active reste inchangée.",
+        "x-access": "Tenant Admin",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Workflow ID in the signed-in tenant."
+          },
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Exact HTTPS origin of the current tenant. No trailing slash."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "JSON · 147456 bytes maximum",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "expectedHead": {
+                    "type": "integer",
+                    "format": "int64",
+                    "minimum": 1
+                  },
+                  "graph": {
+                    "$ref": "#/components/schemas/Graph"
+                  }
+                },
+                "required": [
+                  "expectedHead",
+                  "graph"
+                ]
+              },
+              "example": {
+                "expectedHead": 1,
+                "graph": {
+                  "channel": "digital",
+                  "role": "standard",
+                  "nodes": [
+                    {
+                      "id": "start",
+                      "kind": "start",
+                      "exits": {
+                        "next": "raise"
+                      }
+                    },
+                    {
+                      "id": "raise",
+                      "kind": "setVariable",
+                      "config": {
+                        "variable": "total",
+                        "operation": "expression",
+                        "resultKind": "int",
+                        "value": "count * 2"
+                      },
+                      "exits": {
+                        "next": "test"
+                      }
+                    },
+                    {
+                      "id": "test",
+                      "kind": "condition",
+                      "config": {
+                        "branches": [
+                          {
+                            "exit": "branch:match",
+                            "formula": "total == 6"
+                          }
+                        ]
+                      },
+                      "exits": {
+                        "branch:match": "yes",
+                        "otherwise": "no"
+                      }
+                    },
+                    {
+                      "id": "yes",
+                      "kind": "disconnect"
+                    },
+                    {
+                      "id": "no",
+                      "kind": "disconnect"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "New head revision.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                },
+                "example": {
+                  "id": "22222222-2222-4222-8222-222222222222",
+                  "name": "Trial",
+                  "channel": "digital",
+                  "role": "standard",
+                  "head": 2,
+                  "active": 0,
+                  "revision": {
+                    "number": 2,
+                    "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                    "createdAt": "2026-12-07T15:00:00Z",
+                    "graph": {
+                      "channel": "digital",
+                      "role": "standard",
+                      "nodes": [
+                        {
+                          "id": "start",
+                          "kind": "start",
+                          "exits": {
+                            "next": "raise"
+                          }
+                        },
+                        {
+                          "id": "raise",
+                          "kind": "setVariable",
+                          "config": {
+                            "variable": "total",
+                            "operation": "expression",
+                            "resultKind": "int",
+                            "value": "count * 2"
+                          },
+                          "exits": {
+                            "next": "test"
+                          }
+                        },
+                        {
+                          "id": "test",
+                          "kind": "condition",
+                          "config": {
+                            "branches": [
+                              {
+                                "exit": "branch:match",
+                                "formula": "total == 6"
+                              }
+                            ]
+                          },
+                          "exits": {
+                            "branch:match": "yes",
+                            "otherwise": "no"
+                          }
+                        },
+                        {
+                          "id": "yes",
+                          "kind": "disconnect"
+                        },
+                        {
+                          "id": "no",
+                          "kind": "disconnect"
+                        }
+                      ],
+                      "revision": "r2"
+                    },
+                    "graphText": "{\"channel\":\"digital\",\"role\":\"standard\",\"nodes\":[{\"id\":\"start\",\"kind\":\"start\",\"exits\":{\"next\":\"raise\"}},{\"id\":\"raise\",\"kind\":\"setVariable\",\"config\":{\"variable\":\"total\",\"operation\":\"expression\",\"resultKind\":\"int\",\"value\":\"count * 2\"},\"exits\":{\"next\":\"test\"}},{\"id\":\"test\",\"kind\":\"condition\",\"config\":{\"branches\":[{\"exit\":\"branch:match\",\"formula\":\"total == 6\"}]},\"exits\":{\"branch:match\":\"yes\",\"otherwise\":\"no\"}},{\"id\":\"yes\",\"kind\":\"disconnect\"},{\"id\":\"no\",\"kind\":\"disconnect\"}],\"revision\":\"r2\"}"
+                  },
+                  "revisions": [
+                    {
+                      "number": 2,
+                      "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                      "createdAt": "2026-12-07T15:00:00Z"
+                    },
+                    {
+                      "number": 1,
+                      "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                      "createdAt": "2026-12-07T15:00:00Z"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "422": {
+            "description": "Correct the graph, sample types or revision fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "issues": {
+                      "$ref": "#/components/schemas/Issues"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                },
+                "example": {
+                  "error": "invalid workflow",
+                  "issues": [
+                    {
+                      "code": "formula_type",
+                      "nodeId": "test",
+                      "message": "Check the formula, its input types and the requested result."
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
+    "/api/admin/workflows/{id}/publish": {
+      "post": {
+        "operationId": "publishWorkflow",
+        "tags": [
+          "Workflow design"
+        ],
+        "summary": "Publish a validated draft",
+        "x-summary-fr-CA": "Publier un brouillon validé",
+        "description": "Match both the head and active revisions. Use zero for the first publication. Standard digital formulas are for synthetic execution.\n\n**Français (Canada)** — Vérifiez les révisions courante et active. Utilisez zéro pour la première publication. Les formules numériques standard servent aux essais fictifs.\n\n**Access** — Tenant Admin",
+        "x-description-fr-CA": "Vérifiez les révisions courante et active. Utilisez zéro pour la première publication. Les formules numériques standard servent aux essais fictifs.",
+        "x-access": "Tenant Admin",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Workflow ID in the signed-in tenant."
+          },
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Exact HTTPS origin of the current tenant. No trailing slash."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "JSON · 16384 bytes maximum",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "expectedHead": {
+                    "type": "integer",
+                    "format": "int64",
+                    "minimum": 1
+                  },
+                  "expectedActive": {
+                    "type": "integer",
+                    "format": "int64",
+                    "minimum": 0
+                  },
+                  "callbackAlert": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "expectedHead",
+                  "expectedActive"
+                ]
+              },
+              "example": {
+                "expectedHead": 1,
+                "expectedActive": 0
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Published workflow.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                },
+                "example": {
+                  "id": "22222222-2222-4222-8222-222222222222",
+                  "name": "Trial",
+                  "channel": "digital",
+                  "role": "standard",
+                  "head": 1,
+                  "active": 1,
+                  "revision": {
+                    "number": 1,
+                    "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                    "createdAt": "2026-12-07T15:00:00Z",
+                    "graph": {
+                      "channel": "digital",
+                      "role": "standard",
+                      "nodes": [
+                        {
+                          "id": "start",
+                          "kind": "start",
+                          "exits": {
+                            "next": "raise"
+                          }
+                        },
+                        {
+                          "id": "raise",
+                          "kind": "setVariable",
+                          "config": {
+                            "variable": "total",
+                            "operation": "expression",
+                            "resultKind": "int",
+                            "value": "count * 2"
+                          },
+                          "exits": {
+                            "next": "test"
+                          }
+                        },
+                        {
+                          "id": "test",
+                          "kind": "condition",
+                          "config": {
+                            "branches": [
+                              {
+                                "exit": "branch:match",
+                                "formula": "total == 6"
+                              }
+                            ]
+                          },
+                          "exits": {
+                            "branch:match": "yes",
+                            "otherwise": "no"
+                          }
+                        },
+                        {
+                          "id": "yes",
+                          "kind": "disconnect"
+                        },
+                        {
+                          "id": "no",
+                          "kind": "disconnect"
+                        }
+                      ],
+                      "revision": "r1"
+                    },
+                    "graphText": "{\"channel\":\"digital\",\"role\":\"standard\",\"nodes\":[{\"id\":\"start\",\"kind\":\"start\",\"exits\":{\"next\":\"raise\"}},{\"id\":\"raise\",\"kind\":\"setVariable\",\"config\":{\"variable\":\"total\",\"operation\":\"expression\",\"resultKind\":\"int\",\"value\":\"count * 2\"},\"exits\":{\"next\":\"test\"}},{\"id\":\"test\",\"kind\":\"condition\",\"config\":{\"branches\":[{\"exit\":\"branch:match\",\"formula\":\"total == 6\"}]},\"exits\":{\"branch:match\":\"yes\",\"otherwise\":\"no\"}},{\"id\":\"yes\",\"kind\":\"disconnect\"},{\"id\":\"no\",\"kind\":\"disconnect\"}],\"revision\":\"r1\"}"
+                  },
+                  "revisions": [
+                    {
+                      "number": 1,
+                      "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                      "createdAt": "2026-12-07T15:00:00Z"
+                    }
+                  ],
+                  "publication": {
+                    "number": 1,
+                    "previous": 0,
+                    "createdAt": "2026-12-07T15:00:00Z"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "422": {
+            "description": "Correct the graph, sample types or revision fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "issues": {
+                      "$ref": "#/components/schemas/Issues"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                },
+                "example": {
+                  "error": "invalid workflow",
+                  "issues": [
+                    {
+                      "code": "formula_type",
+                      "nodeId": "test",
+                      "message": "Check the formula, its input types and the requested result."
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
+    "/api/admin/workflows/preview": {
+      "post": {
+        "operationId": "previewGraph",
+        "tags": [
+          "Workflow tests"
+        ],
+        "summary": "Preview a draft with sample values",
+        "x-summary-fr-CA": "Simuler un brouillon avec des valeurs fictives",
+        "description": "Run without saving or reading tenant defaults. Check status even on HTTP 200. An unhandled formula failure returns evaluation_error.\n\n**Français (Canada)** — Faites un essai sans enregistrement ni valeurs par défaut. Vérifiez status même après une réponse HTTP 200. Une erreur de formule non traitée produit evaluation_error.\n\n**Access** — Tenant Admin",
+        "x-description-fr-CA": "Faites un essai sans enregistrement ni valeurs par défaut. Vérifiez status même après une réponse HTTP 200. Une erreur de formule non traitée produit evaluation_error.",
+        "x-access": "Tenant Admin",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Exact HTTPS origin of the current tenant. No trailing slash."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "JSON · 147456 bytes maximum",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "graph": {
+                    "$ref": "#/components/schemas/Graph"
+                  },
+                  "variables": {
+                    "$ref": "#/components/schemas/Samples"
+                  },
+                  "expectedDigest": {
+                    "type": "string"
+                  },
+                  "bookedCallbacks": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "graph"
+                ]
+              },
+              "example": {
+                "graph": {
+                  "channel": "digital",
+                  "role": "standard",
+                  "nodes": [
+                    {
+                      "id": "start",
+                      "kind": "start",
+                      "exits": {
+                        "next": "raise"
+                      }
+                    },
+                    {
+                      "id": "raise",
+                      "kind": "setVariable",
+                      "config": {
+                        "variable": "total",
+                        "operation": "expression",
+                        "resultKind": "int",
+                        "value": "count * 2"
+                      },
+                      "exits": {
+                        "next": "test"
+                      }
+                    },
+                    {
+                      "id": "test",
+                      "kind": "condition",
+                      "config": {
+                        "branches": [
+                          {
+                            "exit": "branch:match",
+                            "formula": "total == 6"
+                          }
+                        ]
+                      },
+                      "exits": {
+                        "branch:match": "yes",
+                        "otherwise": "no"
+                      }
+                    },
+                    {
+                      "id": "yes",
+                      "kind": "disconnect"
+                    },
+                    {
+                      "id": "no",
+                      "kind": "disconnect"
+                    }
+                  ]
+                },
+                "variables": {
+                  "count": 3
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Inspect status, issues and the ordered trace.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Preview"
+                },
+                "example": {
+                  "status": "completed",
+                  "revision": "draft",
+                  "trace": [
+                    {
+                      "nodeId": "start",
+                      "kind": "start",
+                      "exit": "next"
+                    },
+                    {
+                      "nodeId": "raise",
+                      "kind": "setVariable",
+                      "exit": "next"
+                    },
+                    {
+                      "nodeId": "test",
+                      "kind": "condition",
+                      "exit": "branch:match"
+                    },
+                    {
+                      "nodeId": "yes",
+                      "kind": "disconnect"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "408": {
+            "description": "Preview timed out. Simplify the graph.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Preview"
+                },
+                "example": {
+                  "status": "canceled"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Reload the expected graph digest.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Preview"
+                },
+                "example": {
+                  "status": "revision_mismatch"
+                }
+              }
+            }
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "422": {
+            "description": "Correct the graph or sample inputs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Preview"
+                },
+                "example": {
+                  "status": "invalid_input"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
+    "/api/admin/workflows/{id}/runs": {
+      "post": {
+        "operationId": "runWorkflow",
+        "tags": [
+          "Workflow tests"
+        ],
+        "summary": "Run a published workflow with samples",
+        "x-summary-fr-CA": "Tester un flux publié avec des valeurs fictives",
+        "description": "Use the active revision and a fresh UUID. Repeat the identical request after a timeout. Changing the payload under the same ID conflicts.\n\n**Français (Canada)** — Utilisez la révision active et un nouvel UUID. En cas de délai dépassé, répétez la demande à l’identique. Un changement sous le même identifiant crée un conflit.\n\n**Access** — Tenant Admin",
+        "x-description-fr-CA": "Utilisez la révision active et un nouvel UUID. En cas de délai dépassé, répétez la demande à l’identique. Un changement sous le même identifiant crée un conflit.",
+        "x-access": "Tenant Admin",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Workflow ID in the signed-in tenant."
+          },
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Exact HTTPS origin of the current tenant. No trailing slash."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "JSON · 147456 bytes maximum",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "requestId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "expectedActive": {
+                    "type": "integer",
+                    "format": "int64",
+                    "minimum": 1
+                  },
+                  "variables": {
+                    "$ref": "#/components/schemas/Samples"
+                  }
+                },
+                "required": [
+                  "requestId",
+                  "expectedActive"
+                ]
+              },
+              "example": {
+                "requestId": "33333333-3333-4333-8333-333333333333",
+                "expectedActive": 1,
+                "variables": {
+                  "count": 3
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Saved decision or exact replay. Inspect status and trace.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Run"
+                },
+                "example": {
+                  "requestId": "33333333-3333-4333-8333-333333333333",
+                  "revision": 1,
+                  "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "createdAt": "2026-12-07T15:00:00Z",
+                  "status": "completed",
+                  "trace": [
+                    {
+                      "nodeId": "start",
+                      "kind": "start",
+                      "exit": "next"
+                    },
+                    {
+                      "nodeId": "raise",
+                      "kind": "setVariable",
+                      "exit": "next"
+                    },
+                    {
+                      "nodeId": "test",
+                      "kind": "condition",
+                      "exit": "branch:match"
+                    },
+                    {
+                      "nodeId": "yes",
+                      "kind": "disconnect"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "422": {
+            "description": "Correct the graph, sample types or revision fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "issues": {
+                      "$ref": "#/components/schemas/Issues"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                },
+                "example": {
+                  "error": "invalid workflow",
+                  "issues": [
+                    {
+                      "code": "formula_type",
+                      "nodeId": "test",
+                      "message": "Check the formula, its input types and the requested result."
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      },
+      "get": {
+        "operationId": "listWorkflowRuns",
+        "tags": [
+          "Workflow tests"
+        ],
+        "summary": "Review synthetic decisions",
+        "x-summary-fr-CA": "Consulter les décisions simulées",
+        "description": "Review recorded status and paths without resubmitting a run.\n\n**Français (Canada)** — Vérifiez les états et les chemins enregistrés sans relancer l’essai.\n\n**Access** — Tenant Admin",
+        "x-description-fr-CA": "Vérifiez les états et les chemins enregistrés sans relancer l’essai.",
+        "x-access": "Tenant Admin",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Workflow ID in the signed-in tenant."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Recorded synthetic runs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "runs": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Run"
+                      }
+                    }
+                  },
+                  "required": [
+                    "runs"
+                  ]
+                },
+                "example": {
+                  "runs": [
+                    {
+                      "requestId": "33333333-3333-4333-8333-333333333333",
+                      "revision": 1,
+                      "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                      "createdAt": "2026-12-07T15:00:00Z",
+                      "status": "completed",
+                      "trace": [
+                        {
+                          "nodeId": "start",
+                          "kind": "start",
+                          "exit": "next"
+                        },
+                        {
+                          "nodeId": "raise",
+                          "kind": "setVariable",
+                          "exit": "next"
+                        },
+                        {
+                          "nodeId": "test",
+                          "kind": "condition",
+                          "exit": "branch:match"
+                        },
+                        {
+                          "nodeId": "yes",
+                          "kind": "disconnect"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
+    "/api/admin/setup": {
+      "get": {
+        "operationId": "readSetup",
+        "tags": [
+          "Tenant settings"
+        ],
+        "summary": "Inspect tenant settings",
+        "x-summary-fr-CA": "Consulter les paramètres du locataire",
+        "description": "Use the tenant portal. Read Revision as a string. Check Owner, Actor and Permissions before editing or testing.\n\n**Français (Canada)** — Utilisez le portail du locataire. Lisez Revision comme texte. Vérifiez Owner, Actor et Permissions avant toute modification ou simulation.\n\n**Access** — Tenant Admin",
+        "x-description-fr-CA": "Utilisez le portail du locataire. Lisez Revision comme texte. Vérifiez Owner, Actor et Permissions avant toute modification ou simulation.",
+        "x-access": "Tenant Admin",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Permitted settings and current revision. Example is abbreviated.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Settings"
+                },
+                "example": {
+                  "Revision": "1",
+                  "Actor": "33333333-3333-4333-8333-333333333333",
+                  "Owner": "33333333-3333-4333-8333-333333333333",
+                  "Permissions": [
+                    "variables"
+                  ],
+                  "Config": {
+                    "Variables": []
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      },
+      "post": {
+        "operationId": "tryDigitalRule",
+        "tags": [
+          "Tenant settings"
+        ],
+        "summary": "Test a digital rule",
+        "x-summary-fr-CA": "Essayer une règle numérique",
+        "description": "Documented variant: expressionPreview only. Use the current Revision and synthetic values. No write or default lookup. Value is limited to 128 KiB. HTTP 200 contains JSON text in result or a typeProblem code. Other sections can change settings.\n\n**Français (Canada)** — Seule la variante expressionPreview est décrite. Utilisez la révision actuelle et des valeurs fictives. Aucun enregistrement. La limite de Value est de 128 Kio. Vérifiez result ou typeProblem. D’autres sections peuvent modifier les paramètres.\n\n**Access** — Tenant settings owner",
+        "x-description-fr-CA": "Seule la variante expressionPreview est décrite. Utilisez la révision actuelle et des valeurs fictives. Aucun enregistrement. La limite de Value est de 128 Kio. Vérifiez result ou typeProblem. D’autres sections peuvent modifier les paramètres.",
+        "x-access": "Tenant settings owner",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Exact HTTPS origin of the current tenant. No trailing slash."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "JSON · 2097152 bytes maximum",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "Section": {
+                    "type": "string",
+                    "enum": [
+                      "expressionPreview"
+                    ]
+                  },
+                  "Revision": {
+                    "type": "string"
+                  },
+                  "Value": {
+                    "$ref": "#/components/schemas/Trial"
+                  }
+                },
+                "required": [
+                  "Section",
+                  "Revision",
+                  "Value"
+                ]
+              },
+              "example": {
+                "Section": "expressionPreview",
+                "Revision": "1",
+                "Value": {
+                  "operation": "condition",
+                  "value": "count * 2 > 5",
+                  "variables": {
+                    "count": 3
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Check result or correct the reported problem.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "result": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "result"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "typeProblem": {
+                          "type": "string",
+                          "enum": [
+                            "invalid",
+                            "type",
+                            "input",
+                            "evaluation"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "typeProblem"
+                      ]
+                    }
+                  ]
+                },
+                "example": {
+                  "result": "true"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
+    "/api/admin/setup/preview": {
+      "post": {
+        "operationId": "previewRouting",
+        "tags": [
+          "Tenant settings"
+        ],
+        "summary": "Test routing hours",
+        "x-summary-fr-CA": "Vérifier les heures de routage",
+        "description": "Send the current Revision and an explicit instant. Omit ResourceID to check business hours only.\n\n**Français (Canada)** — Fournissez la révision actuelle et un instant précis. Omettez ResourceID pour vérifier uniquement les heures d’ouverture.\n\n**Access** — Tenant Admin",
+        "x-description-fr-CA": "Fournissez la révision actuelle et un instant précis. Omettez ResourceID pour vérifier uniquement les heures d’ouverture.",
+        "x-access": "Tenant Admin",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Exact HTTPS origin of the current tenant. No trailing slash."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "JSON · 2097152 bytes maximum",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "Revision": {
+                    "type": "string"
+                  },
+                  "Value": {
+                    "type": "object",
+                    "properties": {
+                      "At": {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      "ResourceID": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "Routing": {
+                        "type": "object"
+                      }
+                    }
+                  }
+                },
+                "required": [
+                  "Revision",
+                  "Value"
+                ]
+              },
+              "example": {
+                "Revision": "1",
+                "Value": {
+                  "At": "2026-12-07T15:00:00Z"
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Local time and routing decision.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "LocalTime": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "Open": {
+                      "type": "boolean"
+                    },
+                    "Reason": {
+                      "type": "string"
+                    },
+                    "Eligible": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "format": "uuid"
+                      }
+                    },
+                    "Target": {
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "LocalTime",
+                    "Open",
+                    "Reason",
+                    "Eligible",
+                    "Target"
+                  ]
+                },
+                "example": {
+                  "LocalTime": "2026-12-07T15:00:00Z",
+                  "Open": true,
+                  "Reason": "Open",
+                  "Eligible": [],
+                  "Target": {}
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "session": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "__Host-poutinev2",
+        "description": "Secure session from tenant sign-in. Never copy a live cookie into documentation."
+      }
+    },
+    "schemas": {
+      "Problem": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "error"
+        ]
+      },
+      "Session": {
+        "type": "object",
+        "properties": {
+          "userId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "email": {
+            "type": "string"
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "tenantId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "tenantSlug": {
+            "type": "string"
+          },
+          "tenantName": {
+            "type": "string"
+          },
+          "workspaceUpdates": {
+            "type": "boolean"
+          },
+          "workspaceStream": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "userId",
+          "email",
+          "displayName",
+          "role",
+          "tenantId",
+          "tenantSlug",
+          "tenantName"
+        ]
+      },
+      "Queue": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ]
+      },
+      "Member": {
+        "type": "object",
+        "properties": {
+          "agentId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "skills": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "reserveAgent": {
+            "type": "boolean"
+          },
+          "slotEnabled": {
+            "type": "boolean"
+          },
+          "dispatchPriority": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "digitalMax": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "capacityRevision": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "channelLimits": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "properties": {
+                "ready": {
+                  "type": "boolean"
+                },
+                "max": {
+                  "type": "integer",
+                  "format": "int64"
+                }
+              },
+              "required": [
+                "ready",
+                "max"
+              ]
+            }
+          }
+        },
+        "required": [
+          "agentId",
+          "skills",
+          "reserveAgent",
+          "slotEnabled",
+          "dispatchPriority"
+        ]
+      },
+      "Priority": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "requiredSkill": {
+            "type": "string"
+          },
+          "overflowSeconds": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 86400
+          },
+          "members": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Member"
+            }
+          },
+          "offeredSeconds": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        },
+        "required": [
+          "revision",
+          "requiredSkill",
+          "overflowSeconds",
+          "members",
+          "offeredSeconds"
+        ]
+      },
+      "Interaction": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "queueId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "offerExpiresAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "queueId",
+          "subject",
+          "state",
+          "revision",
+          "offerExpiresAt"
+        ]
+      },
+      "Receipt": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "queueId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "offerExpiresAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "eventId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "receivedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "queueId",
+          "subject",
+          "state",
+          "revision",
+          "offerExpiresAt",
+          "eventId",
+          "receivedAt"
+        ]
+      },
+      "Presence": {
+        "type": "object",
+        "properties": {
+          "generation": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "generation",
+          "expiresAt"
+        ]
+      },
+      "Agent": {
+        "type": "object",
+        "properties": {
+          "available": {
+            "type": "boolean"
+          },
+          "work": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Interaction"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "presence": {
+            "$ref": "#/components/schemas/Presence"
+          },
+          "presenceInUse": {
+            "type": "boolean"
+          },
+          "digitalMax": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "channelOccupied": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          "channelLimits": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "available",
+          "work"
+        ]
+      },
+      "Samples": {
+        "type": "object",
+        "maxProperties": 128,
+        "additionalProperties": {
+          "oneOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "integer",
+              "format": "int64"
+            },
+            {
+              "type": "string"
+            }
+          ]
+        },
+        "description": "Ordinary variable names only. Text up to 4,096 bytes. Use explicit offsets for date-time samples."
+      },
+      "Node": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "exits": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "config": {
+            "type": "object",
+            "description": "Standard digital conditions accept a boolean formula in a branch. Set variable accepts expression, template or concatenate.",
+            "properties": {
+              "variable": {
+                "type": "string"
+              },
+              "operation": {
+                "type": "string"
+              },
+              "resultKind": {
+                "enum": [
+                  "int",
+                  "string",
+                  "bool"
+                ]
+              },
+              "value": {
+                "type": [
+                  "string",
+                  "integer",
+                  "boolean"
+                ]
+              },
+              "branches": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "exit": {
+                      "type": "string"
+                    },
+                    "formula": {
+                      "type": "string",
+                      "maxLength": 2000
+                    }
+                  },
+                  "required": [
+                    "exit"
+                  ]
+                }
+              }
+            }
+          },
+          "position": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ]
+          },
+          "width": {
+            "type": "number"
+          },
+          "height": {
+            "type": "number"
+          },
+          "comment": {
+            "type": "string"
+          },
+          "basicTreatment": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string"
+                },
+                "target": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "kind"
+              ]
+            }
+          }
+        },
+        "required": [
+          "id",
+          "kind"
+        ]
+      },
+      "Graph": {
+        "type": "object",
+        "properties": {
+          "channel": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "loopBackNodeId": {
+            "type": "string"
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Node"
+            },
+            "minItems": 1,
+            "maxItems": 256
+          }
+        },
+        "required": [
+          "channel",
+          "role",
+          "nodes"
+        ]
+      },
+      "Workflow": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "channel": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "head": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "active": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "channel",
+          "role",
+          "head",
+          "active"
+        ]
+      },
+      "RevisionInfo": {
+        "type": "object",
+        "properties": {
+          "number": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "digest": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "number",
+          "digest",
+          "createdAt"
+        ]
+      },
+      "Revision": {
+        "type": "object",
+        "properties": {
+          "number": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "digest": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "graph": {
+            "$ref": "#/components/schemas/Graph"
+          },
+          "graphText": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "number",
+          "digest",
+          "createdAt",
+          "graph",
+          "graphText"
+        ]
+      },
+      "Detail": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "channel": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "head": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "active": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "revision": {
+            "$ref": "#/components/schemas/Revision"
+          },
+          "revisions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RevisionInfo"
+            }
+          },
+          "publication": {
+            "type": "object",
+            "properties": {
+              "number": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 1
+              },
+              "previous": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "createdAt": {
+                "type": "string",
+                "format": "date-time"
+              }
+            },
+            "required": [
+              "number",
+              "previous",
+              "createdAt"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "channel",
+          "role",
+          "head",
+          "active",
+          "revision",
+          "revisions"
+        ]
+      },
+      "Trace": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "nodeId": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string"
+            },
+            "exit": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "nodeId",
+            "kind"
+          ]
+        }
+      },
+      "Run": {
+        "type": "object",
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "digest": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "status": {
+            "type": "string"
+          },
+          "trace": {
+            "$ref": "#/components/schemas/Trace"
+          },
+          "enqueueQueueId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "requestId",
+          "revision",
+          "digest",
+          "createdAt",
+          "status",
+          "trace"
+        ]
+      },
+      "Issues": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string"
+            },
+            "nodeId": {
+              "type": "string"
+            },
+            "field": {
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "code",
+            "message"
+          ]
+        }
+      },
+      "Preview": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string"
+          },
+          "digest": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "nodeId": {
+            "type": "string"
+          },
+          "trace": {
+            "$ref": "#/components/schemas/Trace"
+          },
+          "issues": {
+            "$ref": "#/components/schemas/Issues"
+          },
+          "enqueueQueueId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "callbackBookedFor": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "status"
+        ]
+      },
+      "Settings": {
+        "type": "object",
+        "properties": {
+          "Revision": {
+            "type": "string"
+          },
+          "Actor": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "Owner": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "Permissions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "Config": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "Revision",
+          "Actor",
+          "Owner",
+          "Permissions",
+          "Config"
+        ]
+      },
+      "Trial": {
+        "type": "object",
+        "properties": {
+          "operation": {
+            "type": "string",
+            "enum": [
+              "condition",
+              "expression",
+              "template",
+              "concatenate"
+            ]
+          },
+          "value": {
+            "type": "string",
+            "description": "Up to 2,000 expression characters or 4,096 template bytes."
+          },
+          "variables": {
+            "$ref": "#/components/schemas/Samples"
+          },
+          "variable": {
+            "type": "string",
+            "description": "Required for assignments only."
+          },
+          "resultKind": {
+            "type": "string",
+            "enum": [
+              "string",
+              "int",
+              "bool"
+            ],
+            "description": "Required only for expression assignments."
+          }
+        },
+        "required": [
+          "operation",
+          "value"
+        ]
+      }
+    },
+    "responses": {
+      "Error400": {
+        "description": "Correct malformed JSON, fields or query parameters.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            },
+            "example": {
+              "error": "request is not valid JSON for this action"
+            }
+          }
+        }
+      },
+      "Error401": {
+        "description": "Sign in again. The credentials or session are invalid.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            },
+            "example": {
+              "error": "Sign in again."
+            }
+          }
+        }
+      },
+      "Error403": {
+        "description": "Check the role, owner, host and Origin before retrying.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            },
+            "example": {
+              "error": "access denied"
+            }
+          }
+        }
+      },
+      "Error404": {
+        "description": "Refresh the identifiers in the current tenant.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            },
+            "example": {
+              "error": "this work item or resource is unavailable"
+            }
+          }
+        }
+      },
+      "Error408": {
+        "description": "The operation exceeded its deadline. Inspect the result before retrying.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            },
+            "example": {
+              "error": "request timeout"
+            }
+          }
+        }
+      },
+      "Error409": {
+        "description": "Refresh the revision or reconcile the previous request before retrying.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            },
+            "example": {
+              "error": "the request conflicts with current work. Refresh and try again"
+            }
+          }
+        }
+      },
+      "Error413": {
+        "description": "Reduce the request size.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            },
+            "example": {
+              "error": "request is too large"
+            }
+          }
+        }
+      },
+      "Error415": {
+        "description": "Send Content-Type application/json.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            },
+            "example": {
+              "error": "send an application/json request"
+            }
+          }
+        }
+      },
+      "Error422": {
+        "description": "Correct invalid values or graph issues before resubmission.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            },
+            "example": {
+              "error": "invalid input"
+            }
+          }
+        }
+      },
+      "Error429": {
+        "description": "Respect Retry-After when present. Reuse the same request identity.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            },
+            "example": {
+              "error": "too many requests"
+            }
+          }
+        }
+      },
+      "Error503": {
+        "description": "Service unavailable. Verify state before retrying a write.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            },
+            "example": {
+              "error": "request could not be completed. Try again"
+            }
+          }
+        }
+      }
+    }
+  }
+}

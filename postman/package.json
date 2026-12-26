@@ -1,0 +1,12 @@
+{
+  "name": "project-poutine-v2-api-docs",
+  "private": true,
+  "scripts": {
+    "start": "node swagger.mjs",
+    "test": "node --test --test-isolation=none api.test.mjs",
+    "generate": "node collection.mjs --write"
+  },
+  "devDependencies": {
+    "swagger-ui-dist": "5.36.0"
+  }
+}

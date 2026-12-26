@@ -85,4 +85,21 @@ module.exports = function verifyIngress({docker,id,db}) {
   run("TestDialAuthorityPostgres");
   run("TestStationPolicyHTTP");
   run("TestAgentStationsPostgres");
+  run("TestStationControlHTTP");
+  // Rehearse rollback and reapplication with an existing extension, setup
+  // history and a completed operator release. Never reset observation fences.
+  const contracts = ["phone.sql","console_stations.sql"].map(file =>
+    fs.readFileSync(path.join(__dirname,"../../internal/identity",file),"utf8")).join("\n");
+  const evidence = fs.readFileSync(path.join(__dirname,"station-observation.sql"),"utf8");
+  const state = () => sql(`SELECT to_jsonb(r) FROM v2_voice.registration_reports r ORDER BY tenant_id;
+    SELECT count(*) FROM v2_identity.console_audit WHERE action LIKE 'station.release.%';
+    SELECT count(*) FROM v2_identity.agent_stations;`);
+  const previous = state();
+  assert.ok(previous.includes('"blocked"'),"missing observation state");
+  for (const end of ["ROLLBACK","COMMIT"]) {
+    sql("SET client_min_messages=warning; BEGIN; SET LOCAL ROLE v2_schema_owner;\n"+contracts+"\n"+end+";\n"+
+      evidence.replace(/COMMIT;\s*$/,end+";"));
+    assert.equal(state(),previous,"station migration changed evidence, audit or allocation");
+  }
+  console.log("Verified station migration rollback and reapplication.");
 };

@@ -1,6 +1,7 @@
 "use strict";
 
 (() => {
+  const tr = globalThis.PoutineUI?.translator("admin") || (s => s);
   const views = new WeakMap();
   const width = 206;
   const paletteType = "application/x-flow-kind";
@@ -36,19 +37,19 @@
     root.replaceChildren();
     const panel = el(root,"div","vf-canvas");
     const bar = el(panel,"div","vf-tools");
-    el(bar,"span","vf-count",nodes.length + (nodes.length === 1 ? " step" : " steps"));
-    button(bar,"vf-tool","Zoom out","−",()=>zoom(view.zoom/1.2));
-    const percent = button(bar,"vf-tool vf-percent","Reset zoom","100%",()=>zoom(1));
-    button(bar,"vf-tool","Zoom in","+",()=>zoom(view.zoom*1.2));
-    button(bar,"vf-tool","Fit workflow in view","Fit",fit);
-    button(bar,"vf-tool","Arrange steps automatically","Arrange",()=>{
+    el(bar,"span","vf-count",nodes.length + (nodes.length === 1 ? tr(" step") : tr(" steps")));
+    button(bar,"vf-tool",tr("Zoom out"),"−",()=>zoom(view.zoom/1.2));
+    const percent = button(bar,"vf-tool vf-percent",tr("Reset zoom"),"100%",()=>zoom(1));
+    button(bar,"vf-tool",tr("Zoom in"),"+",()=>zoom(view.zoom*1.2));
+    button(bar,"vf-tool",tr("Fit workflow in view"),tr("Fit"),fit);
+    button(bar,"vf-tool",tr("Arrange steps automatically"),tr("Arrange"),()=>{
       view.fit = true;
       ui.layout();
     });
     const stage = el(panel,"div","vf-stage");
     stage.tabIndex = 0;
     stage.setAttribute("role","region");
-    stage.setAttribute("aria-label","Workflow canvas. Arrow keys pan the canvas or move a focused step.");
+    stage.setAttribute("aria-label",tr("Workflow canvas. Arrow keys pan the canvas or move a focused step."));
     const world = el(stage,"div","vf-world");
     const svg = document.createElementNS("http://www.w3.org/2000/svg","svg");
     svg.setAttribute("aria-hidden","true");
@@ -56,14 +57,14 @@
     const foot = el(panel,"div","vf-guidance");
     const hint = el(foot,"span","vf-instructions");
     hint.setAttribute("role","status");
-    const cancel = button(foot,"vf-tool","Cancel connection","Cancel",()=>connecting(null));
+    const cancel = button(foot,"vf-tool",tr("Cancel connection"),tr("Cancel"),()=>connecting(null));
     function connecting(next) {
       link?.port.setAttribute("aria-pressed","false");
       link = next;
       link?.port.setAttribute("aria-pressed","true");
       stage.classList.toggle("vf-connecting",!!link);
-      hint.textContent = link ? ui.name(link.exit)+" → choose a destination step." :
-        "Drag the grid to pan. Select a branch, then a destination. Use arrows to move a focused step.";
+      hint.textContent = link ? ui.name(link.exit)+tr(" → choose a destination step.") :
+        tr("Drag the grid to pan. Select a branch, then a destination. Use arrows to move a focused step.");
       cancel.hidden = !link;
     }
     connecting(null);
@@ -174,12 +175,12 @@
       for (const exit of exits) {
         const id = node.exits?.[exit];
         const name = ui.name(exit);
-        const port = button(ports,"vf-port","Connect "+title+" · "+name+(id?" to "+id:""),null,()=>{
+        const port = button(ports,"vf-port",tr("Connect ")+title+" · "+name+(id?tr(" to ")+id:""),null,()=>{
           connecting(link?.port===port ? null : {id:node.id,exit,port});
         });
         port.setAttribute("aria-pressed","false");
         el(port,"span","vf-label",name);
-        el(port,"span","vf-link",id || "Connect");
+        el(port,"span","vf-link",id || tr("Connect"));
         el(port,"span","vf-dot",id?"●":"+").setAttribute("aria-hidden","true");
         if (!id) continue;
         const line = document.createElementNS(svg.namespaceURI,"path");

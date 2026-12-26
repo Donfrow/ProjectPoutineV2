@@ -114,10 +114,34 @@ async function exercise() {
   await click("Open Call waiting");check(!control("Workflow")&&!control("Campaign"),"tenant only");
   await open("setup-audit");check(active().textContent.includes("America/Toronto"),"business clock");
   await open("hours");check(control("Time zone").value==="America/Toronto","schedule default");
+
+  // Load the real French catalogue before opening fresh settings editors.
+  localStorage.setItem("poutine.ui.language", "fr-CA");
+  /* INSERT LOCALE */
+  check(document.documentElement.lang==="fr-CA","French preference");
+  data.Config.Variables.push({Name:"Queue",Description:"Time zone",Kind:"bool",ID:"v3"});
+  await open("variables");
+  await click("Ouvrir Queue");
+  check(control("Nom de la variable").value==="Queue" && control("Description").value==="Time zone",
+    "translated tenant data");
+  check(control("Type").selectedOptions[0].textContent==="Vrai ou faux" && control("Type").value==="bool",
+    "variable kind or protocol value");
+  await click("Annuler");
+  await open("defaults");
+  set("Rechercher un paramètre ou un groupe","Fuseau");
+  await click("Ouvrir Fuseau horaire");
+  set("Valeur du locataire","America/Toronto");
+  width();
+  await click("Enregistrer la valeur par défaut");
+  check(calls.at(-1).Section==="defaults" && calls.at(-1).Value.Key==="time_zone" &&
+    calls.at(-1).Value.Value==="America/Toronto","translated save payload");
 }
 
 const read = file => fs.readFileSync(path.join(__dirname,file),"utf8");
-const body = exercise.toString().replace("/* INSERT SHELL */",()=>read("admin/shell.js"));
+const catalogue = {features:[],messages:{static:{},admin:JSON.parse(read("../platform/web/i18n/admin.json"))}};
+const locale = read("../platform/web/locale.js").replace("/*UI_CATALOGUE*/",()=>JSON.stringify(catalogue).replaceAll("<","\\u003c"));
+const body = exercise.toString().replace("/* INSERT SHELL */",()=>read("admin/shell.js"))
+  .replace("/* INSERT LOCALE */",()=>locale);
 const html = `<!doctype html><style>${read("../platform/web/app.css")}${read("admin/shell.css")}</style>
 <div class="rail" hidden><nav id="navigation"></nav></div>
 <button id="admin-refresh" hidden></button><div id="admin"></div>
@@ -134,7 +158,7 @@ try {
      "--user-data-dir="+path.join(dir,"profile"),"--virtual-time-budget=2500","--dump-dom",pathToFileURL(file).href],
    {windowsHide:true,encoding:"utf8",timeout:20000,maxBuffer:2<<20});
  if(!out.includes('<body data-result="passed">')) throw Error("Tenant Settings UI failed "+out.slice(0,400));
- console.log("Passed typed variable controls, usage guards, workflow preview, default precedence, reset and time zone in Chrome at 390px");
+ console.log("Passed typed variable controls, usage guards, workflow preview, default precedence, reset and bilingual time zone controls in Chrome at 390px");
 } finally {
  fs.rmSync(dir,{recursive:true,force:true,maxRetries:5});
 }

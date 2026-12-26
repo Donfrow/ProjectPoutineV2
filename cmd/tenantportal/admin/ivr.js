@@ -2,6 +2,7 @@
 // All saves still use the workspace's expected-head check. The canvas and
 // history operate only on the current session's in-memory draft.
 (() => {
+  const tr = globalThis.PoutineUI?.translator("admin") || (s => s);
   if (operatorMode) return;
   const field = find("workflow-graph"), label = document.querySelector('label[for="workflow-graph"]');
   const queueList = find("assign-agent").elements.queueId;
@@ -16,16 +17,16 @@
     const b=el(root,"button",text,cls); b.type="button"; b.onclick=fn; return b;
   };
   const host=el(null,"section",null,"vf-editor");
-  host.setAttribute("aria-label","Visual workflow designer");
+  host.setAttribute("aria-label",tr("Visual workflow designer"));
   const raw=el(null,"details",null,"vf-raw");
-  el(raw,"summary","Advanced graph JSON");
+  el(raw,"summary",tr("Advanced graph JSON"));
   label.before(host,raw);
   raw.append(label,find("workflow-graph-help"),field);
   const publicationIssue=el(raw,"p","","vf-warning");
   publicationIssue.setAttribute("role","status");
   const library = find("create-workflow");
-  el(library,"p","Choose Voice / Standard to design a call flow.","hint");
-  const names = {start:"Incoming call",menu:"Keypad menu",audio:"Audio cue",musicOnHold:"Hold",enqueue:"Queue",voicemail:"Voicemail",callback:"Callback",disconnect:"End call",schedule:"Business hours",transferToAgent:"Extension",condition:"Overflow"};
+  el(library,"p",tr("Choose Voice / Standard to design a call flow."),"hint");
+  const names = {start:tr("Incoming call"),menu:tr("Keypad menu"),audio:tr("Audio cue"),musicOnHold:tr("Hold"),enqueue:tr("Queue"),voicemail:tr("Voicemail"),callback:tr("Callback"),disconnect:tr("End call"),schedule:tr("Business hours"),transferToAgent:tr("Extension"),condition:tr("Overflow")};
   const ports={start:["next"],audio:["next"],musicOnHold:["next"],callback:["failure"],schedule:["open","closed","holiday","otherwise"],condition:["branch:overflow","branch:timeout","otherwise"]};
   const planning=n=>n.kind==="transferToAgent"||(n.kind==="condition"&&n.config?.mode==="overflow")||
     (n.kind==="schedule"&&!!n.exits?.holiday)||(n.kind==="audio"&&!!n.config?.announcement);
@@ -36,7 +37,7 @@
     return true;
   }
   const title=n=>names[n.kind]||n.kind;
-  const name=k=>({"digit:1":"Press 1","digit:2":"Press 2",next:"Next",error:"Invalid key",noInput:"No input","branch:overflow":"Overflow","branch:timeout":"Timeout",otherwise:"Otherwise",holiday:"Holiday",open:"Open",closed:"Closed",failure:"Failure"})[k]||k;
+  const name=k=>({"digit:1":tr("Press 1"),"digit:2":tr("Press 2"),next:tr("Next"),error:tr("Invalid key"),noInput:tr("No input"),"branch:overflow":tr("Overflow"),"branch:timeout":tr("Timeout"),otherwise:tr("Otherwise"),holiday:tr("Holiday"),open:tr("Open"),closed:tr("Closed"),failure:tr("Failure")})[k]||k;
   const required=n=>n.kind==="menu" ? (n.config?.digits ? ["digit:1","digit:2","noInput","error"]:["digit:1","noInput","error"]) : ports[n.kind]||[];
   const exits=n=>[...new Set([...required(n),...Object.keys(n.exits||{})])];
   let state;
@@ -59,22 +60,22 @@
   function issues(g){
     const nodes=new Map(g.nodes.map(n=>[n.id,n])),seen=new Set(),path=new Set(),errors=[];
     function walk(id) {
-      if(path.has(id)){errors.push("Loop at "+id);return;}
+      if(path.has(id)){errors.push(tr("Loop at ")+id);return;}
       if(seen.has(id)||!nodes.has(id))return;
       seen.add(id);path.add(id);
       const n=nodes.get(id);
       for(const k of exits(n)){
         const to=n.exits?.[k];
         if(!to&&["schedule","condition"].includes(n.kind)&&k!=="otherwise"&&k!=="branch:overflow") continue;
-        if(!nodes.has(to)) errors.push(n.id+" needs a destination for "+name(k));
+        if(!nodes.has(to)) errors.push(n.id+tr(" needs a destination for ")+name(k));
         else walk(to);
       }
-      if(["enqueue","callback","voicemail"].includes(n.kind)&&!n.config?.queueId) errors.push("Select a queue for "+id);
-      if(n.kind==="transferToAgent"&&!n.config?.extensionId) errors.push("Choose an extension for "+id);
+      if(["enqueue","callback","voicemail"].includes(n.kind)&&!n.config?.queueId) errors.push(tr("Select a queue for ")+id);
+      if(n.kind==="transferToAgent"&&!n.config?.extensionId) errors.push(tr("Choose an extension for ")+id);
       path.delete(id);
     }
     walk(g.nodes.find(n=>n.kind==="start").id);
-    for(const n of g.nodes) if(!seen.has(n.id)) errors.push("Connect "+n.id+" to the call flow");
+    for(const n of g.nodes) if(!seen.has(n.id)) errors.push(tr("Connect ")+n.id+tr(" to the call flow"));
     return errors;
   }
   function makeNode(kind,id,q){
@@ -114,22 +115,22 @@
     host.replaceChildren();
     const s=state={owner:session,id:workflow.id,source:null,undo:[],redo:[],extensions:[],selected:null};
     const bar=el(host,"div",null,"vf-toolbar");
-    el(bar,"strong","Call flow");
+    el(bar,"strong",tr("Call flow"));
     el(bar,"span",null,"vf-space");
     const select=el(bar,"select");
-    select.setAttribute("aria-label","Flow template");
-    for(const [key,text] of [["","Use template…"],["direct","Direct queue"],["menu","Two keys"],["nested","Nested menus"],["mail","Queue or voicemail"],["callback","Request callback"],["combined","Queue, callback or voicemail"]])select.add(new Option(text,key));
+    select.setAttribute("aria-label",tr("Flow template"));
+    for(const [key,text] of [["",tr("Use template…")],["direct",tr("Direct queue")],["menu",tr("Two keys")],["nested",tr("Nested menus")],["mail",tr("Queue or voicemail")],["callback",tr("Request callback")],["combined",tr("Queue, callback or voicemail")]])select.add(new Option(text,key));
     select.onchange=()=>{
       const key=select.value;select.value="";
       if(!key||!s.graph)return;
-      if((graphIsDirty()||s.graph.nodes.length>2||s.graph.nodes.some(n=>n.comment||n.config||!["start","disconnect"].includes(n.kind)))&&!confirm("Replace this draft with the template? You can undo this change."))return;
+      if((graphIsDirty()||s.graph.nodes.length>2||s.graph.nodes.some(n=>n.comment||n.config||!["start","disconnect"].includes(n.kind)))&&!confirm(tr("Replace this draft with the template? You can undo this change.")))return;
       s.fit=true;
       edit(g=>template(g,key,s.queues[0]?.[0]||""),"start");
     };
-    s.undoBtn=button(bar,"↶ Undo",()=>travel("undo","redo"));
-    s.redoBtn=button(bar,"↷ Redo",()=>travel("redo","undo"));
-    button(bar,"Simulate",()=>{s.sim.hidden=false;flowSimulator(s.sim,api(s));s.sim.scrollIntoView({block:"nearest"});},"vf-primary");
-    s.save=button(bar,"Save draft",()=>find("workflow-save").click(),"vf-save");
+    s.undoBtn=button(bar,tr("↶ Undo"),()=>travel("undo","redo"));
+    s.redoBtn=button(bar,tr("↷ Redo"),()=>travel("redo","undo"));
+    button(bar,tr("Simulate"),()=>{s.sim.hidden=false;flowSimulator(s.sim,api(s));s.sim.scrollIntoView({block:"nearest"});},"vf-primary");
+    s.save=button(bar,tr("Save draft"),()=>find("workflow-save").click(),"vf-save");
     const palette=el(host,"div",null,"vf-palette");
     for(const [kind,text] of Object.entries(names)){
       if(kind==="start")continue;
@@ -143,7 +144,7 @@
     const grid=el(host,"div",null,"vf-grid");
     s.canvas=el(grid,"div",null,"vf-board");
     s.inspector=el(grid,"div",null,"vf-side");
-    el(host,"p","Drag steps onto the canvas or use the buttons. Connect exits in Step settings. Amber steps are for simulation only. Publishing and switch activation are separate.","hint");
+    el(host,"p",tr("Drag steps onto the canvas or use the buttons. Connect exits in Step settings. Amber steps are for simulation only. Publishing and switch activation are separate."),"hint");
     request("/api/admin/setup").then(data=>{
       if(state!==s||s.owner!==session)return;
       s.extensions=data.Catalog.Resources.filter(r=>r.Kind==="extension").map(r=>[r.ID,r.Number+" · "+r.Name]);
@@ -163,10 +164,10 @@
       describe(n){
         const c=n.config||{};
         if(n.comment)return n.comment;
-        if(c.announcement)return "Spoken preview";
-        if(c.queueId)return s.queues.find(([k])=>k===c.queueId)?.[1]||"Review queue";
-        if(c.extensionId)return s.extensions.find(([k])=>k===c.extensionId)?.[1]||"Review extension";
-        return ({menu:c.digits?"Keys 1 and 2 · 5s":"Key 1 · 5s",schedule:c.zone,condition:c.seconds+"s timeout",audio:"Fixed tone",musicOnHold:"2 seconds",start:"Start here",disconnect:"Hang up"})[n.kind]||n.id;
+        if(c.announcement)return tr("Spoken preview");
+        if(c.queueId)return s.queues.find(([k])=>k===c.queueId)?.[1]||tr("Review queue");
+        if(c.extensionId)return s.extensions.find(([k])=>k===c.extensionId)?.[1]||tr("Review extension");
+        return ({menu:c.digits?tr("Keys 1 and 2 · 5s"):tr("Key 1 · 5s"),schedule:c.zone,condition:c.seconds+tr("s timeout"),audio:tr("Fixed tone"),musicOnHold:tr("2 seconds"),start:tr("Start here"),disconnect:tr("Hang up")})[n.kind]||n.id;
       },
       select(id){if(writable(s)&&byID(graph,id)){s.selected=id;paint(s);}},
       closeSimulation(){s.sim.hidden=true;s.sim.replaceChildren();},
@@ -175,7 +176,7 @@
       patch(id,values){change(g=>Object.assign(byID(g,id),values),id);},
       connect(from,key,to){
         const src=byID(graph,from);
-        if(!src||!exits(src).includes(key)||to&&(to===from||!byID(graph,to)||byID(graph,to).kind==="start"))return message("Choose another destination after Start.");
+        if(!src||!exits(src).includes(key)||to&&(to===from||!byID(graph,to)||byID(graph,to).kind==="start"))return message(tr("Choose another destination after Start."));
         change(g=>{const n=byID(g,from);n.exits??={};if(to)n.exits[key]=to;else delete n.exits[key];},from);
       },
       remove(id){
@@ -187,7 +188,7 @@
       },
       add(kind,x,y){
         if(!Object.hasOwn(names,kind)||kind==="start")return;
-        if(graph.nodes.length>=256)return message("A flow can contain up to 256 steps.");
+        if(graph.nodes.length>=256)return message(tr("A flow can contain up to 256 steps."));
         let i=1;while(byID(graph,kind+i))i++;
         const n=makeNode(kind,kind+i,s.queues[0]?.[0]||"");
         const src=byID(graph,s.selected);
@@ -242,31 +243,31 @@
     if(s.mixedIssue)list.unshift(s.mixedIssue);
     const combined=s.graph.nodes.some(n=>n.kind==="callback")&&s.graph.nodes.some(n=>n.kind==="voicemail");
     s.blocked=combined&&!!list.length;
-    s.note.textContent=list.length?list[0]+(list.length>1?" · "+(list.length-1)+" more":""):
-      s.graph.nodes.some(planning)?"Simulation only · This draft includes steps the voice engine cannot publish.":
-      combined?"Disposable local IVR only. Callbacks enter the test queue without dialing or agent delivery. Use Simulate to check each route.":
-      "All paths connected · Check the flow with Simulate before publishing.";
+    s.note.textContent=list.length?list[0]+(list.length>1?" · "+(list.length-1)+tr(" more"):""):
+      s.graph.nodes.some(planning)?tr("Simulation only · This draft includes steps the voice engine cannot publish."):
+      combined?tr("Disposable local IVR only. Callbacks enter the test queue without dialing or agent delivery. Use Simulate to check each route."):
+      tr("All paths connected · Check the flow with Simulate before publishing.");
     s.note.classList.toggle("vf-warning",!!list.length||s.graph.nodes.some(planning));
     flowCanvas(s.canvas,ui);
     flowInspector(s.inspector,ui);
   }
   const history=find("open-workflow-revision");
-  const restore=button(null,"Restore selected revision as draft",()=>{
+  const restore=button(null,tr("Restore selected revision as draft"),()=>{
     const owner=session, current=workflow, number=history.elements.revision.value;
     if(!number||!current||busy)return;
-    if(!confirm("Load revision "+number+" into the editor? "+(graphIsDirty()?"Unsaved edits will be replaced. ":"")+"Save draft to record a new revision. The publication stays unchanged."))return;
+    if(!confirm(tr("Load revision ")+number+tr(" into the editor? ")+(graphIsDirty()?tr("Unsaved edits will be replaced. "):"")+tr("Save draft to record a new revision. The publication stays unchanged.")))return;
     void operation(async()=>{
       const revision=await request(selectedWorkflowPath()+"/revisions/"+encodeURIComponent(number));
       if(owner!==session||workflow!==current||String(revision.number)!==number)return;
       const prior=JSON.parse(revision.graphText);
-      if(prior.channel!==current.channel||prior.role!==current.role)throw Error("Unexpected workflow context.");
+      if(prior.channel!==current.channel||prior.role!==current.role)throw Error(tr("Unexpected workflow context."));
       if(state){
         push(state.undo,snapshot(state));state.redo=[];
         write(state,{text:revision.graphText,selected:null});
       }else{
         field.value=revision.graphText;field.dispatchEvent(new Event("input",{bubbles:true}));
       }
-      notice("Revision "+number+" loaded. Save draft to create a new revision.");
+      notice(tr("Revision ")+number+tr(" loaded. Save draft to create a new revision."));
       find("workflow-name").focus();
     },restore);
   });

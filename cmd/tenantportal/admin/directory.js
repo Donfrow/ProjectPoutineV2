@@ -2,10 +2,11 @@
 
 // State is scoped to this render and discarded when the tenant session changes.
 window.renderDirectory = function(root, ui) {
+  const tr = globalThis.PoutineUI?.translator("admin") || (s => s);
   const { Catalog, Config, Actor, Owner, FocusID, CanRename } = ui.data;
   const people = Config.People || {};
   const users = [...(Catalog.Users || [])].sort((a,b) => a.Name.localeCompare(b.Name) || a.Email.localeCompare(b.Email));
-  const roles = {agent:"Agent", supervisor:"Supervisor", reporting:"Reporting", quality:"Quality", admin:"Tenant admin"};
+  const roles = {agent:tr("Agent"), supervisor:tr("Supervisor"), reporting:tr("Reporting"), quality:tr("Quality"), admin:tr("Tenant admin")};
   const queues = Catalog.Queues || [];
   const extensions = (Catalog.Resources || []).filter(r => r.Kind === "extension");
   const links = people.Extensions || [];
@@ -22,7 +23,7 @@ window.renderDirectory = function(root, ui) {
   const display = u => u.Name+" ("+u.Email+")";
   const linkedText = u => {
     const ext = extensionById.get(linked.get(u.ID));
-    return ext ? number(ext) : linked.has(u.ID) ? "Unavailable" : "Unassigned";
+    return ext ? number(ext) : linked.has(u.ID) ? tr("Unavailable") : tr("Unassigned");
   };
   const save = (Extensions,id) => ui.run(() => ui.save("people",{...people,Extensions},id));
   function add(parent,tag,text,cls,id) {
@@ -54,43 +55,43 @@ window.renderDirectory = function(root, ui) {
   const page = add(root,"section",null,"dir-page stack");
   const top = add(page,"div",null,"dir-row");
   const heading = add(top,"div");
-  add(heading,"h2","User directory");
-  add(heading,"p",users.length+" active · "+valid.length+" of "+extensions.length+" extensions assigned","hint");
+  add(heading,"h2",tr("User directory"));
+  add(heading,"p",users.length+tr(" active · ")+valid.length+tr(" of ")+extensions.length+tr(" extensions assigned"),"hint");
   const actions = add(top,"div",null,"dir-actions");
-  button(actions,"Resources",()=>ui.open("resources"));
-  button(actions,"Add user",()=>{open(null);},"dir-add",true);
+  button(actions,tr("Resources"),()=>ui.open("resources"));
+  button(actions,tr("Add user"),()=>{open(null);},"dir-add",true);
   if (stale) {
     const warning = add(page,"div",null,"dir-warning");
-    add(warning,"p",stale+" extension links reference unavailable users or extensions. Review these before editing assignments.");
+    add(warning,"p",stale+tr(" extension links reference unavailable users or extensions. Review these before editing assignments."));
     for (const l of links) {
       const u=userById.get(l.UserID), ext=extensionById.get(l.ExtensionID);
-      if (!u || !ext) add(warning,"p",(u ? display(u) : "Unavailable user")+" → "+(ext ? number(ext) : "Unavailable extension"),"hint");
+      if (!u || !ext) add(warning,"p",(u ? display(u) : tr("Unavailable user"))+" → "+(ext ? number(ext) : tr("Unavailable extension")),"hint");
     }
-    if (writable) button(warning,"Remove unavailable links",()=>{
-      if (confirm("Remove all "+stale+" unavailable links? Current user assignments will be kept.")) save(valid);
+    if (writable) button(warning,tr("Remove unavailable links"),()=>{
+      if (confirm(tr("Remove all ")+stale+tr(" unavailable links? Current user assignments will be kept."))) save(valid);
     },"dir-clean");
   }
   const filters = add(page,"div",null,"dir-filters");
-  const search = field(filters,"Search","search","dir-search");
-  search.placeholder = "Name, login ID, email or extension";
-  const role = dropdown(filters,"Role","dir-role",[["","All roles"],...Object.entries(roles)]);
-  const status = dropdown(filters,"Extension","dir-status",[["","All users"],["linked","Assigned"],["free","Unassigned"]]);
-  const queue = dropdown(filters,"Queue","dir-queue",[["","All queues"],["none","No queue"],...queues.map(q=>[q.ID,q.Name])]);
+  const search = field(filters,tr("Search"),"search","dir-search");
+  search.placeholder = tr("Name, login ID, email or extension");
+  const role = dropdown(filters,tr("Role"),"dir-role",[["",tr("All roles")],...Object.entries(roles)]);
+  const status = dropdown(filters,tr("Extension"),"dir-status",[["",tr("All users")],["linked",tr("Assigned")],["free",tr("Unassigned")]]);
+  const queue = dropdown(filters,tr("Queue"),"dir-queue",[["",tr("All queues")],["none",tr("No queue")],...queues.map(q=>[q.ID,q.Name])]);
   const columns = add(page,"div",null,"dir-columns");
   const list = add(columns,"section",null,"dir-list panel");
   const summary = add(list,"div",null,"dir-row");
   const count = add(summary,"span","","hint");
   count.setAttribute("role","status");
-  button(summary,"Clear filters",()=>{
+  button(summary,tr("Clear filters"),()=>{
     search.value=role.value=status.value=queue.value="";
     filter();
     search.focus();
   });
   const rows = add(list,"div",null,"dir-rows");
   const nav = add(list,"div",null,"dir-row");
-  const prev = button(nav,"Previous",()=>{index--;draw();});
+  const prev = button(nav,tr("Previous"),()=>{index--;draw();});
   const pos = add(nav,"span","","hint");
-  const next = button(nav,"Next",()=>{index++;draw();});
+  const next = button(nav,tr("Next"),()=>{index++;draw();});
   const detail = add(columns,"section",null,"panel dir-detail");
   const size=10;
   let selected=userById.get(FocusID)||users[0], index=Math.max(0,Math.floor(users.indexOf(selected)/size));
@@ -99,7 +100,7 @@ window.renderDirectory = function(root, ui) {
     const pages=Math.max(1,Math.ceil(matches.length/size));
     const start=index*size;
     rows.replaceChildren();
-    count.textContent=matches.length ? (start+1)+"–"+Math.min(start+size,matches.length)+" of "+matches.length : "No matching users";
+    count.textContent=matches.length ? (start+1)+"–"+Math.min(start+size,matches.length)+tr(" of ")+matches.length : tr("No matching users");
     nav.hidden=pages===1;
     pos.textContent=(index+1)+" / "+pages;
     prev.disabled=index===0;
@@ -133,7 +134,7 @@ window.renderDirectory = function(root, ui) {
   role.onchange=status.onchange=queue.onchange=filter;
 
   function open(user) {
-    if (dirty && !confirm("Discard unsaved user edits?")) return;
+    if (dirty && !confirm(tr("Discard unsaved user edits?"))) return;
     dirty=false;
     selected=user;
     draw();
@@ -143,18 +144,18 @@ window.renderDirectory = function(root, ui) {
   function showDetail() {
     detail.replaceChildren();
     const user=selected;
-    const title=add(detail,"h2",user ? user.Name : "Add user");
+    const title=add(detail,"h2",user ? user.Name : tr("Add user"));
     title.tabIndex=-1;
     if (!user) return createForm();
     add(detail,"p",user.Email,"hint");
     const tags=add(detail,"div",null,"dir-actions");
-    for (const tag of [roles[user.Role]||user.Role,Actor===user.ID&&"You",Owner===user.ID&&"Settings owner"].filter(Boolean)) add(tags,"span",tag,"dir-badge");
+    for (const tag of [roles[user.Role]||user.Role,Actor===user.ID&&tr("You"),Owner===user.ID&&tr("Settings owner")].filter(Boolean)) add(tags,"span",tag,"dir-badge");
     if (CanRename && user.Role!=="admin") {
       const form=add(detail,"form",null,"dir-stack","dir-rename");
       form.method="post";
-      const name=field(form,"Display name","text","","displayName");
+      const name=field(form,tr("Display name"),"text","","displayName");
       name.required=true; name.maxLength=120; name.value=user.Name;
-      const submit=add(form,"button","Save name","secondary");
+      const submit=add(form,"button",tr("Save name"),"secondary");
       submit.disabled=true;
       name.oninput=()=>{
         dirty=true;
@@ -164,28 +165,28 @@ window.renderDirectory = function(root, ui) {
         e.preventDefault();
         const pending=detail.querySelector("#dir-extension");
         if(((pending && pending.value!==(linked.get(user.ID)||"")) || login.value.trim()!==oldID) &&
-          !confirm("Save the name and discard other unsaved changes?"))return;
+          !confirm(tr("Save the name and discard other unsaved changes?")))return;
         if (!submit.disabled) ui.run(()=>ui.rename(user,name.value.trim()));
       };
       const oldID=user.LoginID || "";
       const loginForm=add(detail,"form",null,"dir-stack","dir-login");
       loginForm.method="post";
-      const login=field(loginForm,"Login ID","text","dir-login-id","loginId");
+      const login=field(loginForm,tr("Login ID"),"text","dir-login-id","loginId");
       login.required=true; login.maxLength=64; login.value=oldID;
       login.autocomplete="off"; login.autocapitalize="none"; login.spellcheck=false;
-      const rule="Use 3–64 characters. Start with a letter and use a–z, digits, dots, underscores or hyphens.";
-      add(loginForm,"p","Email sign-in stays available. Former IDs stay reserved for this account and work in reports only.","hint","dir-login-help");
+      const rule=tr("Use 3–64 characters. Start with a letter and use a–z, digits, dots, underscores or hyphens.");
+      add(loginForm,"p",tr("Email sign-in stays available. Former IDs stay reserved for this account and work in reports only."),"hint","dir-login-help");
       const message=add(loginForm,"p",rule,"hint","dir-login-message");
       message.setAttribute("role","status");
       login.setAttribute("aria-describedby","dir-login-help dir-login-message");
-      const saveID=add(loginForm,"button","Save login ID","secondary");
+      const saveID=add(loginForm,"button",tr("Save login ID"),"secondary");
       saveID.disabled=true;
       const validateLogin=()=>{
         const value=login.value.trim().toLowerCase();
         const invalid=!/^[a-z][a-z0-9._-]{2,63}$/.test(value);
         const taken=users.some(other=>other.ID!==user.ID && other.LoginID===value);
-        message.textContent=invalid ? rule : taken ? "Another user has this login ID. Choose a different ID." :
-          value===oldID ? "This is the current login ID." : "New sign-in ID will be "+value+".";
+        message.textContent=invalid ? rule : taken ? tr("Another user has this login ID. Choose a different ID.") :
+          value===oldID ? tr("This is the current login ID.") : tr("New sign-in ID will be ")+value+".";
         login.setAttribute("aria-invalid",String(invalid || taken));
         saveID.disabled=invalid || taken || value===oldID;
         return value;
@@ -197,36 +198,36 @@ window.renderDirectory = function(root, ui) {
         if(saveID.disabled)return;
         const pending=detail.querySelector("#dir-extension");
         if(((pending && pending.value!==(linked.get(user.ID)||"")) || name.value.trim()!==user.Name) &&
-          !confirm("Save the login ID and discard other unsaved changes?"))return;
+          !confirm(tr("Save the login ID and discard other unsaved changes?")))return;
         ui.run(()=>ui.changeLogin(user,value));
       };
     }
     const info=add(detail,"dl",null,"dir-info");
     const line=(title,items)=>{
       add(info,"dt",title);
-      add(info,"dd",items.join(", ")||"None");
+      add(info,"dd",items.join(", ")||tr("None"));
     };
-    if(!CanRename && user.Role!=="admin")line("Login ID",[user.LoginID || "Email only"]);
-    line("Extension",[linkedText(user)]);
+    if(!CanRename && user.Role!=="admin")line(tr("Login ID"),[user.LoginID || tr("Email only")]);
+    line(tr("Extension"),[linkedText(user)]);
     if(user.Role==="agent"){
-      line("Queues",memberships.get(user.ID).map(q=>q.Name));
-      line("Skills",(people.Skills||[]).filter(s=>s.Members?.includes(user.ID)).map(s=>s.Name));
+      line(tr("Queues"),memberships.get(user.ID).map(q=>q.Name));
+      line(tr("Skills"),(people.Skills||[]).filter(s=>s.Members?.includes(user.ID)).map(s=>s.Name));
     }
     if(user.Role==="admin"){
       if (Config.Accounts && Owner) {
-        const labels = {people:"Extension assignments", skills:"Skills and queue requirements", routing:"Inbound routes and business hours"};
-        line("Direct access", user.ID === Owner ? ["Settings owner"] : (Config.Accounts[user.ID] || []).map(key => labels[key]));
+        const labels = {people:tr("Extension assignments"), skills:tr("Skills and queue requirements"), routing:tr("Inbound routes and business hours")};
+        line(tr("Direct access"), user.ID === Owner ? [tr("Settings owner")] : (Config.Accounts[user.ID] || []).map(key => labels[key]));
       }
-      line("Permission groups",(people.Groups||[]).filter(g=>g.Members?.includes(user.ID)).map(g=>g.Name));
+      line(tr("Permission groups"),(people.Groups||[]).filter(g=>g.Members?.includes(user.ID)).map(g=>g.Name));
     }
-    if(!writable) add(detail,"p","Your access to extension assignments is read only.","hint");
-    else if(!extensions.length) add(detail,"p","Ask System Admin to provision extensions for this tenant.","hint");
+    if(!writable) add(detail,"p",tr("Your access to extension assignments is read only."),"hint");
+    else if(!extensions.length) add(detail,"p",tr("Ask System Admin to provision extensions for this tenant."),"hint");
     else if(!stale) assign(user);
-    add(detail,"p","Directory links do not register phones or transfer active calls.","hint");
+    add(detail,"p",tr("Directory links do not register phones or transfer active calls."),"hint");
     if(user.Role==="agent") void showStation(user);
   }
   async function showStation(user) {
-    const status=add(detail,"p","Checking station…","hint","dir-station");
+    const status=add(detail,"p",tr("Checking station…"),"hint","dir-station");
     status.setAttribute("role","status");
     const current=()=>selected===user && detail.contains(status);
     let station;
@@ -237,49 +238,49 @@ window.renderDirectory = function(root, ui) {
     }
     if(!current())return;
     if(!station){
-      status.textContent="Station unavailable. Refresh the directory to recheck access and account status.";
+      status.textContent=tr("Station unavailable. Refresh the directory to recheck access and account status.");
       return;
     }
-    status.textContent="Station ID "+station.id;
+    status.textContent=tr("Station ID ")+station.id;
     if(!station.enabled){
-      add(detail,"p","Removal requires a settings owner or sole administrator and enabled account removal.","hint");
+      add(detail,"p",tr("Removal requires a settings owner or sole administrator and enabled account removal."),"hint");
       return;
     }
-    const remove=button(detail,"Remove agent",()=>{
+    const remove=button(detail,tr("Remove agent"),()=>{
       if(!current() || remove.disabled)return;
-      if(!confirm("Remove "+display(user)+"? This ends access, releases the station and discards unsaved edits. History and the email reservation are retained."))return;
+      if(!confirm(tr("Remove ")+display(user)+tr("? This ends access, releases the station and discards unsaved edits. History and the email reservation are retained.")))return;
       ui.run(async()=>{
         if(!current())return;
         remove.disabled=true;
         try {
           await ui.retire(user);
         } catch(error) {
-          if(current())status.textContent="Refresh to check the account and station before retrying removal.";
+          if(current())status.textContent=tr("Refresh to check the account and station before retrying removal.");
           throw error;
         }
       });
     },"dir-remove");
     remove.disabled=!station.removable;
-    remove.setAttribute("aria-label","Remove agent "+user.Email);
-    if(remove.disabled)add(detail,"p","Finish assigned work and quality follow-ups, reconcile pending calls and ask the operator to drain any transfer route for this agent.","hint");
+    remove.setAttribute("aria-label",tr("Remove agent ")+user.Email);
+    if(remove.disabled)add(detail,"p",tr("Finish assigned work and quality follow-ups, reconcile pending calls and ask the operator to drain any transfer route for this agent."),"hint");
   }
   function createForm() {
     const form=add(detail,"form",null,"dir-stack","dir-create");
     form.method="post";
-    const role=dropdown(form,"Account role","",Object.entries(roles).filter(([key])=>key!=="admin"),"role");
-    const name=field(form,"Display name","text","","displayName");
-    const email=field(form,"Email","email","","email");
-    const password=field(form,"Password","password","","password");
+    const role=dropdown(form,tr("Account role"),"",Object.entries(roles).filter(([key])=>key!=="admin"),"role");
+    const name=field(form,tr("Display name"),"text","","displayName");
+    const email=field(form,tr("Email"),"email","","email");
+    const password=field(form,tr("Password"),"password","","password");
     name.required=email.required=password.required=true;
     name.maxLength=120;email.maxLength=254;
     email.autocomplete="off";name.autocomplete="off";
     password.autocomplete="new-password";
     password.minLength=12;password.maxLength=256;
-    add(form,"p","Use at least 12 characters. Extension assignment is separate.","hint");
+    add(form,"p",tr("Use at least 12 characters. Extension assignment is separate."),"hint");
     const capacity=add(form,"p","","hint");
     capacity.setAttribute("role","status");
     const buttons=add(form,"div",null,"dir-actions");
-    const create=add(buttons,"button","Create account");
+    const create=add(buttons,"button",tr("Create account"));
     role.onchange=()=>{
       const agent=role.value==="agent";
       capacity.hidden=!agent;
@@ -287,22 +288,22 @@ window.renderDirectory = function(root, ui) {
       create.disabled=agent && !ui.stationCapacity.available;
     };
     role.onchange();
-    if(users.length)button(buttons,"Cancel",()=>open(users[0]));
+    if(users.length)button(buttons,tr("Cancel"),()=>open(users[0]));
     form.oninput=()=>{dirty=true;};
     form.onsubmit=e=>{
       e.preventDefault();
       if(create.disabled)return;
       const input={role:role.value,displayName:name.value.trim(),email:email.value.trim(),password:password.value};
       password.value="";
-      if(!input.displayName){name.focus();ui.notice("Enter a display name.",true);return;}
+      if(!input.displayName){name.focus();ui.notice(tr("Enter a display name."),true);return;}
       ui.run(()=>ui.create(input));
     };
   }
   function assign(user) {
     const current=linked.get(user.ID)||"";
-    const pick=dropdown(detail,"Change extension","dir-extension",[["","Unassigned"],...extensions.map(ext=>{
+    const pick=dropdown(detail,tr("Change extension"),"dir-extension",[["",tr("Unassigned")],...extensions.map(ext=>{
       const owner=userById.get(assigned.get(ext.ID));
-      return [ext.ID,number(ext)+(owner ? " · "+owner.Name : " · Available")];
+      return [ext.ID,number(ext)+(owner ? " · "+owner.Name : tr(" · Available"))];
     })]);
     pick.value=current;
     const view=add(detail,"div",null,"dir-stack");
@@ -312,27 +313,27 @@ window.renderDirectory = function(root, ui) {
       if(target===current)return;
       dirty=true;
       const other=userById.get(assigned.get(target));
-      const chosen=target ? number(extensionById.get(target)) : "Unassigned";
+      const chosen=target ? number(extensionById.get(target)) : tr("Unassigned");
       const old=current ? number(extensionById.get(current)) : "";
       function commit(swap){
         const plan=[display(user)+" → "+chosen];
         const pending=detail.querySelector("#dir-rename input");
-        if(pending&&pending.value.trim()!==user.Name)plan.push("The unsaved display name change will be discarded.");
+        if(pending&&pending.value.trim()!==user.Name)plan.push(tr("The unsaved display name change will be discarded."));
         const login=detail.querySelector("#dir-login-id");
-        if(login&&login.value.trim()!==(user.LoginID || ""))plan.push("The unsaved login ID change will be discarded.");
-        if(other)plan.push(display(other)+" → "+(swap?old:"Unassigned"));
-        if(old&&!swap)plan.push(old+" will be released.");
-        if(!confirm(plan.join("\n")+"\n\nSave these extension assignments?"))return;
+        if(login&&login.value.trim()!==(user.LoginID || ""))plan.push(tr("The unsaved login ID change will be discarded."));
+        if(other)plan.push(display(other)+" → "+(swap?old:tr("Unassigned")));
+        if(old&&!swap)plan.push(old+tr(" will be released."));
+        if(!confirm(plan.join("\n")+tr("\n\nSave these extension assignments?")))return;
         const next=links.filter(l=>l.UserID!==user.ID&&l.UserID!==other?.ID);
         if(target)next.push({UserID:user.ID,ExtensionID:target});
         if(swap)next.push({UserID:other.ID,ExtensionID:current});
         save(next,user.ID);
       }
       if(other){
-        add(view,"p","Currently assigned to "+display(other)+". A transfer leaves this user unassigned.","dir-warning");
-        if(current) button(view,"Swap extensions",()=>commit(true),"dir-swap",true);
-        button(view,"Transfer extension",()=>commit(false),"dir-transfer");
-      }else button(view,target?"Save assignment":"Clear assignment",()=>commit(false),"dir-save",true);
+        add(view,"p",tr("Currently assigned to ")+display(other)+tr(". A transfer leaves this user unassigned."),"dir-warning");
+        if(current) button(view,tr("Swap extensions"),()=>commit(true),"dir-swap",true);
+        button(view,tr("Transfer extension"),()=>commit(false),"dir-transfer");
+      }else button(view,target?tr("Save assignment"):tr("Clear assignment"),()=>commit(false),"dir-save",true);
     };
   }
   draw();showDetail();

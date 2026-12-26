@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const vm = require("node:vm");
 
-function screen() {
+function screen(PoutineUI) {
   class Element {
     children = [];
     value = "";
@@ -15,10 +15,29 @@ function screen() {
     query(tag) { return this.children.flatMap(child => child.tag===tag ? [child,...child.query(tag)] : child.query(tag)); }
     addEventListener(k,fn) { this[k]=fn; }
   }
-  const ui={root:new Element(), document:{createElement(tag){return Object.assign(new Element(),{tag});}}};
+  const ui={PoutineUI,root:new Element(), document:{createElement(tag){return Object.assign(new Element(),{tag});}}};
   for(const file of ["core-tools","media-library"]) vm.runInNewContext(fs.readFileSync(__dirname+"/web/"+file+".js","utf8"),ui);
   return ui;
 }
+
+test("GUI-3 translates prompt controls and keeps tenant names and slot identifiers intact",async()=>{
+  const tools=require("./web/i18n/tools.json");
+  const ui=screen({locale:"fr-CA",translator(scope){
+    assert.equal(scope,"tools");
+    return key=>{assert.ok(Object.hasOwn(tools,key),key);return tools[key];};
+  }});
+  const listing={assets:[{id:"one",version:3,name:"Upload",uses:[]}],slots:["callback.confirmed"],limit:3};
+  const writes=[];
+  await ui.mountMediaLibrary(ui.root,async(path,body)=>{
+    if(body) writes.push([path,body.slot]);
+    return listing;
+  },()=>true);
+  assert.equal(ui.root.query("h3")[0].textContent,"Upload");
+  assert.ok(ui.root.query("button").some(b=>b.textContent==="Téléverser"));
+  assert.equal(ui.root.query("option")[0].textContent,"Rappel confirmé");
+  await ui.root.query("button").find(b=>b.textContent==="Affecter").click();
+  assert.deepEqual(writes,[["/api/admin/media-library/assign","callback.confirmed"]]);
+});
 
 test("media retirement and upload controls enforce prerequisites",async()=>{
   const ui=screen();

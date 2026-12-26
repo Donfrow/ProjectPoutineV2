@@ -1,5 +1,6 @@
 "use strict";
 const combinedIVR = (() => {
+  const tr = globalThis.PoutineUI?.translator("admin") || (s => s);
   function nodes(queueId){
     const fallback={noInput:"queue",error:"queue"};
     return [
@@ -18,31 +19,31 @@ const combinedIVR = (() => {
   function mixedIssue(nodes,queues){
     const calls=nodes.filter(n=>n?.kind==="callback"), mail=nodes.filter(n=>n?.kind==="voicemail");
     if(!calls.length||!mail.length)return "";
-    if(calls.length!==1||mail.length!==1)return "Keep one callback and one voicemail step in the combined IVR.";
+    if(calls.length!==1||mail.length!==1)return tr("Keep one callback and one voicemail step in the combined IVR.");
     const callback=calls[0], queue=callback.config?.queueId;
-    if(callback.config?.callAtVariable!==undefined)return "Use a separate workflow for scheduled callbacks.";
+    if(callback.config?.callAtVariable!==undefined)return tr("Use a separate workflow for scheduled callbacks.");
     if(!queue||!queues.some(([id])=>id===queue)||nodes.some(n=>
         ["enqueue","voicemail"].includes(n?.kind)&&n.config?.queueId!==queue))
-      return "Choose the same available queue for live calls, callbacks and voicemail.";
+      return tr("Choose the same available queue for live calls, callbacks and voicemail.");
     const index=new Map(nodes.map(n=>[n?.id,n]));
     let confirmations=0,cues=0;
     for(const n of nodes){
       if(n?.kind==="menu"&&["noInput","error"].some(k=>index.get(n.exits?.[k])?.kind!=="enqueue"||n.exits[k]!==callback.exits?.failure))
-        return "Send No input, Invalid key and callback Failure to the same queue step on every menu.";
+        return tr("Send No input, Invalid key and callback Failure to the same queue step on every menu.");
       for(const [key,to] of Object.entries(n?.exits||{})){
         if(to===callback.id){
           confirmations++;
           if(key!=="digit:1"||n.kind!=="menu"||n.config?.digit!=="1"||n.config?.digits||
               n.exits.noInput!==callback.exits?.failure||n.exits.error!==callback.exits?.failure)
-            return "Confirm callbacks with key 1 on a one-key menu. Send No input, Invalid key and Failure to the same queue step.";
+            return tr("Confirm callbacks with key 1 on a one-key menu. Send No input, Invalid key and Failure to the same queue step.");
         }
         if(to===mail[0].id){
           cues++;
-          if(n.kind!=="audio"||key!=="next")return "Insert a fixed audio cue immediately before voicemail.";
+          if(n.kind!=="audio"||key!=="next")return tr("Insert a fixed audio cue immediately before voicemail.");
         }
       }
     }
-    if(confirmations!==1||!cues)return "Connect one confirmation menu to Callback and an audio cue to Voicemail.";
+    if(confirmations!==1||!cues)return tr("Connect one confirmation menu to Callback and an audio cue to Voicemail.");
     return "";
   }
   return {nodes,mixedIssue};

@@ -1,20 +1,21 @@
 "use strict";
 (() => {
+ const tr = globalThis.PoutineUI?.translator("console") || (s => s);
  const $=id=>document.getElementById(id);
  const root=$("workspace");
- const roles={owner:"Full administrator",tenants:"Tenant administrator",telephony:"Telephony administrator",auditor:"Read only"};
+ const roles={owner:tr("Full administrator"),tenants:tr("Tenant administrator"),telephony:tr("Telephony administrator"),auditor:tr("Read only")};
  const pages={
- dashboard:["Dashboard","Overview","Tenant and service status"],
- tenants:["Tenants","Overview","Select a tenant to review its settings and lifecycle."],
- create:["Create tenant","","Set up the tenant and its first administrator."],
- telephony:["Telephony","Configuration",""],messaging:["Messaging","Configuration",""],
- stations:["Stations","Configuration","Review station assignments, switch registration and browser phone control."],
- calls:["Active calls","Operations","Current routed voice interactions, excluding completed calls."],
- events:["Event stream","Operations","Latest 200 routing events. Refreshes every 10 seconds."],
- failures:["Failed messages","Operations","Quarantined history messages. Payloads are withheld."],
- audit:["Audit log","Operations","Latest 200 console changes."],
- users:["Admin users","Administration","Manage platform access across all tenants."],
- password:["Change password","Administration","Use a new password of 12 to 72 bytes."]
+ dashboard:[tr("Dashboard"),tr("Overview"),tr("Tenant and service status")],
+ tenants:[tr("Tenants"),tr("Overview"),tr("Select a tenant to review its settings and lifecycle.")],
+ create:[tr("Create tenant"),"",tr("Set up the tenant and its first administrator.")],
+ telephony:[tr("Telephony"),tr("Configuration"),""],messaging:[tr("Messaging"),tr("Configuration"),""],
+ stations:[tr("Stations"),tr("Configuration"),tr("Review station assignments, switch registration and browser phone control.")],
+ calls:[tr("Active calls"),tr("Operations"),tr("Current routed voice interactions, excluding completed calls.")],
+ events:[tr("Event stream"),tr("Operations"),tr("Latest 200 routing events. Refreshes every 10 seconds.")],
+ failures:[tr("Failed messages"),tr("Operations"),tr("Quarantined history messages. Payloads are withheld.")],
+ audit:[tr("Audit log"),tr("Operations"),tr("Latest 200 console changes.")],
+ users:[tr("Admin users"),tr("Administration"),tr("Manage platform access across all tenants.")],
+ password:[tr("Change password"),tr("Administration"),tr("Use a new password of 12 to 72 bytes.")]
  };
  let account,page,tenant,timer,stopHealth,busy=false;
  function monitorHealth(dispose){
@@ -36,9 +37,9 @@
   clearInterval(timer);account=null;page=null;tenant=null;
   scope=null;directory=[];category="";sessionStorage.removeItem(cacheKey);
   $("tenant-picker").close();$("picker-list").replaceChildren();$("scope").replaceChildren();
-  $("scope").hidden=$("menu-toggle").hidden=true;$("context-label").textContent="System Admin";
+  $("scope").hidden=$("menu-toggle").hidden=true;$("context-label").textContent=tr("System Admin");
   $("navigation").replaceChildren();root.replaceChildren();$("system").hidden=true;
-  $("welcome").hidden=false;$("signout").hidden=true;$("account-label").textContent="Local installation";
+  $("welcome").hidden=false;$("signout").hidden=true;$("account-label").textContent=tr("Local installation");
   $("operator-login").reset();
  }
  async function api(path,body){
@@ -48,7 +49,7 @@
   const data=await response.json().catch(()=>({}));
   if(!response.ok){
    if(response.status===401 && account && caller===account)exit();
-   throw Object.assign(Error(data.error||"Unable to load the console. Refresh and try again."),{status:response.status});
+   throw Object.assign(Error(globalThis.PoutineUI?.error?.(data.error)||data.error||tr("Unable to load the console. Refresh and try again.")),{status:response.status});
   }
   return data;
  }
@@ -65,7 +66,7 @@
   form.onsubmit=e=>{e.preventDefault();const data=Object.fromEntries(new FormData(form));run(()=>fn(data))};
  }
  const can=permission=>account?.role==="owner"||account?.role===permission||permission==="read";
- const labels={provider:"VoIP providers",domain:"SIP domains",trunk:"SIP trunks",did:"Phone numbers (DIDs)",extension:"Extensions",plan:"Dial plans",callerid:"Caller ID",smsprovider:"SMS providers",smsnumber:"SMS numbers"};
+ const labels={provider:tr("VoIP providers"),domain:tr("SIP domains"),trunk:tr("SIP trunks"),did:tr("Phone numbers (DIDs)"),extension:tr("Extensions"),plan:tr("Dial plans"),callerid:tr("Caller ID"),smsprovider:tr("SMS providers"),smsnumber:tr("SMS numbers")};
  const ui={api,notice,can,run,monitorHealth,createTenant:()=>open("create"),open,pin,pick:choose,labels};
  const icons={
   dashboard:"M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
@@ -91,15 +92,15 @@
   box.hidden=account.mustChange;
   box.replaceChildren();
   if(box.hidden)return;
-  const b=button("",choose);b.id="choose-tenant";b.title=scope?"Switch tenant":"Select tenant";
-  const value=el("span");value.append(el("small",scope?"Pinned tenant":"Tenant view"),el("strong",scope?scope.name:"All tenants"));
+  const b=button("",choose);b.id="choose-tenant";b.title=scope?tr("Switch tenant"):tr("Select tenant");
+  const value=el("span");value.append(el("small",scope?tr("Pinned tenant"):tr("Tenant view")),el("strong",scope?scope.name:tr("All tenants")));
   if(scope)value.append(el("span",scope.slug));
   b.append(icon("pin"),value,icon("down"));box.append(b);
   if(scope){
-   const clear=button("Clear pin",()=>switchTenant(null));clear.id="clear-pin";clear.prepend(icon("close"));box.append(clear);
+   const clear=button(tr("Clear pin"),()=>switchTenant(null));clear.id="clear-pin";clear.prepend(icon("close"));box.append(clear);
   }
-  $("context-label").textContent=["telephony","messaging","stations"].includes(page)?"System Admin / Telephony":
-    scope&&["audit","calls","events"].includes(page)?scope.name+" / "+scope.slug:"System Admin";
+  $("context-label").textContent=["telephony","messaging","stations"].includes(page)?tr("System Admin / Telephony"):
+    scope&&["audit","calls","events"].includes(page)?scope.name+" / "+scope.slug:tr("System Admin");
  }
  async function switchTenant(t){
   monitorHealth();
@@ -115,11 +116,11 @@
    list.replaceChildren();
    const q=input.value.trim().toLowerCase();
    const matches=directory.filter(t=>(t.name+" "+t.slug).toLowerCase().includes(q));
-   $("picker-count").textContent=matches.length+" tenants · Selection stays pinned in this tab.";
-   if(!q)list.append(button("All tenants",()=>switchTenant(null)));
+   $("picker-count").textContent=matches.length+tr(" tenants · Selection stays pinned in this tab.");
+   if(!q)list.append(button(tr("All tenants"),()=>switchTenant(null)));
    for(const t of matches){
     const b=button("",()=>switchTenant(t));b.dataset.tenant=t.id;
-    b.append(el("strong",t.name),el("span",t.slug+(t.active?"":" · inactive")));
+    b.append(el("strong",t.name),el("span",t.slug+(t.active?"":tr(" · inactive"))));
     if(t.id===scope?.id)b.setAttribute("aria-current","true");list.append(b);
    }
   }
@@ -152,21 +153,21 @@
    b.onclick=()=>{if(expanded.has(id))expanded.delete(id);else expanded.add(id);update()};
    update();n.append(b,list);fn(list);
   }
-  link(n,"dashboard","Dashboard","dashboard");
-  link(n,"tenants","Tenants","tenants");
-  group("phone","Telephony",list=>{
-   link(list,"telephony","Overview");
-   if(can("telephony"))link(list,"stations","Stations");
+  link(n,"dashboard",tr("Dashboard"),"dashboard");
+  link(n,"tenants",tr("Tenants"),"tenants");
+  group("phone",tr("Telephony"),list=>{
+   link(list,"telephony",tr("Overview"));
+   if(can("telephony"))link(list,"stations",tr("Stations"));
    for(const [key,label] of Object.entries(labels))if(!key.startsWith("sms"))link(list,"telephony",label,null,key);
-   link(list,"messaging","Messaging");
+   link(list,"messaging",tr("Messaging"));
    for(const key of ["smsprovider","smsnumber"])link(list,"messaging",labels[key],null,key);
   });
-  group("operations","Operations",list=>{
+  group("operations",tr("Operations"),list=>{
    for(const key of ["calls","events","failures","audit"])link(list,key,pages[key][0]);
   });
-  n.append(el("small","Account"));
-  if(can("accounts"))link(n,"users","Admin users","users");
-  link(n,"password","Change password","password");
+  n.append(el("small",tr("Account")));
+  if(can("accounts"))link(n,"users",tr("Admin users"),"users");
+  link(n,"password",tr("Change password"),"password");
   n.scrollTop=scroll;
   const active=n.querySelector('[aria-current="page"]');
   if(active&&active.offsetHeight)active.scrollIntoView({block:"nearest"});
@@ -177,28 +178,28 @@
   for(const v of headers)h.append(el("th",v));
   const body=t.createTBody();if(id)body.id=id;
   for(const row of rows){
-   const tr=body.insertRow();
-   for(const v of row)tr.insertCell().append(v instanceof Node?v:String(v||"—"));
+   const tableRow=body.insertRow();
+   for(const v of row)tableRow.insertCell().append(v instanceof Node?v:String(v||"—"));
   }
   wrap.append(t);return wrap;
  }
  async function dashboard(){
   const [s,directory]=await Promise.all([api("/api/console/summary"),api("/api/tenants")]);
   const metrics=el("div",null,"metrics");
-  for(const [label,value] of [["Total tenants",s.tenants],["Active",s.active],["Suspended",s.tenants-s.active],["Enabled administrators",s.accounts]]){
+  for(const [label,value] of [[tr("Total tenants"),s.tenants],[tr("Active"),s.active],[tr("Suspended"),s.tenants-s.active],[tr("Enabled administrators"),s.accounts]]){
    const tile=el("div",null,"panel");tile.append(el("span",label,"hint"),el("strong",String(value)));metrics.append(tile);
   }
   const actions=el("div",null,"actions");
-  if(can("tenants"))actions.append(button("Create tenant",()=>open("create"),true));
-  actions.append(button("All tenants",()=>open("tenants")),button("Configure telephony",()=>open("telephony")));
-  const health=el("section",null,"panel stack");health.append(el("h2","Service health"),
-   table(["Service","Status"],[["System Admin","Responding"],["Identity database","Connected"],["Provider connections","External registration disabled"],["FreeSWITCH","Isolated verification under Telephony"]]),
-   el("p","Checked "+new Date(s.checkedAt).toLocaleString(),"hint"));
-  if(can("auditor"))health.append(el("p","Inspect service health, running instances and restart history for a tenant.","hint"),
-   button("Choose a tenant for service health",()=>open("tenants")));
+  if(can("tenants"))actions.append(button(tr("Create tenant"),()=>open("create"),true));
+  actions.append(button(tr("All tenants"),()=>open("tenants")),button(tr("Configure telephony"),()=>open("telephony")));
+  const health=el("section",null,"panel stack");health.append(el("h2",tr("Service health")),
+   table([tr("Service"),tr("Status")],[[tr("System Admin"),tr("Responding")],[tr("Identity database"),tr("Connected")],[tr("Provider connections"),tr("External registration disabled")],["FreeSWITCH",tr("Isolated verification under Telephony")]]),
+   el("p",tr("Checked ")+new Date(s.checkedAt).toLocaleString(globalThis.PoutineUI?.locale),"hint"));
+  if(can("auditor"))health.append(el("p",tr("Inspect service health, running instances and restart history for a tenant."),"hint"),
+   button(tr("Choose a tenant for service health"),()=>open("tenants")));
   const recent=el("section",null,"panel stack");
-  recent.append(el("h2","Tenant shortcuts"),el("p","First 100 by login slug. Open Tenants to search all records.","hint"),
-   table(["Tenant","Login slug"],directory.tenants.map(t=>[button(t.name,()=>open("tenants",t.id)),t.slug]),"tenant-rows"));
+  recent.append(el("h2",tr("Tenant shortcuts")),el("p",tr("First 100 by login slug. Open Tenants to search all records."),"hint"),
+   table([tr("Tenant"),tr("Login slug")],directory.tenants.map(t=>[button(t.name,()=>open("tenants",t.id)),t.slug]),"tenant-rows"));
   root.append(metrics,actions,health,recent);
  }
  function template(id){root.append($(id+"-template").content.cloneNode(true))}
@@ -207,25 +208,25 @@
   bind($("provision"),async data=>{
    $("provision").elements.password.value="";
    const result=await api("/api/tenants",data);
-   await open("tenants",result.id);notice("Tenant created. Review entitlements and select Telephony to set up calling.");
+   await open("tenants",result.id);notice(tr("Tenant created. Review entitlements and select Telephony to set up calling."));
   });
  }
  function password(){
   template("password");
   bind($("system-change-password"),async data=>{
-   if(data.confirm!==data.newPassword)throw Error("The new passwords do not match.");
+   if(data.confirm!==data.newPassword)throw Error(tr("The new passwords do not match."));
    delete data.confirm;
    account=await api("/api/system/password",data);
-   await open("dashboard");notice("Password updated.");
+   await open("dashboard");notice(tr("Password updated."));
   });
  }
  async function activity(kind){
   const panel=el("div",null,"panel stack");root.append(panel);
-  const filter=el("select");filter.setAttribute("aria-label","Filter by tenant");filter.add(new Option("All tenants",""));
+  const filter=el("select");filter.setAttribute("aria-label",tr("Filter by tenant"));filter.add(new Option(tr("All tenants"),""));
   if(kind!=="failures"){
-   filter.add(new Option(scope?.name||"All tenants",scope?.id||""));
+   filter.add(new Option(scope?.name||tr("All tenants"),scope?.id||""));
    filter.value=scope?.id||"";
-   panel.append(button(scope?"Tenant: "+scope.name:"All tenants · Filter",choose));
+   panel.append(button(scope?tr("Tenant: ")+scope.name:tr("All tenants · Filter"),choose));
   }
   const results=el("div");panel.append(results);
   let sequence=0;
@@ -233,12 +234,12 @@
    const request=++sequence;
    const {entries}=await api("/api/console/activity/"+kind+"?tenant="+encodeURIComponent(filter.value));
    if(request!==sequence||!panel.isConnected)return;
-   const headers=kind==="audit"?["Time","Tenant","Operator","Action","Target"]:kind==="failures"?["Time","Sequence","Reason"]:["Time","Tenant","Interaction",kind==="calls"?"State":"Event"];
+   const headers=kind==="audit"?[tr("Time"),tr("Tenant"),tr("Operator"),tr("Action"),tr("Target")]:kind==="failures"?[tr("Time"),tr("Sequence"),tr("Reason")]:[tr("Time"),tr("Tenant"),tr("Interaction"),kind==="calls"?tr("State"):tr("Event")];
    const lines=entries.map(([at,slug,id,status,target])=>{
-    const date=new Date(at).toLocaleString();
+    const date=new Date(at).toLocaleString(globalThis.PoutineUI?.locale);
     return kind==="failures"?[date,id,status]:kind==="audit"?[date,slug,id,status,target]:[date,slug,id,status];
    });
-   results.replaceChildren(lines.length?table(headers,lines):el("p","No matching records.","hint"));
+   results.replaceChildren(lines.length?table(headers,lines):el("p",tr("No matching records."),"hint"));
   };
   filter.onchange=()=>run(load);
   await load();
@@ -249,6 +250,7 @@
   clearInterval(timer);
   if(account.mustChange)key="password";
   page=key;tenant=id;category=kind;
+  $("system").dataset.page = key;
   if(!account.mustChange){
    let selected=id||scope?.id;
    if(!selected){
@@ -264,7 +266,7 @@
   if(["calls","events","audit","failures"].includes(key))expanded.add("operations");
   $("welcome").hidden=true;$("system").hidden=false;$("signout").hidden=false;
   $("account-label").textContent=account.username+" · "+roles[account.role];
-  $("title").textContent=pages[key][0];$("subtitle").textContent=account.mustChange?"Replace your temporary password to continue.":pages[key][2];
+  $("title").textContent=pages[key][0];$("subtitle").textContent=account.mustChange?tr("Replace your temporary password to continue."):pages[key][2];
   $("system-refresh").parentElement.hidden=["messaging","telephony","stations"].includes(key);
   $("system-refresh").hidden=["password","create"].includes(key);
   root.replaceChildren();nav();$("main").focus();

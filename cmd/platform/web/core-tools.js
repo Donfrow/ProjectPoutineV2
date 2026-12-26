@@ -1,4 +1,5 @@
 "use strict";
+const coreText = globalThis.PoutineUI?.translator("tools") || (s => s);
 
 // Release the previous account's controls and ignore any late replies.
 let coreToolsRevision = 0;
@@ -29,15 +30,15 @@ async function openCoreTools() {
   if (!current()) return;
   try {
     const scoped = async (...args) => {
-      if (!current()) throw new Error("Session changed");
+      if (!current()) throw new Error(coreText("Session changed"));
       try {
         const result = await request(...args);
-        if (!current()) throw new Error("Session changed");
+        if (!current()) throw new Error(coreText("Session changed"));
         return result;
       } catch (error) {
         if (error.status === 401 && current()) {
           welcome(true);
-          notice("Your access has ended. Sign in again.", true);
+          notice(coreText("Your access has ended. Sign in again."), true);
         }
         throw error;
       }
@@ -52,21 +53,21 @@ async function openCoreTools() {
       toolElement(section, "h2", title);
       return section;
     };
-    if (enabled["interaction-log"]) mountTimeline(panel("Interaction log"), current, scoped);
+    if (enabled["interaction-log"]) mountTimeline(panel(coreText("Interaction log")), current, scoped);
     for (const [mode, spec] of Object.entries(insightPanels)) {
       if (enabled[mode]) tasks.push(mountInsight(panel(spec.title), mode, spec, current, scoped));
     }
-    if (enabled.campaigns) tasks.push(mountCampaigns(panel("Campaigns"), scoped, current));
-    if (enabled.priority) tasks.push(mountPriority(panel("Queue routing"), scoped, current));
-    if (enabled.rehearsals) tasks.push(mountRehearsals(panel("IVR rehearsals"), scoped, current));
-    if (enabled.schedule) tasks.push(mountSchedules(panel("Business hours"), scoped, current));
-    if (enabled["worker-pool"]) tasks.push(mountJobs(panel("Wrap-up jobs"), current, scoped));
-    if (enabled["media-library"]) tasks.push(mountMediaLibrary(panel("Media library"), scoped, current));
+    if (enabled.campaigns) tasks.push(mountCampaigns(panel(coreText("Campaigns")), scoped, current));
+    if (enabled.priority) tasks.push(mountPriority(panel(coreText("Queue routing")), scoped, current));
+    if (enabled.rehearsals) tasks.push(mountRehearsals(panel(coreText("IVR rehearsals")), scoped, current));
+    if (enabled.schedule) tasks.push(mountSchedules(panel(coreText("Business hours")), scoped, current));
+    if (enabled["worker-pool"]) tasks.push(mountJobs(panel(coreText("Wrap-up jobs")), current, scoped));
+    if (enabled["media-library"]) tasks.push(mountMediaLibrary(panel(coreText("Media library")), scoped, current));
     await Promise.all(tasks);
   } catch {
     if (!current()) return;
     root.hidden = false;
-    toolElement(root, "p", "Service controls could not be loaded. Refresh to try again.").setAttribute("role", "status");
+    toolElement(root, "p", coreText("Service controls could not be loaded. Refresh to try again.")).setAttribute("role", "status");
   }
 }
 
@@ -74,30 +75,30 @@ async function openCoreTools() {
 // projection must never make a different stage look empty or healthy.
 const insightPanels = {
   "queue-insights": {
-    title:"Queue workload",
-    description:"Tenant totals across open work. Each agent counts once toward the digital limit. Exclusive work blocks additional assignments. Presence and skills also affect routing.",
-    bound:"Up to 2,000 oldest open interactions and 2,000 distinct enabled members, plus agents assigned to those interactions.",
+    title:coreText("Queue workload"),
+    description:coreText("Tenant totals across open work. Each agent counts once toward the digital limit. Exclusive work blocks additional assignments. Presence and skills also affect routing."),
+    bound:coreText("Up to 2,000 oldest open interactions and 2,000 distinct enabled members, plus agents assigned to those interactions."),
     counts:{
-      queuesWithWork:"Queues with open work",pending:"Pending",oldestPendingSeconds:"Oldest pending wait",
-      callbacksWaiting:"Callbacks waiting",offered:"Offered",connecting:"Connecting or reserved",active:"Active",
-      wrapUp:"In wrap-up",occupiedSlots:"Occupied slots",exclusiveAssignments:"Exclusive assignments",
-      digitalCeiling:"Configured digital slot limit"
+      queuesWithWork:coreText("Queues with open work"),pending:coreText("Pending"),oldestPendingSeconds:coreText("Oldest pending wait"),
+      callbacksWaiting:coreText("Callbacks waiting"),offered:coreText("Offered"),connecting:coreText("Connecting or reserved"),active:coreText("Active"),
+      wrapUp:coreText("In wrap-up"),occupiedSlots:coreText("Occupied slots"),exclusiveAssignments:coreText("Exclusive assignments"),
+      digitalCeiling:coreText("Configured digital slot limit")
     }
   },
   "delivery-health": {
-    title:"Intake and history",
-    description:"Router handoffs include all ages. Publication and projection checks cover events from the past hour. A missing acknowledgement can still be in transit.",
-    bound:"Up to 2,000 oldest pending handoffs, 2,000 newest receipt events and 2,000 newest routing events.",
+    title:coreText("Intake and history"),
+    description:coreText("Router handoffs include all ages. Publication and projection checks cover events from the past hour. A missing acknowledgement can still be in transit."),
+    bound:coreText("Up to 2,000 oldest pending handoffs, 2,000 newest receipt events and 2,000 newest routing events."),
     counts:{
-      pendingIntake:"Pending handoffs",oldestHandoffSeconds:"Oldest pending handoff",eventsChecked:"Events checked",
-      awaitingPublication:"Missing relay acknowledgement",awaitingProjection:"Acknowledged but not projected"
+      pendingIntake:coreText("Pending handoffs"),oldestHandoffSeconds:coreText("Oldest pending handoff"),eventsChecked:coreText("Events checked"),
+      awaitingPublication:coreText("Missing relay acknowledgement"),awaitingProjection:coreText("Acknowledged but not projected")
     }
   },
   "worker-health": {
-    title:"Wrap-up backlog",
-    description:"Jobs due now include queued jobs and retries. Expired leases need worker recovery. Use Wrap-up jobs to review failures.",
-    bound:"Up to 2,000 unfinished jobs in due-time order.",
-    counts:{queued:"Queued",retry:"Waiting for retry",dueNow:"Due now",leased:"Active leases",expiredLeases:"Expired leases",failed:"Failed"}
+    title:coreText("Wrap-up backlog"),
+    description:coreText("Jobs due now include queued jobs and retries. Expired leases need worker recovery. Use Wrap-up jobs to review failures."),
+    bound:coreText("Up to 2,000 unfinished jobs in due-time order."),
+    counts:{queued:coreText("Queued"),retry:coreText("Waiting for retry"),dueNow:coreText("Due now"),leased:coreText("Active leases"),expiredLeases:coreText("Expired leases"),failed:coreText("Failed")}
   }
 };
 
@@ -106,21 +107,21 @@ async function mountInsight(root, mode, spec, current, request) {
   const status = toolElement(root, "p");
   status.setAttribute("role", "status");
   const list = toolElement(root, "ul");
-  const refresh = toolElement(root, "button", "Refresh " + spec.title.toLowerCase());
+  const refresh = toolElement(root, "button", coreText("Refresh") + " " + spec.title.toLowerCase());
   refresh.type = "button";
   let timer;
   function expire() {
     insightExpiry.delete(timer);
     if (!current()) return;
     list.replaceChildren();
-    status.textContent = "Snapshot expired. Refresh for current counts.";
+    status.textContent = coreText("Snapshot expired. Refresh for current counts.");
   }
   async function load() {
     if (refresh.disabled || !current()) return;
     refresh.disabled = true;
     if (insightExpiry.delete(timer)) clearTimeout(timer);
     list.replaceChildren();
-    status.textContent = "Checking…";
+    status.textContent = coreText("Checking…");
     const start = performance.now();
     try {
       const data = await request("/api/admin/" + mode);
@@ -132,16 +133,16 @@ async function mountInsight(root, mode, spec, current, request) {
         const seconds = key.endsWith("Seconds"), value = data[key];
         if (seconds && value === null) continue;
         if (!Number.isSafeInteger(value) || value < 0) throw Error();
-        toolElement(list, "li", label + " · " + value.toLocaleString() + (seconds ? " s" : ""));
+        toolElement(list, "li", label + " · " + value.toLocaleString(globalThis.PoutineUI?.locale) + (seconds ? " s" : ""));
       }
-      status.textContent = "Checked " + new Date(data.observedAt).toLocaleString() +
-        (data.truncated ? " · Partial counts. " + spec.bound : "");
+      status.textContent = coreText("Checked") + " " + new Date(data.observedAt).toLocaleString(globalThis.PoutineUI?.locale) +
+        (data.truncated ? " " + coreText("· Partial counts.") + " " + spec.bound : "");
       timer = setTimeout(expire, lifetime);
       insightExpiry.add(timer);
     } catch {
       if (!current()) return;
       list.replaceChildren();
-      status.textContent = spec.title + " unavailable. Refresh to try again.";
+      status.textContent = spec.title + " " + coreText("unavailable. Refresh to try again.");
     } finally {
       if (current()) refresh.disabled = false;
     }
@@ -152,23 +153,24 @@ async function mountInsight(root, mode, spec, current, request) {
 
 function mountTimeline(root, current, request) {
   const form = toolElement(root, "form");
-  const input = toolElement(toolElement(form, "label", "Interaction or task ID"), "input");
+  const input = toolElement(toolElement(form, "label", coreText("Interaction or task ID")), "input");
   input.required = true;
   input.maxLength = 36;
-  const search = toolElement(form, "button", "View timeline");
+  const search = toolElement(form, "button", coreText("View timeline"));
   search.type = "submit";
-  const filter = toolElement(toolElement(root, "label", "Warnings and errors only"), "input");
+  const filter = toolElement(toolElement(root, "label", coreText("Warnings and errors only")), "input");
   filter.type = "checkbox";
   const status = toolElement(root, "p");
   status.setAttribute("role", "status");
   const list = toolElement(root, "ol");
+  const levels = new Map([["info", coreText("Information")], ["warning", coreText("Warning")], ["error", coreText("Error")]]);
   let entries = [], lookup = 0, pending = false;
   function render() {
     list.replaceChildren();
     for (const item of entries) {
       if (filter.checked && item.level === "info") continue;
-      const when = new Date(item.occurredAt).toLocaleString();
-      toolElement(list, "li", when + " · " + item.level + " · " + item.message);
+      const when = new Date(item.occurredAt).toLocaleString(globalThis.PoutineUI?.locale);
+      toolElement(list, "li", when + " · " + (levels.get(item.level) ?? item.level) + " · " + item.message);
     }
   }
   function reset() {
@@ -177,7 +179,7 @@ function mountTimeline(root, current, request) {
     render();
     pending = false;
     search.disabled = !/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(input.value || "");
-    status.textContent = search.disabled ? "Enter a complete ID from Routing activity." : "";
+    status.textContent = search.disabled ? coreText("Enter a complete ID from Routing activity.") : "";
   }
   input.addEventListener("input", reset);
   filter.addEventListener("change", render);
@@ -189,17 +191,17 @@ function mountTimeline(root, current, request) {
     search.disabled = pending = true;
     entries = [];
     render();
-    status.textContent = "Checking access and loading the timeline…";
+    status.textContent = coreText("Checking access and loading the timeline…");
     try {
       const data = await request("/api/admin/interaction-log/" + input.value);
       if (!current() || id !== lookup) return;
       entries = data.entries;
       render();
-      status.textContent = data.truncated ? "Showing a partial timeline." : "Timeline loaded.";
+      status.textContent = data.truncated ? coreText("Showing a partial timeline.") : coreText("Timeline loaded.");
     } catch (error) {
       if (!current() || id !== lookup) return;
-      status.textContent = error.status === 403 ? "You need permission to view interaction logs." :
-        error.status === 404 ? "This interaction is unavailable." : "Timeline unavailable. Refresh to check your access.";
+      status.textContent = error.status === 403 ? coreText("You need permission to view interaction logs.") :
+        error.status === 404 ? coreText("This interaction is unavailable.") : coreText("Timeline unavailable. Refresh to check your access.");
     } finally {
       if (current() && id === lookup) search.disabled = pending = false;
     }
@@ -207,7 +209,9 @@ function mountTimeline(root, current, request) {
 }
 
 async function mountJobs(root, current, request) {
-  const status = toolElement(root, "p", "Loading jobs…");
+  const states = new Map([["queued", coreText("Queued")], ["retry", coreText("Waiting for retry")],
+    ["processing", coreText("In progress")], ["done", coreText("Completed")], ["failed", coreText("Failed")]]);
+  const status = toolElement(root, "p", coreText("Loading jobs…"));
   status.setAttribute("role", "status");
   const list = toolElement(root, "ul");
   let busy = false;
@@ -215,23 +219,24 @@ async function mountJobs(root, current, request) {
     list.replaceChildren();
     const result = await request("/api/admin/jobs");
     if (!current()) return;
-    status.textContent = result.truncated ? "Showing the latest jobs. Only failed jobs can be retried." :
-      result.jobs.length ? "Only failed jobs can be retried." : "No wrap-up jobs.";
+    status.textContent = result.truncated ? coreText("Showing the latest jobs. Only failed jobs can be retried.") :
+      result.jobs.length ? coreText("Only failed jobs can be retried.") : coreText("No wrap-up jobs.");
     for (const job of result.jobs) {
-      const row = toolElement(list, "li", [job.interactionId, job.state, job.attempts + " attempts", job.reason].filter(Boolean).join(" · "));
+      const row = toolElement(list, "li", [job.interactionId, states.get(job.state) ?? job.state,
+        job.attempts + " " + coreText("attempts"), job.reason].filter(Boolean).join(" · "));
       if (job.state !== "failed") continue;
-      const retry = toolElement(row, "button", "Retry");
+      const retry = toolElement(row, "button", coreText("Retry"));
       retry.type = "button";
       retry.addEventListener("click", async () => {
         if (!current() || busy) return;
         busy = true;
         list.replaceChildren();
-        status.textContent = "Requesting retry…";
+        status.textContent = coreText("Requesting retry…");
         try {
           await request("/api/admin/jobs/" + job.id + "/retry", {revision: job.revision});
           if (current()) await load();
         } catch {
-          if (current()) status.textContent = "Retry unconfirmed. Refresh jobs before trying again.";
+          if (current()) status.textContent = coreText("Retry unconfirmed. Refresh jobs before trying again.");
         } finally {
           busy = false;
         }

@@ -1,6 +1,7 @@
 "use strict";
 
 (() => {
+  const tr = globalThis.PoutineUI?.translator("admin") || (s => s);
   // Match weeklySchedule.open. Interpret the instant in the node's zone,
   // including the following day's portion of overnight and 24-hour windows.
   function weekly(config, instant) {
@@ -58,7 +59,7 @@
         oscillator.stop(t + .6);
       });
     } catch {
-      b.textContent = "Tone unavailable";
+      b.textContent = tr("Tone unavailable");
     } finally {
       if (context) void context.close();
       b.disabled = false;
@@ -75,17 +76,17 @@
     let step = 0, effects = 0;
     const box = add(root,"section",null,"vf-sim");
     const top = add(box,"div",null,"vf-sim-actions");
-    add(top,"h3","Call simulator");
-    button(top,"Restart",reset);
-    button(top,"Back to editor",() => ui.closeSimulation());
-    add(box,"p","Local test only. No calls, recordings or callbacks are created. Waits are skipped. Each run allows 128 steps and 16 voice effects.","hint");
+    add(top,"h3",tr("Call simulator"));
+    button(top,tr("Restart"),reset);
+    button(top,tr("Back to editor"),() => ui.closeSimulation());
+    add(box,"p",tr("Local test only. No calls, recordings or callbacks are created. Waits are skipped. Each run allows 128 steps and 16 voice effects."),"hint");
     const body = add(box,"div",null,"vf-sim-body");
     const stage = add(body,"div",null,"vf-sim-stage");
     const aside = add(body,"div",null,"vf-sim-log");
-    add(aside,"strong","Path taken");
+    add(aside,"strong",tr("Path taken"));
     const trace = add(aside,"ol");
     trace.tabIndex = 0;
-    trace.setAttribute("aria-label","Simulation path");
+    trace.setAttribute("aria-label",tr("Simulation path"));
     function record(text) {
       add(trace,"li",text);
       trace.scrollTop = trace.scrollHeight;
@@ -97,42 +98,42 @@
       h.focus({preventScroll:true});
     }
     function stop(text, error = true) {
-      title(error ? "Simulation stopped" : "Path complete");
+      title(error ? tr("Simulation stopped") : tr("Path complete"));
       add(stage,"p",text,error ? "vf-sim-error" : "vf-sim-result");
       record(text);
-      button(stage,"Run again",reset,true);
+      button(stage,tr("Run again"),reset,true);
     }
     function reset() {
       step = effects = 0;
       trace.replaceChildren();
       const starts = nodes.filter(n => n.kind === "start");
-      if (starts.length !== 1 || index.size !== nodes.length) return stop("Use unique step IDs and exactly one start.");
+      if (starts.length !== 1 || index.size !== nodes.length) return stop(tr("Use unique step IDs and exactly one start."));
       visit(starts[0]);
     }
     function visit(n, previous, via) {
-      if (!n) return stop("A destination is missing. Connect this path in the editor.");
-      if (++step > 128) return stop("Step limit reached. Check for a loop.");
-      if (["musicOnHold","audio","menu","voicemail"].includes(n.kind) && ++effects > 16) return stop("Voice effect limit reached. Shorten this path.");
+      if (!n) return stop(tr("A destination is missing. Connect this path in the editor."));
+      if (++step > 128) return stop(tr("Step limit reached. Check for a loop."));
+      if (["musicOnHold","audio","menu","voicemail"].includes(n.kind) && ++effects > 16) return stop(tr("Voice effect limit reached. Shorten this path."));
       const c = n.config || {};
       const out = n.exits || {};
       const label = ui.title(n) + " · " + n.id;
       function take(key, outcome) {
         record(label + " → " + (outcome || ui.name(key)));
-        if (!out[key]) return stop("Connect “" + ui.name(key) + "” on " + n.id + " to continue.");
+        if (!out[key]) return stop(tr("Connect “") + ui.name(key) + tr("” on ") + n.id + tr(" to continue."));
         visit(index.get(out[key]), n, key);
       }
       if (n.kind === "start") {
-        if (previous) return stop("An exit cannot return to Start.");
+        if (previous) return stop(tr("An exit cannot return to Start."));
         return take("next");
       }
       title(label);
       const actions = () => add(stage,"div",null,"vf-sim-actions");
       switch (n.kind) {
         case "menu": {
-          add(stage,"p","Choose a caller response.");
+          add(stage,"p",tr("Choose a caller response."));
           const controls = actions();
           for (const key of ui.exits(n)) {
-            button(controls,key === "noInput" ? "No input · 5 s" : ui.name(key),() => take(key),key.startsWith("digit:"));
+            button(controls,key === "noInput" ? tr("No input · 5 s") : ui.name(key),() => take(key),key.startsWith("digit:"));
           }
           break;
         }
@@ -140,14 +141,14 @@
         case "musicOnHold": {
           const tone = n.kind === "audio";
           const spoken=tone&&typeof c.announcement==="string"&&c.announcement;
-          add(stage,"p",spoken|| (tone ? "Fixed 440 Hz cue · 0.6 seconds" : "Music on hold · 2 seconds"));
+          add(stage,"p",spoken|| (tone ? tr("Fixed 440 Hz cue · 0.6 seconds") : tr("Music on hold · 2 seconds")));
           const controls = actions();
           if(spoken){
             const speech=window.speechSynthesis;
             speech?.getVoices();
-            button(controls,"Play announcement",e=>{
+            button(controls,tr("Play announcement"),e=>{
               const voice=speech?.getVoices().find(v=>v.localService&&v.lang.startsWith("en"));
-              if(!voice){e.currentTarget.textContent="No local English voice";return;}
+              if(!voice){e.currentTarget.textContent=tr("No local English voice");return;}
               const utterance=new SpeechSynthesisUtterance(spoken.slice(0,300));
               utterance.voice=voice;
               speech.cancel();speech.speak(utterance);
@@ -157,20 +158,20 @@
               watcher.observe(document.body,{childList:true,subtree:true});
               utterance.onend=utterance.onerror=()=>watcher.disconnect();
             });
-          } else if (tone && window.AudioContext) button(controls,"Play cue",e => playTone(e.currentTarget));
-          button(controls,"Continue",() => take("next",tone ? "Cue played" : "Hold elapsed"),true);
+          } else if (tone && window.AudioContext) button(controls,tr("Play cue"),e => playTone(e.currentTarget));
+          button(controls,tr("Continue"),() => take("next",tone ? tr("Cue played") : tr("Hold elapsed")),true);
           break;
         }
         case "schedule": {
-          add(stage,"p","Test weekly hours or simulate a holiday.");
-          const field = add(stage,"label","Call arrival (UTC)");
+          add(stage,"p",tr("Test weekly hours or simulate a holiday."));
+          const field = add(stage,"label",tr("Call arrival (UTC)"));
           const input = add(field,"input");
           input.type = "datetime-local";
           input.value = instant;
           const summary = add(stage,"p");
           summary.setAttribute("role","status");
           const controls = actions();
-          const follow = button(controls,"Continue",null,true);
+          const follow = button(controls,tr("Continue"),null,true);
           function check() {
             let result;
             follow.disabled = true;
@@ -178,58 +179,58 @@
               if (input.value) result = weekly(c,new Date(input.value + "Z"));
             } catch { /* Invalid date or IANA zone. */ }
             if (!result) {
-              summary.textContent = "Check the UTC date, time zone and weekly hours.";
+              summary.textContent = tr("Check the UTC date, time zone and weekly hours.");
               return;
             }
             instant = input.value;
             const key = result.open ? "open" : "closed";
             const exit = out[key] ? key : "otherwise";
             summary.textContent = result.local + " · " + ui.name(key);
-            follow.textContent = "Follow " + ui.name(exit);
+            follow.textContent = tr("Follow ") + ui.name(exit);
             follow.disabled = false;
-            follow.onclick = () => take(exit,summary.textContent + (exit === "otherwise" ? " → Otherwise" : ""));
+            follow.onclick = () => take(exit,summary.textContent + (exit === "otherwise" ? tr(" → Otherwise") : ""));
           }
           input.oninput = check;
           check();
-          button(controls,"Simulate holiday",() => take(out.holiday ? "holiday" : "otherwise",out.holiday ? "Holiday" : "Holiday → Otherwise"));
+          button(controls,tr("Simulate holiday"),() => take(out.holiday ? "holiday" : "otherwise",out.holiday ? tr("Holiday") : tr("Holiday → Otherwise")));
           break;
         }
         case "condition": {
-          if (c.mode !== "overflow") return stop("Custom conditions require the workflow preview.");
-          add(stage,"p","Planning only · Choose the simulated queue outcome.");
+          if (c.mode !== "overflow") return stop(tr("Custom conditions require the workflow preview."));
+          add(stage,"p",tr("Planning only · Choose the simulated queue outcome."));
           const controls = actions();
-          for (const [key,text] of [["otherwise","Capacity available"],["branch:overflow","Overflow"],["branch:timeout","Timeout · " + c.seconds + " s"]]) {
+          for (const [key,text] of [["otherwise",tr("Capacity available")],["branch:overflow",tr("Overflow")],["branch:timeout",tr("Timeout · ") + c.seconds + " s"]]) {
             button(controls,text,() => take(key,text),key === "otherwise");
           }
           break;
         }
         case "transferToAgent":
-          if (!extensions.has(c.extensionId)) return stop("Choose an available extension on " + n.id + ".");
-          return stop(label + " → " + extensions.get(c.extensionId) + " (planning only)",false);
+          if (!extensions.has(c.extensionId)) return stop(tr("Choose an available extension on ") + n.id + ".");
+          return stop(label + " → " + extensions.get(c.extensionId) + tr(" (planning only)"),false);
         case "enqueue":
         case "voicemail":
         case "callback": {
-          if (!queues.has(c.queueId)) return stop("Choose an available queue on " + n.id + ".");
-          if (n.kind === "voicemail" && previous?.kind !== "audio") return stop("Voicemail requires an audio cue directly before it.");
+          if (!queues.has(c.queueId)) return stop(tr("Choose an available queue on ") + n.id + ".");
+          if (n.kind === "voicemail" && previous?.kind !== "audio") return stop(tr("Voicemail requires an audio cue directly before it."));
           if (n.kind === "callback" && (previous?.kind !== "menu" || via !== "digit:1" || previous.config?.digit !== "1")) {
-            return stop("A callback must be confirmed with key 1 on a one-key menu.");
+            return stop(tr("A callback must be confirmed with key 1 on a one-key menu."));
           }
           if (n.kind === "callback") {
             const fallback = index.get(out.failure);
             if (fallback?.kind !== "enqueue" || fallback.config?.queueId !== c.queueId ||
                 previous.exits.noInput !== out.failure || previous.exits.error !== out.failure) {
-              return stop("Connect Failure, No input and Invalid key to one enqueue step for the callback queue.");
+              return stop(tr("Connect Failure, No input and Invalid key to one enqueue step for the callback queue."));
             }
-            add(stage,"p","Test a callback request for " + queues.get(c.queueId) + ". The lab DID route cannot run callbacks.");
+            add(stage,"p",tr("Test a callback request for ") + queues.get(c.queueId) + tr(". The lab DID route cannot run callbacks."));
             const controls = actions();
-            button(controls,"Request accepted",() => stop(label + " → " + queues.get(c.queueId),false),true);
-            button(controls,"Request failed",() => take("failure"));
+            button(controls,tr("Request accepted"),() => stop(label + " → " + queues.get(c.queueId),false),true);
+            button(controls,tr("Request failed"),() => take("failure"));
             break;
           }
           return stop(label + " → " + queues.get(c.queueId),false);
         }
-        case "disconnect": return stop(label + " · Call ended",false);
-        default: return stop("Use the workflow preview for " + n.kind + ".");
+        case "disconnect": return stop(label + tr(" · Call ended"),false);
+        default: return stop(tr("Use the workflow preview for ") + n.kind + ".");
       }
     }
     reset();

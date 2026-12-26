@@ -2,25 +2,26 @@
 
 // Loaded only at the tenant gateway, after the original workspace script.
 (() => {
+  const tr = globalThis.PoutineUI?.translator("admin") || (s => s);
   if (operatorMode) return;
   const sections = {
-    resources: ["Numbers & extensions", "Review the phone numbers, SMS numbers and extensions assigned to this tenant."],
-    routing: ["Inbound routing", "Choose where incoming calls and messages go during and outside business hours."],
-    hours: ["Hours & holidays", "Set weekly hours and special dates in the time zone used for routing."],
-    people: ["People", "Create staff accounts, review queue and skill assignments, and manage extensions."],
-    groups: ["Permission groups", "Choose who can change tenant settings."],
-    dialing: ["Dial plans", "Set which numbers agents may dial and test the saved rules without placing a call."],
-    skills: ["Skills", "Manage agent skills and review queue eligibility."],
-    variables: ["Variables", "Declare workflow variables, inspect saved steps and try sample inputs."],
-    defaults: ["System defaults", "Choose tenant values and test which settings take priority."],
-    "setup-audit": ["Setup history", "Review recent changes to tenant routing, people, groups and skills."]
+    resources: [tr("Numbers & extensions"), tr("Review the phone numbers, SMS numbers and extensions assigned to this tenant.")],
+    routing: [tr("Inbound routing"), tr("Choose where incoming calls and messages go during and outside business hours.")],
+    hours: [tr("Hours & holidays"), tr("Set weekly hours and special dates in the time zone used for routing.")],
+    people: [tr("People"), tr("Create staff accounts, review queue and skill assignments, and manage extensions.")],
+    groups: [tr("Permission groups"), tr("Choose who can change tenant settings.")],
+    dialing: [tr("Dial plans"), tr("Set which numbers agents may dial and test the saved rules without placing a call.")],
+    skills: [tr("Skills"), tr("Manage agent skills and review queue eligibility.")],
+    variables: [tr("Variables"), tr("Declare workflow variables, inspect saved steps and try sample inputs.")],
+    defaults: [tr("System defaults"), tr("Choose tenant values and test which settings take priority.")],
+    "setup-audit": [tr("Setup history"), tr("Review recent changes to tenant routing, people, groups and skills.")]
   };
   const groups = [
-    ["Team", "agents", "people", "groups", "skills", "operations"],
-    ["Routing", "queues", "resources", "dialing", "routing", "hours", "workflows", "callbacks"],
-    ["Interactions", "interactions", "local-sms", "dispositions"],
-    ["Settings", "variables", "defaults"],
-    ["Activity", "history", "setup-audit"]
+    [tr("Team"), "agents", "people", "groups", "skills", "operations"],
+    [tr("Routing"), "queues", "resources", "dialing", "routing", "hours", "workflows", "callbacks"],
+    [tr("Interactions"), "interactions", "local-sms", "dispositions"],
+    [tr("Settings"), "variables", "defaults"],
+    [tr("Activity"), "history", "setup-audit"]
   ];
   const admin = find("admin");
   const nav = find("navigation");
@@ -57,30 +58,30 @@
 
   function audit(parent, data) {
     const panel = element(parent, "section", null, "panel stack");
-    element(panel, "h2", "Configuration changes");
+    element(panel, "h2", tr("Configuration changes"));
     let zone = data.BusinessZone || "UTC";
-    try { new Intl.DateTimeFormat(undefined, {timeZone:zone}); } catch { zone = "UTC"; }
-    element(panel, "p", "Times shown in " + zone, "hint");
+    try { new Intl.DateTimeFormat(globalThis.PoutineUI?.locale, {timeZone:zone}); } catch { zone = "UTC"; }
+    element(panel, "p", tr("Times shown in ") + zone, "hint");
     if (!data.Audit?.length) {
-      element(panel, "p", "No changes are available to display.", "hint");
+      element(panel, "p", tr("No changes are available to display."), "hint");
       return;
     }
     const wrap = element(panel, "div", null, "table-wrap");
     wrap.tabIndex = 0;
     wrap.setAttribute("role", "region");
-    wrap.setAttribute("aria-label", "Setup history");
+    wrap.setAttribute("aria-label", tr("Setup history"));
     const table = element(wrap, "table");
     const head = table.createTHead().insertRow();
-    for (const title of ["When", "Changed by", "Section", "Revision"]) {
+    for (const title of [tr("When"), tr("Changed by"), tr("Section"), tr("Revision")]) {
       element(head, "th", title).scope = "col";
     }
     const body = table.createTBody();
     for (const item of data.Audit) {
       const row = body.insertRow();
       const at = new Date(item.At);
-      row.insertCell().textContent = Number.isNaN(at.valueOf()) ? "—" : at.toLocaleString(undefined, {timeZone:zone, timeZoneName:"short"});
+      row.insertCell().textContent = Number.isNaN(at.valueOf()) ? "—" : at.toLocaleString(globalThis.PoutineUI?.locale, {timeZone:zone, timeZoneName:"short"});
       row.insertCell().textContent = item.Actor;
-      row.insertCell().textContent = item.Section === "accounts" ? "Direct access" : sections[item.Section]?.[0] || item.Section;
+      row.insertCell().textContent = item.Section === "accounts" ? tr("Direct access") : sections[item.Section]?.[0] || item.Section;
       row.insertCell().textContent = String(item.Revision);
     }
   }
@@ -99,7 +100,7 @@
     const current = () => ticket === generation && session === owner && adminPage === key && !admin.hidden;
     host.replaceChildren();
     host.setAttribute("aria-busy", "true");
-    element(host, "p", "Loading tenant settings…", "panel hint");
+    element(host, "p", tr("Loading tenant settings…"), "panel hint");
     try {
       const data = snapshot || await request(endpoint);
       if (!current()) return;
@@ -124,8 +125,8 @@
           if (error.status === 401) throw error;
           if (session === owner && adminPage === key && (current() || generation === next)) {
             host.replaceChildren();
-            element(host,"p",status+" Select Refresh to reload the directory.","panel");
-            notice(status+" Refresh the directory before making another change.", true);
+            element(host,"p",status+tr(" Select Refresh to reload the directory."),"panel");
+            notice(status+tr(" Refresh the directory before making another change."), true);
           }
         }
       }
@@ -165,7 +166,7 @@
           const payload={displayName,email,password};
           if (role !== "agent") payload.role=role;
           const user=await request(role==="agent"?"/api/admin/agents":"/api/admin/operations/users",payload);
-          await showStaff(user.id, role, role === "agent" ? "Account created and station reserved. Phone registration is separate." : "Account created. Extension assignment is a separate step.");
+          await showStaff(user.id, role, role === "agent" ? tr("Account created and station reserved. Phone registration is separate.") : tr("Account created. Extension assignment is a separate step."));
         },
         station: async user => {
           if (!current() || key !== "people" || user.Role !== "agent") return;
@@ -177,30 +178,30 @@
         retire: async user => {
           if (!current() || key !== "people" || user.Role !== "agent") return;
           await request("/api/admin/workspaces/" + encodeURIComponent(user.ID) + "/remove", {workspace:"agent"});
-          await showStaff(null, "agent", "Agent removed and station released.");
+          await showStaff(null, "agent", tr("Agent removed and station released."));
         },
         rename: async (user,Name) => {
           if (!current() || key !== "people" || !data.CanRename) return;
           const updated=await request(endpoint,{Section:"profile",Revision:user.ProfileRevision,Value:{ID:user.ID,Previous:user.Name,Name}});
-          await showStaff(user.ID,user.Role,"Display name saved.",updated);
+          await showStaff(user.ID,user.Role,tr("Display name saved."),updated);
         },
         changeLogin: async (user,LoginID) => {
           if (!current() || key !== "people" || !data.CanRename) return;
           const updated=await request(endpoint,{Section:"login",Revision:user.ProfileRevision,Value:{ID:user.ID,Previous:user.LoginID || "",LoginID}});
-          await showStaff(user.ID,user.Role,"Login ID saved.",updated);
+          await showStaff(user.ID,user.Role,tr("Login ID saved."),updated);
         },
         save: async (section, value, focusID) => {
           if (!current()) return;
-          if (!ui.can(section)) throw Error("You do not have permission to change these settings.");
+          if (!ui.can(section)) throw Error(tr("You do not have permission to change these settings."));
           const updated = await request(endpoint, { Section: section, Revision: data.Revision, Value: value });
           if (focusID) updated.FocusID=focusID;
           if (current()) {
             const next = generation + 1;
             try {
               await load(key, updated);
-              if (generation === next && session === owner && adminPage === key) notice("Changes saved.");
+              if (generation === next && session === owner && adminPage === key) notice(tr("Changes saved."));
             } catch {
-              if (generation === next) notice("Changes saved. Refresh to reload this section.", true);
+              if (generation === next) notice(tr("Changes saved. Refresh to reload this section."), true);
             }
           }
           return updated;
@@ -208,12 +209,12 @@
       };
       const activation = data.ActivationRevision ?? data.Revision;
       if (["groups","dialing","variables","defaults"].includes(key)) {
-        element(body,"p","Edit revision " + data.Revision, "hint");
+        element(body,"p",tr("Edit revision ") + data.Revision, "hint");
       } else if (key==="people") {
-        element(body,"p","Activation revision " + activation + " · For an active lab number, an operator must reactivate routing after an extension assignment changes.","hint");
-        if (!data.Owner) element(body,"p","No unique settings owner is available. Profile and assignment changes are disabled.","panel");
+        element(body,"p",tr("Activation revision ") + activation + tr(" · For an active lab number, an operator must reactivate routing after an extension assignment changes."),"hint");
+        if (!data.Owner) element(body,"p",tr("No unique settings owner is available. Profile and assignment changes are disabled."),"panel");
       } else if (!["setup-audit","resources"].includes(key)) {
-        element(body,"p","Activation revision " + activation + " · If a lab number is active, saving changes here pauses new calls until an operator activates the new revision.","hint");
+        element(body,"p",tr("Activation revision ") + activation + tr(" · If a lab number is active, saving changes here pauses new calls until an operator activates the new revision."),"hint");
       }
       if (key === "setup-audit") audit(body, data);
       else if (key === "people") {
@@ -233,7 +234,7 @@
     } catch (error) {
       if (!current()) return;
       host.replaceChildren();
-      element(host, "p", "Unable to load these settings. Select Refresh to try again.", "panel");
+      element(host, "p", tr("Unable to load these settings. Select Refresh to try again."), "panel");
       throw error;
     } finally {
       if (current()) host.removeAttribute("aria-busy");

@@ -1,8 +1,9 @@
 "use strict";
+const mediaText = globalThis.PoutineUI?.translator("tools") || (s => s);
 
 async function mountMediaLibrary(root, request, current) {
   const base = "/api/admin/media-library";
-  const status = toolElement(root, "p", "Loading prompts…");
+  const status = toolElement(root, "p", mediaText("Loading prompts…"));
   status.setAttribute("role", "status");
   const content = toolElement(root, "div");
   let busy = false;
@@ -18,14 +19,14 @@ async function mountMediaLibrary(root, request, current) {
     if (!current() || busy) return;
     busy = true;
     content.replaceChildren();
-    status.textContent = "Updating the library…";
+    status.textContent = mediaText("Updating the library…");
     try {
       await request(base + path, body);
       if (current()) await load();
     } catch (error) {
-      if (current()) status.textContent = error.status === 422 ? "Check the WAV format and prompt name, then refresh." :
-        error.status === 409 ? "This prompt is in use or has changed. Refresh before editing." :
-        "Update unconfirmed. Refresh to check the saved prompts.";
+      if (current()) status.textContent = error.status === 422 ? mediaText("Check the WAV format and prompt name, then refresh.") :
+        error.status === 409 ? mediaText("This prompt is in use or has changed. Refresh before editing.") :
+        mediaText("Update unconfirmed. Refresh to check the saved prompts.");
     } finally {
       busy = false;
     }
@@ -41,7 +42,7 @@ async function mountMediaLibrary(root, request, current) {
       link.href = URL.createObjectURL(new Blob([audio], {type:"audio/wav"}));
       try { link.click(); } finally { setTimeout(() => URL.revokeObjectURL(link.href), 1000); }
     } catch {
-      if (current()) status.textContent = "Could not download the prompt. Refresh to check access.";
+      if (current()) status.textContent = mediaText("Could not download the prompt. Refresh to check access.");
     } finally {
       busy = false;
     }
@@ -50,25 +51,25 @@ async function mountMediaLibrary(root, request, current) {
     const {assets, slots, limit} = await request(base);
     if (!current()) return;
     content.replaceChildren();
-    status.textContent = assets.length + " of " + limit + " prompt spaces used. Assignments are saved here for later call-flow integration.";
+    status.textContent = assets.length + " " + mediaText("of") + " " + limit + " " + mediaText("prompt spaces used. Assignments are saved here for later call-flow integration.");
     const form = toolElement(content, "form");
-    const name = toolElement(toolElement(form, "label", "Prompt name"), "input");
+    const name = toolElement(toolElement(form, "label", mediaText("Prompt name")), "input");
     name.maxLength = 200;
     name.required = true;
-    const file = toolElement(toolElement(form, "label", "Mono 8 kHz µ-law WAV, up to 1 MiB"), "input");
+    const file = toolElement(toolElement(form, "label", mediaText("Mono 8 kHz µ-law WAV, up to 1 MiB")), "input");
     file.type = "file";
     file.accept = ".wav";
-    const upload = toolElement(form, "button", "Upload");
+    const upload = toolElement(form, "button", mediaText("Upload"));
     upload.type = "submit";
     const hint = toolElement(form, "p");
     hint.setAttribute("role", "status");
     let audio, revision = 0;
     function validate() {
       const text = name.value.trim();
-      const reason = assets.length >= limit ? "Remove an unused prompt to free space." :
-        !text ? "Enter a prompt name." :
-        assets.some(a => a.name === text) ? "Choose an unused prompt name." :
-        !audio ? "Select a valid WAV file." : "";
+      const reason = assets.length >= limit ? mediaText("Remove an unused prompt to free space.") :
+        !text ? mediaText("Enter a prompt name.") :
+        assets.some(a => a.name === text) ? mediaText("Choose an unused prompt name.") :
+        !audio ? mediaText("Select a valid WAV file.") : "";
       upload.disabled = Boolean(reason);
       hint.textContent = reason;
     }
@@ -87,7 +88,7 @@ async function mountMediaLibrary(root, request, current) {
         audio = btoa(chunks.join(""));
         validate();
       } catch {
-        if (current() && read === revision) hint.textContent = "This file could not be read.";
+        if (current() && read === revision) hint.textContent = mediaText("This file could not be read.");
       }
     });
     validate();
@@ -97,30 +98,40 @@ async function mountMediaLibrary(root, request, current) {
       if (!upload.disabled) await change("/upload", {name:name.value.trim(),audio});
     });
     const taken = new Set(assets.flatMap(a=>a.uses));
+    const prompts = new Map([
+      ["callback.ani_intro", mediaText("Caller number introduction")],
+      ["callback.confirm_options", mediaText("Caller number confirmation options")],
+      ["callback.enter_number", mediaText("Enter a number")],
+      ["callback.entered_intro", mediaText("Entered number introduction")],
+      ["callback.confirm_entered_options", mediaText("Entered number confirmation options")],
+      ["callback.confirmed", mediaText("Callback confirmed")],
+      ["callback.failed", mediaText("Callback failed")],
+    ]);
+    const slotLabel = key => prompts.get(key) ?? key;
     for (const asset of assets) {
       const row = toolElement(content, "section");
       toolElement(row, "h3", asset.name);
-      toolElement(row, "p", asset.size + " bytes · Revision " + asset.version);
+      toolElement(row, "p", asset.size + " " + mediaText("bytes · Revision") + " " + asset.version);
       const ref = {id:asset.id,version:asset.version};
-      button(row, "Download WAV", () => download(asset.id));
-      const select = toolElement(toolElement(row,"label","Callback prompt"),"select");
+      button(row, mediaText("Download WAV"), () => download(asset.id));
+      const select = toolElement(toolElement(row,"label",mediaText("Callback prompt")),"select");
       for (const slot of slots) {
         if (taken.has(slot) && !asset.uses.includes(slot)) continue;
-        const option = toolElement(select,"option",slot.slice(9).replaceAll("_"," "));
+        const option = toolElement(select,"option",slotLabel(slot));
         option.value = slot;
         if (!select.value) select.value = slot;
       }
-      const assign = button(row, "Assign", () => change("/assign", {...ref,slot:select.value,assigned:!asset.uses.includes(select.value)}));
+      const assign = button(row, mediaText("Assign"), () => change("/assign", {...ref,slot:select.value,assigned:!asset.uses.includes(select.value)}));
       function update() {
-        assign.textContent = asset.uses.includes(select.value) ? "Unassign" : "Assign";
+        assign.textContent = asset.uses.includes(select.value) ? mediaText("Unassign") : mediaText("Assign");
         select.disabled = assign.disabled = !select.value;
       }
       select.addEventListener("change", update);
       update();
-      if (!select.value) toolElement(row,"p","Unassign a callback prompt first.");
-      const remove = button(row,"Remove",()=>change("/remove",ref));
+      if (!select.value) toolElement(row,"p",mediaText("Unassign a callback prompt first."));
+      const remove = button(row,mediaText("Remove"),()=>change("/remove",ref));
       remove.disabled = asset.uses.length > 0;
-      if (remove.disabled) toolElement(row,"p","Unassign before removing. Used by " + asset.uses.join(", ") + ".");
+      if (remove.disabled) toolElement(row,"p",mediaText("Unassign before removing. Used by") + " " + asset.uses.map(slotLabel).join(", ") + ".");
     }
   }
   await load();

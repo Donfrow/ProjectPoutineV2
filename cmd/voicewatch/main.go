@@ -170,13 +170,15 @@ func runObserver(ctx context.Context, dir, password, binding string, ingress *ht
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	if ingress != nil {
-		drained := make(chan error, 2)
+		drained := make(chan error, 4)
 		workers := 1
 		go func() {
 			drained <- spool.drain(ctx, ingress)
 			cancel()
 		}()
 		if binding != "" {
+			workers++
+			go func() { spool.registrationWorker(ctx, ingress, password); drained <- nil }()
 			if mediaEnabled {
 				workers++
 				go func() { spool.returnWorker(ctx, ingress, password); drained <- nil }()

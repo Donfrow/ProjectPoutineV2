@@ -141,6 +141,7 @@ func serveVoice(ctx context.Context, app *application) (<-chan struct{}, error) 
 func (app *application) voiceIngressHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST "+voicewire.Path, voiceEventHandler(app.voice))
+	mux.HandleFunc("POST "+voicewire.RegistrationsPath, registrationHandler(app.voice))
 	mux.HandleFunc("POST "+voicewire.MonitorPath, app.monitorIngress)
 	mux.HandleFunc("POST /internal/voice/v1/position", app.ivrPosition)
 	mux.HandleFunc("POST "+voicewire.ClaimPath, voiceClaimHandler(app.voice))
@@ -451,6 +452,9 @@ func voiceRequest(w http.ResponseWriter, r *http.Request, path string, destinati
 		return false
 	}
 	limit := int64(2048)
+	if path == voicewire.RegistrationsPath {
+		limit = 192 << 10
+	}
 	if path == "/internal/voice/v1/recordings" {
 		limit = 1 << 20
 	}

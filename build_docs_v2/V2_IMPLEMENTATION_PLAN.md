@@ -1,5 +1,30 @@
 # ProjectPoutine V2 implementation plan
 
+## C15 to C17 station registration and control
+
+**C15, station inventory** (OPC-6, REF-1). A full or telephony administrator
+can find a tenant's stations by user, extension or ID. The view shows the
+directory owner, SIP address, switch evidence and browser control separately.
+It also shows unassigned extensions. A route pinned to an extension or number
+must be changed before the resource can be deleted or its revision advanced.
+Deleting a desk otherwise removes its optional assignment in the transaction.
+
+**C16, agent browser control** (PHN-1, DPL-4). An agent can claim a free
+phone, explicitly take over from another tab, renew and release. The server
+binds control to the signed-in agent, station, session, tab and generation.
+The manual handoff requires that proof as well as current dial permission.
+
+**C17, operator recovery** (OPC-6, PHN-1, INV-3). An authorized operator
+can release a stuck browser lease with a reason and receive an audit entry.
+Assigned work and pending or submitted calls prevent forced release.
+An expired generation cannot release its successor.
+
+All three passed in the [isolated deployment](evidence/core-services-2026-12-26/stations.md).
+The [operating limits](../deploy/local/TelephonyRouting.md#station-registration-and-browser-control)
+include stale evidence, reassignment and hardware qualification. Supervisor
+phone ownership, SIP admission and unregister protection, native call setup
+and real media remain open.
+
 ## C13 and C14 agent stations and dial policy
 
 **C13, station lifecycle and capacity** (OPC-6, REF-1, INV-3). System Admin

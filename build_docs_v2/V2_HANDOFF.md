@@ -1,5 +1,16 @@
 # ProjectPoutine V2 handoff
 
+**December 26, C15 to C17.** Three [station workflows](evidence/core-services-2026-12-26/stations.md)
+passed in the isolated Linux deployment. Full and telephony administrators
+can pin a tenant in **System Admin → Telephony → Stations**, see assignments
+and switch evidence, and release a stuck browser lease. Agents choose
+**Phone control → Use my phone here**. The console shows **Unknown** until it
+can verify the switch state. The installed cluster is unchanged. Keep live
+delivery disabled pending [station recovery](../deploy/local/FreeSwitch.md#december-25-launcher-recovery)
+and [switch qualification](../deploy/local/TelephonyRouting.md#switch-release-gates).
+See the [decision](CORE_SERVICE_WORK.md#c15-to-c17-station-control-decisions)
+and [contracts](V2_IMPLEMENTATION_PLAN.md#c15-to-c17-station-registration-and-control).
+
 **December 25, C13 and C14.** [Agent stations and dial permissions](evidence/core-services-2026-12-25/stations.md)
 passed locally. The signed-in tests include station creation, quota races,
 owner retirement, direct and inherited dial permissions, revocation and

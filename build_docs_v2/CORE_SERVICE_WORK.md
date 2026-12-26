@@ -1,5 +1,29 @@
 # Core service implementation and verification
 
+## C15 to C17 station control decisions
+
+December 26, 2026. Independent review approved **T3 v1, iteration 1, at
+87/100** for isolated deployment. The three outcomes use the existing
+observer, private voice listener, Identity, System Admin and Agent.
+The shared database can serialize registration mapping changes, control
+and release with routing and dial authorization. A separate service would
+need a new protocol to maintain those guarantees across stores.
+
+| Dimension | Points | Evidence and uncertainty at design review |
+|---|---:|---|
+| Security | 23/25 | The switch uses its own mutual TLS identity. Roles and sessions are checked after waits. Only the assigned tab can renew. Raw switch frames and address reuse remain sensitive. |
+| Scalability | 16/20 | Five-second bounded sampling, one current report per tenant and 50-row pages limit output. Large directories, frame size and lock contention need measurement. |
+| Architecture | 23/25 | The directory owns stations. Voice owns observation evidence. Identity owns 45-second leases. Recovery compares generations and audits the change atomically. |
+| Experience | 13/15 | Operators see observation time and unknown states. Agents choose takeover explicitly. A changed address may require a device to disconnect before registration can be verified. |
+| Functionality | 12/15 | Operators can check assignments and recover browser control. Agents can select their tab. Physical registration and media still require separate qualification. |
+
+Review led to four additional checks. A new address requires proof of
+absence before a positive match. A browser changing accounts cannot act
+from its old page. Unreconciled setup legs prevent retirement. A number or
+extension pinned by a route cannot be removed or given a different revision.
+See [deployed verification](evidence/core-services-2026-12-26/stations.md)
+and the [operator procedure](../deploy/local/TelephonyRouting.md#station-registration-and-browser-control).
+
 ## C13 and C14 station and dialing decisions
 
 December 25, 2026. Independent review approved **T2 v1, iteration 1, at

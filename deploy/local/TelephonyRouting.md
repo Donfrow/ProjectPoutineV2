@@ -15,6 +15,7 @@ local Chrome. Run each check from the repository root. Stop on failure.
 ```powershell
 & ./deploy/local/Test-LocalMixedIVR.ps1
 node deploy/local/Test-CombinedIVRChrome.cjs
+node deploy/local/Test-StationControlChrome.cjs
 node deploy/local/Test-CallbackNext.cjs --telephony
 node deploy/local/Test-CallbackNext.cjs --extended
 ```
@@ -25,7 +26,7 @@ publishes the Admin template, applies the route SQL and starts private
 HTTP on loopback with temporary client and server certificates. The
 synthetic peer reports station and recording events. Check for
 `enqueued`, `callback_queued without station delivery` and
-`voicemail_ready`, all 22 tests passing, no skips and container removal.
+`voicemail_ready`, all 26 tests passing, no skips and container removal.
 The extended suite checks signed-in Admin and Quality access separately.
 These runs do not transmit SIP or RTP.
 
@@ -96,6 +97,61 @@ before enabling changes. Refresh if access cannot be verified.
 See [acceptance evidence](../../build_docs_v2/evidence/core-services-2026-12-25/telephony.md)
 for the exact scope and remaining release checks.
 
+## Station registration and browser control
+
+1. Sign in as a full or telephony administrator. In **System Admin →
+   Telephony → Stations**, select and pin the tenant. Search for a name,
+   email, extension, SIP domain or exact station ID. Filter by registration
+   status. Pages contain up to 50 records. **Refresh** retrieves a new
+   snapshot. Check the tenant name, login slug and observation time.
+2. Read the **assigned user** from the directory. The switch observes an
+   extension at its SIP domain. It cannot identify who is using the device.
+   A logical station can exist without an extension. An extension can also
+   exist without a user. Browser control and queue availability are separate.
+3. **Registered** means a fresh switch report includes this address.
+   **Unregistered** requires its absence from a complete, current report.
+   **Unknown** includes stale or unavailable evidence, ambiguous assignment
+   and an unverified change. The display expires evidence locally. Refresh
+   to obtain the latest reading.
+4. When an address is first linked, reused, renumbered or given new
+   credentials, keep the previous endpoint disconnected. The first complete
+   report after the edit establishes a cutoff. A later report must show
+   the address absent before a subsequent registration can be attributed
+   to it. This also applies to addresses present at upgrade. With continuous
+   registration the new owner may continue to see **Unknown**.
+5. In Agent, expand **Phone control**. Select **Use my phone here** to
+   claim control or take it from another tab. **Release phone** frees it.
+   The current tab renews every five seconds. A lost tab can hold control
+   for up to 45 seconds, including if the page closes during an acquire.
+   A replaced tab loses renewal. Sign-out and station removal revoke the
+   lease. A browser lease alone grants no permission to dial or register.
+6. To recover a stuck lease in System Admin, refresh the station, verify
+   the user, choose **Stuck browser** or **Security concern**, select
+   **Release lease** and confirm the tenant and station. Refresh after a
+   conflict. Resolve active assignments and reconcile outstanding calls
+   first. The transaction records the actor, tenant, station and reason.
+   It leaves SIP registration, existing calls and the user's account intact.
+
+The local observer issues the fixed read-only command
+`api show registrations as json` on authenticated loopback ESL every five
+seconds while subscribed to a binding. Only the switch identity can post
+to `/internal/voice/v1/registrations`. The service resolves the tenant from
+the enabled binding and requires its open observation. Snapshots must
+advance, be at most ten seconds old and contain no future capture time.
+Evidence expires after 15 seconds or at the earlier contact expiry.
+Keep host and database clocks synchronized. A malformed, oversized,
+duplicate or unmapped report cannot establish absence. The raw ESL frame
+limit is 128 KiB. It can be reached before the 512-entry wire limit.
+Evaluate actual switch inventory size and tenant isolation before use.
+Raw contacts, tokens, device addresses and switch credentials must stay
+out of reports, logs and audit entries.
+
+An extension assigned only to a user may be deleted. The system clears
+the optional association and advances the edit revision. If an inbound
+route pins the current extension or number, update or remove that route
+in Tenant Admin first, including open and closed branches. Refresh the
+operator editor after the route change.
+
 ## Station lifecycle and dial permission
 
 Use **System Admin → Tenants → Limits → Agent stations** to set the
@@ -136,8 +192,13 @@ Routing and [lifecycle](../../internal/identity/lifecycle.sql) in order.
 The tenant manifest requires lifecycle access. Install the matching
 Tenant Admin, portal and Platform applications together. The existing
 [setup initializer](Initialize-TenantAdmin.ps1) applies
-[tenant-admin.sql](tenant-admin.sql), [tenant-dial-cleanup.sql](tenant-dial-cleanup.sql)
-and [tenant-profile.sql](tenant-profile.sql). Apply these before enabling
+[tenant-admin.sql](tenant-admin.sql), [tenant-dial-cleanup.sql](tenant-dial-cleanup.sql),
+[tenant-profile.sql](tenant-profile.sql) and [station-observation.sql](station-observation.sql).
+The base installer applies [phone.sql](../../internal/identity/phone.sql)
+and [console_stations.sql](../../internal/identity/console_stations.sql)
+after Voice. A base site without Tenant Admin has no verified assignment
+or switch state and cannot verify manual work for control changes. Deploy
+the matching observer before qualifying switch evidence. Apply these before enabling
 setup or accepting workspace changes. Inbound sites also require
 [tenant-inbound.sql](tenant-inbound.sql). Without these decision inputs
 dial checks refuse access. Never apply a base installation over a

@@ -740,12 +740,29 @@ Adopt these from day one (create a `PROJECT_RULES.md` from this table and keep i
 | **Known-issues registry** | Operational quirks, symptom-first (symptom / cause / fix), with a resolved section |
 | **Progress doc** | Status table + To-Do + dated changelog, updated in the same change as a milestone |
 | **Per-service architecture docs** | Written for a future fresh build: ownership, domain model, state machines, contracts, hard-won lessons |
-| **Postman (or equivalent) collection** | In sync with every REST route; chained by variables so folders run top-to-bottom against a fresh tenant; destructive/alternate requests in a separate folder |
+| **API-1 · Swagger and Postman** | Every V2 HTTP operation must appear in [OpenAPI 3.1](../postman/openapi.json) and the [Postman reference](../postman/ProjectPoutineV2.API.postman_collection.json). Use matching business-purpose tags and folders. Keep affected scenario collections runnable in order on a disposable tenant using chained variables. Separate destructive and alternate actions. |
 | **Onboarding checklist for a new service/app** | README, flow-map row, deploy loops, overview table, tenant-purge subscription |
 | **Target discipline** | Say which deploy target a change affects; change both or explain why one |
 | **Live-test cleanup** | After a smoke/live test, find and clear anything left running, retrying or stuck |
 | **Traceability** | INV-15 for every new feature |
 | **Tripwire tests** | Permission catalog/Master Admin; permission rules name real methods; purge coverage; terminology/help text; settings catalog; step table vs palette; delete fences |
+
+### API-1 acceptance
+
+For additions, changes, deprecations and removals, the implementation and
+[API documentation](../postman/README.md#maintain) must ship in the same change.
+Include gateway, direct, private, operator, webhook and optional profile routes.
+Keep private contracts restricted to their intended callers. Documentation
+never authorizes public exposure or production testing.
+
+Each operation needs a stable operation ID, purpose and descriptions in English
+and Canadian French, caller permissions and prerequisites, authentication,
+tenant authority, parameters, body and limits. Describe success and failure
+status codes, response schemas, recovery, revisions, retries and side effects.
+Include sanitized examples. Apply this to every action on a shared URL.
+Update the Swagger document and all applicable Postman collections together.
+Missing, stale, ungrouped or untested contracts block acceptance. Earlier
+gaps remain open until documented or retired. New gaps are prohibited.
 | **Disposable test databases** | Never run DB-touching tests against live data |
 
 ---
@@ -755,7 +772,7 @@ Adopt these from day one (create a `PROJECT_RULES.md` from this table and keep i
 A milestone is not done until each applies. In addition, include the per-defect-class tripwires in
 §22.3 from the first service onward — such defects are normally found late, in review, unless these tests exist from the start.
 
-1. **Unit and contract tests** pass; every RPC has a contract test; every gateway route is in the collection.
+1. **Unit and contract tests** pass. Every RPC has a contract test. Every gateway route meets API-1. Run the [API checks](../postman/README.md#maintain) and verify affected requests and responses against the owning services.
 2. **Isolation proof:** as the runtime role, a read in tenant A never returns tenant B rows (every RLS table).
 3. **Concurrency proofs:** double-accept, accept-vs-expire, reject-vs-agent-delete, concurrent first user, concurrent create of the same id, two matching engines.
 4. **Permission proofs:** a restricted principal is refused on every mutating RPC, on the sibling RPC, REST route, metadata map, variable and service token ("no other way in"); tag-scoped principals see only their items; Master Admin sees a newly added key with no migration.

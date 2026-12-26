@@ -6,6 +6,12 @@ Follow the [AI build guide](build_docs_v2/AI_BUILD_GUIDE.md) for product require
 
 For every UI addition, change, removal or redesign, update the affected [V2 interface inventory](build_docs_v2/Workspaces/V2_INTERFACES.md) and its linked Markdown rows in the same change. Keep stable feature keys, required behavior, English and Canadian French names and actionable hints aligned with the actual entry point. Update the corresponding label catalogues, anchors and tests. Run the catalogue and affected browser checks in the guide. Treat missing documentation or an untranslated authored control as unfinished work.
 
+## Keep Swagger and Postman current
+
+**API-1 is mandatory for V2.** For every new, changed, deprecated or removed HTTP operation, follow the [API contract guide](postman/README.md#maintain). Include changes behind existing URLs, such as actions, permissions, request fields, responses and errors. Update the OpenAPI source, generated Swagger document, grouped Postman reference, affected runnable collections and tests in the same change. Group by what a caller is doing. Reuse the same purpose for the Swagger tag and Postman folder.
+
+Run `node postman/collection.mjs --write` after editing the source. Verify with `node postman/collection.mjs`, `node --test --test-isolation=none postman/api.test.mjs` and `go test -count=1 ./postman`. Run the affected service and collection checks. Missing or stale documentation blocks completion. Never add an exception to the pre-existing route backlog. Document a backlog operation when you change it.
+
 ## Prevent invalid changes
 
 - Enforce prerequisites in the service for every write path and disable invalid actions in the UI. Explain what must be fixed first. A warning, confirmation or documented order of operations can never substitute for enforcement.

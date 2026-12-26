@@ -1,4 +1,42 @@
-# Project Poutine V2 task distribution
+# Project Poutine V2 API reference
+
+Use the same business purpose in Swagger and Postman. For example, **Workflow
+design** contains draft and revision operations. **Workflow tests** contains
+preview and synthetic runs. **Tenant settings** includes the owner’s digital
+rule trial. Look under **Offer handling** to accept or decline an offer.
+
+| Resource | How to use it |
+| --- | --- |
+| [OpenAPI 3.1](openapi.json) | Import into a compatible tool or view locally in Swagger UI. Read the role, prerequisites, payload, response examples and recovery guidance. |
+| [Postman API reference](ProjectPoutineV2.API.postman_collection.json) | Browse matching folders and saved synthetic responses. The collection uses an invalid example host and skips requests. |
+| [Postman task distribution](ProjectPoutineV2.postman_collection.json) | Run the chained admin and agent scenario on a disposable tenant only. It changes data. Follow the setup instructions below. |
+| [Earlier documentation gaps](api/remaining.json) | See the remaining registered operations by function. These need verified contracts when touched. |
+
+The initial API-1 review covered 32 operations in eight groups, including
+every method and path used by the task distribution runner. Of 221 distinct
+operations found in Go registrations and the tenant gateway, 189 still
+need contracts. No response shapes are inferred for those gaps. The shared
+`POST /api/admin/setup` example documents the `expressionPreview` variant.
+Other settings actions on the same path need their own examples as they
+are migrated. The [digital rules guide](../build_docs_v2/evidence/core-services-2026-12-26/digital-rules.md)
+describes the supported scenarios.
+
+## View Swagger locally
+
+From the repository root, run these commands with Node.js and npm.
+
+```powershell
+npm ci --prefix postman --ignore-scripts --no-audit --no-fund
+npm --prefix postman start
+```
+
+Open the loopback URL printed by the second command. Filter by purpose and
+expand an operation to inspect parameters and responses. Stop with Ctrl+C.
+The viewer uses the pinned local assets and disables submissions, remote
+validation and external connections. It does not start a tenant or publish
+an API. Only the viewer and its Chrome smoke test need the npm packages.
+
+## Task distribution scenario
 
 Import [the collection](ProjectPoutineV2.postman_collection.json) into Postman. It targets the tenant HTTPS origin and uses the platform API. The router has no public control endpoint.
 
@@ -91,4 +129,59 @@ The queue, membership and history persist. A failure may leave an open session o
 
 ## Maintain
 
-From the repository root run `node postman/collection.mjs` for offline checks of generated JSON, route registrations, body templates and script syntax. Edit [collection.mjs](collection.mjs) and regenerate with `node postman/collection.mjs --write`. These checks make no network requests. Only a runner pass on the intended installation demonstrates the HTTP workflow.
+Follow [API-1](../build_docs_v2/SYSTEM_BUILD_SPEC.md#api-1-acceptance) for
+every HTTP change, including a new action or status behind an existing URL.
+
+1. Inspect the registering gateway and owning service. Identify the caller,
+   permission, tenant source, feature switches, prerequisites and exact
+   wire behavior. Include direct dispatch and nonstandard wrappers. Add a
+   discovery case and a regression fixture for new registration patterns.
+2. Edit the operation in [routing.mjs](api/routing.mjs) or
+   [workflows.mjs](api/workflows.mjs). For a new domain register its module
+   in [reference.mjs](api/reference.mjs). Reuse a purpose from
+   [model.mjs](api/model.mjs) or add one in both languages. A group should
+   describe what users accomplish, such as **Queues and membership**.
+   Keep operation IDs stable. Describe purpose, access and behavior in
+   English and Canadian French. Document all applicable parameters, headers,
+   required and optional fields, types, limits, status codes, response bodies,
+   permission failures, conflicts, retries and side effects. Give synthetic
+   success and failure examples. Extend validation and export for new media
+   types, authentication schemes or response forms before using them.
+3. Keep the Swagger tag and reference folder identical. The exporter creates
+   both from the same OpenAPI operation. Mark alternates with
+   `x-alternate` and isolate destructive actions. Edit
+   [collection.mjs](collection.mjs) for affected runnable scenarios. Chain
+   prerequisites and identifiers, check the outcome and keep writes out of
+   shared environments. Register any additional collections in the checks.
+4. Add positive and negative tests against the service, including authorization,
+   invalid inputs, relevant stale or concurrent changes and response bodies.
+   Add field checks in [contract_test.go](contract_test.go) where practical.
+   For a backlog operation, remove its exact line from [remaining.json](api/remaining.json)
+   when documented or retired. Review the deletion and update the pin in
+   [routes_test.go](routes_test.go) using the resulting test output. Never
+   add exceptions. Remove retired operations from the source and scenarios.
+5. Regenerate, verify and review the source and all generated diffs together.
+   Only the first command writes artifacts.
+
+```powershell
+node postman/collection.mjs --write
+node postman/collection.mjs
+node --test --test-isolation=none postman/api.test.mjs
+go test -count=1 ./postman
+```
+
+The [standard Linux build](../deploy/local/Test-Linux.cjs) runs the offline
+JavaScript checks and Go tests. JavaScript verifies the generated files,
+grouping, examples and runner scripts. Go discovers registered method and
+path pairs independently, checks selected JSON field sets and runs the
+documented preview. Discovery handles Go mux registrations, core binders,
+literal loops and the portal list. Custom dispatch, permission changes and
+additional actions on an existing path still require handler review and
+specific contract tests. OpenAPI and Postman describe access. Only the
+service grants it.
+
+Run `node postman/swagger.chrome.mjs` after viewer changes with local Chrome
+and the viewer dependencies installed. Set `POUTINE_TEST_CHROME` to override
+the Windows Chrome path. Record installed collection results separately
+from local checks. Use the [build guide](../build_docs_v2/AI_BUILD_GUIDE.md)
+for remaining acceptance and release checks.

@@ -9,6 +9,11 @@ const cache = path.join(root,".cache");
 const modules = path.join(root,"bin/projectpoutine-v2/go-module-cache/cache/download");
 const docker = process.platform === "win32" ? ["--context","desktop-linux"] : [];
 const options = {cwd:root, windowsHide:true};
+// API-1. Reject stale generated artifacts before building the snapshot.
+// The Linux go test ./... pass independently inventories the registered routes.
+for (const args of [["postman/collection.mjs"],["--test","--test-isolation=none","postman/api.test.mjs"]]) {
+  execFileSync(process.execPath,args,{...options,stdio:"inherit"});
+}
 const files = execFileSync("git",["ls-files","-z","--cached","--others","--exclude-standard","--",
   "cmd","deploy","internal","postman","go.mod","go.sum"],{...options,encoding:"utf8",maxBuffer:8<<20}).split("\0").filter(Boolean);
 if (!files.includes("go.mod") || !fs.statSync(modules).isDirectory()) throw Error("Warm the V2 Go module cache first");

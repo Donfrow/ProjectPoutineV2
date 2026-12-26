@@ -51,6 +51,12 @@ The first deliverable is a deployable tenant-scoped vertical slice in an isolate
 
 ## 1. Ground rules
 
+**API-1 applies to every V2 API change.** Follow the [Swagger and Postman workflow](../postman/README.md#maintain).
+Update the OpenAPI source, generated Swagger document, matching purpose folders in Postman,
+any affected scenario collections and contract tests with the implementation.
+Include new variants of shared endpoints, auth changes, deprecations and removals.
+Document any affected pre-existing gap. Never add a gap to pass the check.
+
 **GUI-3 applies to every interface change.** Start with the [V2 interface inventory and editing guide](Workspaces/V2_INTERFACES.md). Update the corresponding Markdown requirements and en-US and fr-CA help in the same change as any added, modified or removed feature. Preserve the documented behaviors in redesigns. Check the affected labels, accessibility text and browser workflows in both languages. The deployed help comes from these Markdown files.
 
 1. **Requirements are authoritative.** MUST / MUST NOT are mandatory; SHOULD is a strong default; MAY is optional.
@@ -256,6 +262,7 @@ Revisit when: …
 
 **Contract catalogue** (file `CONTRACTS.md`): per service — owned tables; RPCs (name, caller services, permission rule, tag-scoped?);
 REST routes; events published (subject, payload fields, when); events consumed (subject, consumer name, idempotency key).
+For each HTTP operation record its stable OpenAPI operation ID, tag, Postman folder and service contract test. The [machine-readable contract](../postman/openapi.json) defines the published request and response shapes.
 For each consequential operation also record the principal and tenant source, state authority and revision, success acknowledgement boundary, replay behavior, time and capacity budget, and degraded outcome. For each durable store include purge, backup, restore and key dependencies.
 
 **Traceability matrix** (file `TRACE.md`): `Requirement ID → code location → test name → status (verified / not verified, and with what)`.
@@ -290,6 +297,7 @@ you; or a security or tenancy invariant cannot be satisfied.
 
 - [ ] Every tenant table has RLS, is in the grant list and the purge list, and an isolation test passes **as the runtime role**.
 - [ ] No endpoint takes a tenant id from the request as authority.
+- [ ] API-1 checked with `node postman/collection.mjs`, `node --test --test-isolation=none postman/api.test.mjs` and `go test -count=1 ./postman`. Every affected operation has grouped Swagger and Postman coverage, examples and applicable permission, validation, conflict and failure tests. Record any unverified installed runner checks separately.
 - [ ] Every new mutating RPC has a permission rule; a test proves each rule names a real method; a restricted principal is refused on the sibling RPC, the REST route and with a service token it should not have.
 - [ ] Every delete/deactivate path tests safe removal, broken dependencies, concurrent changes and unavailable dependency checks.
 - [ ] Every event consumer is idempotent and ignores messages it does not own. Failure injection verifies the documented acknowledgement boundary and recovery of unfinished effects.

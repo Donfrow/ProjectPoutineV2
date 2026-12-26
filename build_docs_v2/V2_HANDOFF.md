@@ -2,6 +2,16 @@
 
 **Standing direction for all builds and updates.** Local Docker and production share [one V2 architecture](V2_ARCHITECTURE.md#architecture-parity). Docker Desktop hosts local V2 only. The production Kubernetes cluster runs the same tested application images. Follow the [production implementation standard](SYSTEM_BUILD_SPEC.md#production-implementation-standard), record configuration differences and keep unverified production requirements open. Limit disposable resources to isolated tests.
 
+**December 26, API-1 is mandatory for all V2 API changes.** Use the
+[Swagger and Postman guide](../postman/README.md) for the grouped reference,
+local viewer, generation and review steps. The Linux check now verifies
+generated artifacts and route coverage. The initial review documented
+32 of 221 registered operations. [Earlier gaps](../postman/api/remaining.json)
+remain open and must be closed when those operations change. The portal
+also permits the bare `POST /api/agent/voice` path without a matching mux
+handler. Only its implemented subpaths count. Keep installed verification
+separate from offline documentation checks.
+
 **December 26, O4 verified in isolation.** [Digital workflow rules](evidence/core-services-2026-12-26/digital-rules.md)
 cover 20 authoring and execution features for standard digital graphs.
 The tenant settings owner can build rules, test sample values and edit

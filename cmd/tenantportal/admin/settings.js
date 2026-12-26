@@ -94,6 +94,9 @@ function renderSettings(section, root, ui) {
   const variables = config.Variables || [];
   const defaults = config.Defaults || {};
   const refs = name => Object.hasOwn(uses,name) ? uses[name] : [];
+  const compatible = (linked,key) => linked.every(ref => ref.Kind === "any"
+    ? ref.AllowedKinds?.includes(key)
+    : ref.Kind === key || (ref.Kind === "date_time" && key === "string"));
   const unavailable = data.VariableUsesUnavailable;
   const list = el(root,"section",undefined,"panel stack");
   const header = el(list,"div",undefined,"actions");
@@ -130,7 +133,11 @@ function renderSettings(section, root, ui) {
     el(box,"h3",tr("Where used"));
     const list = el(box,"ul");
     for (const ref of linked) {
-      el(list,"li",ref.Name+tr(" · revision ")+ref.Revision+(ref.Active ? tr(" (active)") : "")+" · "+ref.Step+" · "+ref.Field+" · "+(kind(ref.Kind)?.Label || ref.Kind));
+      const detail = ref.Kind === "any" ? tr("Expression input")+" · "+
+        (ref.AllowedKinds?.length === kinds.length ? tr("Any compatible type") :
+          kinds.filter(k=>ref.AllowedKinds?.includes(k.Kind)).map(k=>k.Label).join(", "))
+        : ref.Field+" · "+(kind(ref.Kind)?.Label || ref.Kind);
+      el(list,"li",ref.Name+tr(" · revision ")+ref.Revision+(ref.Active ? tr(" (active)") : "")+" · "+ref.Step+" · "+detail);
     }
   }
 
@@ -179,7 +186,7 @@ function renderSettings(section, root, ui) {
       const duplicate = variables.some(item=>item.ID !== v.ID && item.Name.toLowerCase() === key.toLowerCase());
       const reserved = /^(system[_.]|schedule\.|(?:queue|callback_queue|voicemail_queue|schedule|callbacks_allowed_schedule|voicemail_allowed_schedule|prompt|workflow)_ref$)/i.test(key);
       for (const opt of type.options) {
-        opt.disabled = refs(key).some(ref=>ref.Kind !== opt.value && !(ref.Kind === "date_time" && opt.value === "string"));
+        opt.disabled = !compatible(refs(key),opt.value);
       }
       type.disabled = options.length === 1;
       const problem = duplicate ? tr("Choose a unique name.") : reserved ? tr("This name belongs to the platform.")
@@ -278,8 +285,9 @@ function renderSettings(section, root, ui) {
         if (!links.length || variables.some(v=>v.Name===name)) continue;
         const linked = [...new Set(links.map(r=>r.Name))].join(", ");
         if (!(name+" "+linked).toLowerCase().includes(term)) continue;
+        const first = kinds.find(k=>compatible(links,k.Kind));
         entry(name,tr("Undeclared · ")+links.length+tr(" step references"),linked,
-          full ? null : ()=>editVariable({Name:name,Kind:links[0].Kind}));
+          full ? null : ()=>editVariable({Name:name,Kind:first?.Kind || kinds[0]?.Kind}));
       }
     } else {
       for (const d of settings) {
@@ -319,8 +327,9 @@ function renderSettings(section, root, ui) {
     for (const [key,linked] of Object.entries(uses)) {
       const related = linked.filter(ref=>ref.WorkflowID===workflow.value && ref.Head!==false);
       if (!related.length) continue;
-      const def = variables.find(v=>v.Name===key) || {Kind:related[0].Kind};
-      if (!["bool","string","int","date_time"].includes(def.Kind)) continue;
+      const def = variables.find(v=>v.Name===key) || related.find(ref=>ref.Kind!=="any") ||
+        kinds.find(k=>compatible(related,k.Kind)) || related[0];
+      if (!["bool","string","int","date_time","time_zone","ani"].includes(def.Kind) && !def.Kind.endsWith("_ref")) continue;
       inputs.set(key,optional(trial,key,def,def.Default));
     }
     const submit = button(trial,tr("Run preview"),null,"submit");
@@ -339,7 +348,7 @@ function renderSettings(section, root, ui) {
         const answer = await ui.trySettings({WorkflowID:workflow.value,Variables});
         if (!answer || version!==current) return;
         el(result,"strong",answer.status.replaceAll("_"," "));
-        for (const issue of answer.issues || []) hint(result,issue.message);
+        for (const issue of answer.issues || []) hint(result,globalThis.PoutineUI?.error(issue.message) || issue.message);
         for (const item of answer.trace || []) hint(result,[item.nodeId,item.kind,item.exit].filter(Boolean).join(" · "));
       });
     };

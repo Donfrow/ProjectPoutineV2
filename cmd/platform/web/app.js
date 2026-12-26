@@ -2824,7 +2824,7 @@ function showWorkflowResult(message, issues, trace) {
   find("workflow-result-status").textContent = message;
   find("workflow-issues").replaceChildren(...resultLines(issues, (issue) => {
     const location = issue.nodeId ? issue.nodeId + " · " : "";
-    return location + (issue.message || appText("Review this workflow setting."));
+    return location + (globalThis.PoutineUI?.error?.(issue.message) || issue.message || appText("Review this workflow setting."));
   }));
   find("workflow-trace").replaceChildren(...resultLines(trace, (visit) => {
     const kind = workflowCatalog?.nodes.find((node) => node.kind === visit.kind)?.name || visit.kind;

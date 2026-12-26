@@ -1,5 +1,24 @@
 # Core service implementation and verification
 
+## O4 standard digital workflow rules
+
+December 26, 2026. Independent review approved O4 v1, iteration 1 at
+**87/100**. The [feature examples and verification](evidence/core-services-2026-12-26/digital-rules.md)
+record the subsequent implementation checks separately.
+
+| Dimension | Score | Decision basis |
+|---|---:|---|
+| Security | 23/25 | Owner-scoped trials and bounded, side-effect-free evaluation keep work local to one tenant. Keep sample data out of traces and diagnostics. |
+| Scalability | 17/20 | Source, value and step limits bound a single evaluation. Measure contention when many revisions share the tenant lock. |
+| Architecture | 22/25 | One evaluator serves trials, previews and synthetic runs using existing revisions. All readers need to understand the new configuration before authors save it. |
+| Experience | 13/15 | Typed choices, editable examples and bilingual help reduce manual entry. Advanced connections still require graph JSON. |
+| Functionality | 12/15 | Six authoring and fourteen execution features improve standard digital workflows. Scalar inputs, explicit time samples and synthetic execution limit the release scope. |
+
+The implementation review required explicit failure traces, compatibility
+checks across local assignments, bounded declaration lookups and regression
+coverage for older planning drafts. See the [release procedure](../deploy/local/core-services.md#digital-workflow-rules)
+for the remaining deployment and recovery checks.
+
 ## O2 search, account IDs and tenant settings
 
 December 26, 2026. Independent review approved O2 v1, iteration 1 at

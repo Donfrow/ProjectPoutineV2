@@ -1,0 +1,45 @@
+.digital-rules {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: .6rem;
+  padding-block: .8rem;
+  border-block: 1px solid var(--line);
+}
+.digital-rules > :not(button, h3) { grid-column: 1 / -1; }
+.digital-rules > button { grid-column: 2; grid-row: 1; }
+.digital-rules :is(.rule-fields, .rule-row, .rule-columns) {
+  display: grid;
+  gap: .65rem;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.digital-rules .rule-columns {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+  align-items: start;
+  gap: 1rem;
+}
+.digital-rules .rule-columns > :last-child {
+  border: 1px solid #bedbd9;
+  border-radius: .75rem;
+  background: #f2fafa;
+  padding: .85rem;
+}
+.digital-rules .rule-row {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+  align-items: end;
+}
+.digital-rules .rule-row > .rule-row:not([hidden]) {grid-column: 1 / -1;}
+.digital-rules summary { color: var(--accent-hover); font-weight: 600; cursor: pointer; }
+.digital-rules details[open] {
+  background: var(--canvas);
+  padding: .65rem;
+  border-radius: .5rem;
+}
+.digital-rules details[open] summary { margin-bottom: .65rem; }
+.digital-rules :is(output, code, button, label) { min-width: 0; overflow-wrap: anywhere; }
+.digital-rules .rule-issue { font-size: .88rem; color: #674007; }
+@media (max-width: 35rem) {
+  .digital-rules { grid-template-columns: minmax(0, 1fr); }
+  .digital-rules > button { grid-column: auto; grid-row: auto; }
+}

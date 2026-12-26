@@ -529,6 +529,28 @@ For the other signed-in workflows see [chat reviews](QualityFeedback.md),
 [WhatsApp delivery](StandaloneConnectors.md) and
 [dormant station recovery](FreeSwitch.md).
 
+## Digital workflow rules
+
+O4 adds [formula and template configuration](../../build_docs_v2/V2_IMPLEMENTATION_PLAN.md#o4-digital-workflow-expressions)
+to standard digital revisions. It uses the existing database, grants and
+service routes. Coordinate Tenant Portal, Tenant Admin, the tenant Platform
+and any separate Workflow Preview instances on the same reviewed image.
+Use the [installed release procedure](#installed-workspace-release).
+Keep edits and publications closed until the readers agree on the format.
+
+In a test tenant, follow the [digital rule checks](../../build_docs_v2/evidence/core-services-2026-12-26/digital-rules.md).
+Compare the owner trial, draft preview and published synthetic trace with
+the same explicit samples. Retry the run, change the draft and verify that
+the active revision still protects its inputs. Check the error path with
+an overflowing counter. Verify access in both languages. Record versions,
+observed results and lock wait times under representative load.
+
+Before rolling back, stop edits and new runs. Older readers cannot validate
+these configurations. Verify compatibility of every retained revision
+needed by the previous image, or use a rehearsed, consistent recovery
+point with the corresponding image and data. Preserve revision history
+and retry records. No customer delivery is enabled by this change.
+
 ## Optional workflow and system features
 
 Use the same reviewed candidate image for the portal, gateways and services.

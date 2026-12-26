@@ -2,6 +2,13 @@
 
 **Standing direction for all builds and updates.** Local Docker and production share [one V2 architecture](V2_ARCHITECTURE.md#architecture-parity). Docker Desktop hosts local V2 only. The production Kubernetes cluster runs the same tested application images. Follow the [production implementation standard](SYSTEM_BUILD_SPEC.md#production-implementation-standard), record configuration differences and keep unverified production requirements open. Limit disposable resources to isolated tests.
 
+**December 26, O4 verified in isolation.** [Digital workflow rules](evidence/core-services-2026-12-26/digital-rules.md)
+cover 20 authoring and execution features for standard digital graphs.
+The tenant settings owner can build rules, test sample values and edit
+drafts. Publication and synthetic runs enforce declaration compatibility.
+Keep the [readers and writers together](../deploy/local/core-services.md#digital-workflow-rules)
+when upgrading. O2 remains installed. Live delivery is outside O4.
+
 **December 26, O3 verified in isolation.** [Nested historical search and bilingual help](evidence/core-services-2026-12-26/interface-help.md) adds explicit group previews, a language selector and Markdown-backed help. Use the [V2 interface inventory](Workspaces/V2_INTERFACES.md) for any UI change or redesign. O2 remains installed.
 
 **December 26, O2 installed locally.** [Search and tenant settings](evidence/core-services-2026-12-26/search-settings.md)

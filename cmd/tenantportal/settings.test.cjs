@@ -28,6 +28,7 @@ async function exercise() {
     VariableKinds:[{Kind:"string",Label:"Text",Scalar:true},{Kind:"int",Label:"Number",Scalar:true},
       {Kind:"bool",Label:"True / false",Scalar:true},{Kind:"queue_ref",Label:"Queue",Scalar:false}],
     VariableUses:{
+      threshold:[{Name:"Welcome",WorkflowID:"w1",Revision:4,Step:"rule",Field:"formula",Kind:"any",AllowedKinds:["int"],Head:true}],
       vip:[{Name:"Welcome",WorkflowID:"w1",Revision:4,Step:"branch",Field:"condition",Kind:"bool",Active:false,Head:true}],
       retiredInput:[{Name:"Welcome",WorkflowID:"w1",Revision:3,Step:"old",Field:"condition",Kind:"bool",Active:true,Head:false}],
       when:[{Name:"Welcome",WorkflowID:"w1",Revision:4,Step:"time",Field:"checkAtVariable",Kind:"date_time",Head:true}]
@@ -85,6 +86,9 @@ async function exercise() {
   set("Find a variable or workflow","Welc");
   await click("Open vip");
   check(button("Delete variable").disabled && control("Variable name").readOnly && control("Type").options[0].disabled && active().textContent.includes("branch"),"usage guards");
+  await click("Cancel");
+  await click("Open threshold");
+  check(control("Type").value==="int" && control("Type").options[0].disabled && !button("Create variable").disabled, "formula type constraints");
   await click("Cancel");
   await click("Run preview");
   check(active().textContent.includes("otherwise") && !Object.hasOwn(calls.at(-1).Value.Variables,"vip"),"workflow preview");

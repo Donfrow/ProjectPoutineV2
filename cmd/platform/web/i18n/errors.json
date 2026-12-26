@@ -1,4 +1,12 @@
 {
+  "Use formulas only in standard digital workflows.": "Utilisez les formules uniquement dans les flux numériques standards.",
+  "Use up to 128 variable references across formula steps.": "Utilisez au plus 128 références à des variables pour l’ensemble des étapes avec formules.",
+  "Check the formula, its input types and the requested result.": "Vérifiez la formule, les types de données d’entrée et le résultat demandé.",
+  "Use ordinary variable names and complete each text placeholder.": "Utilisez des noms de variables ordinaires et complétez chaque champ de substitution.",
+  "Check the sample values and the size and type of the result.": "Vérifiez les valeurs d’essai ainsi que la taille et le type du résultat.",
+  "Settings changed. Refresh before trying again.": "Les paramètres ont changé. Actualisez la page avant de réessayer.",
+  "Only the settings owner may manage variables and system defaults.": "Seul le responsable des paramètres peut gérer les variables et les valeurs par défaut du système.",
+  "Workflow dependencies are unavailable. Restore access to saved revisions before editing variables.": "Les dépendances des flux sont indisponibles. Rétablissez l’accès aux révisions enregistrées avant de modifier les variables.",
   "check the tenant, name, email, and password": "Vérifiez le locataire, le nom, le courriel et le mot de passe.",
   "tenant, sign-in ID or password is incorrect": "Le locataire, l’identifiant ou le mot de passe est incorrect.",
   "sign in to continue": "Connectez-vous pour continuer.",

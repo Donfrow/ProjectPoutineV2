@@ -6,12 +6,36 @@ Use this inventory for a rebuild, redesign or feature change. Each linked Markdo
 | --- | --- | --- |
 | Sign-in and tenant portal | General sign-in or a tenant and role bookmark. The session determines access. | [Account access, language, help and legacy operator pages](../../cmd/platform/web/i18n/access.md) |
 | System Admin | Operator console, including scoped tenant views | [Tenant lifecycle, service health, telephony, messaging, stations, operations, audit and access](../../cmd/platform/web/i18n/console.md) |
-| Tenant Admin | Admin role. The tenant gateway adds setup editors and workflow design. | [People, permissions, routing, workflows, variables, defaults, media and history](../../cmd/platform/web/i18n/admin.md) |
+| Tenant Admin | Admin role. The tenant gateway adds setup editors and workflow design. | [People, permissions, routing, workflows, digital rules, typed samples, variables, defaults, media and history](../../cmd/platform/web/i18n/admin.md) |
 | Agent | My work and assigned interactions | [Capacity, offers, channels, calls, callbacks, wrap-up, history and coaching](../../cmd/platform/web/i18n/agent.md) |
 | Supervisor | Live queues within granted scope | [Live activity, assistance, callback outcomes, waiting work and agents](../../cmd/platform/web/i18n/supervisor.md) |
 | Reporting | Routing report and Explore this period | [Period, nested search, identities, measures, CSV and all nine detail views](../../cmd/platform/web/i18n/reporting.md) |
 | Quality | Reviews and scorecards | [Evidence, evaluations, surveys, feedback and scorecard history](../../cmd/platform/web/i18n/quality.md) |
 | Visitor | Web chat at `/chat` with a valid invitation or conversation | [Messaging, refresh, retries, leaving and ending a chat](../../cmd/platform/web/i18n/chat.md) |
+
+## Digital rules
+
+In **Tenant Admin → Workflows**, open or create a **Digital** workflow with
+the **Standard** role. The settings owner can use **Digital rules**. Choose
+a path to add a step or select an existing formula to edit it. Use a recipe,
+build a rule with typed operands, or enter an expression. Use only sample
+data. **Try it** checks current declarations without loading saved defaults.
+For a missing input, choose **Unset**. A false condition is a valid result.
+Correct any errors and test the current rule again before applying it.
+
+For example, try `upper(trim(code))` with a text sample of ` qa-123 ` and
+a text target named `cleanCode`. Use the samples for graph preview before
+adding the step. Preview the graph, save the draft and publish separately.
+New conditions end the match path and continue the previous path otherwise.
+Insert more steps on either path as needed. Use **Advanced graph JSON** for
+existing custom connections. A saved synthetic run keeps the path and
+revision. It never contacts customers.
+
+**Variables** shows where a formula or template reads a name. Its type
+choices must work with the other operands in both active and draft steps.
+Remove all references before deleting a declaration. To test saved defaults
+use **Variables → Try a saved workflow**. See the
+[examples and limits](../evidence/core-services-2026-12-26/digital-rules.md).
 
 ## Historical search
 
@@ -68,6 +92,8 @@ $env:POUTINE_TEST_CHROME = "C:\Program Files\Google\Chrome\Application\chrome.ex
 go test -count=1 ./cmd/platform -run TestGUILocaleChrome
 node cmd/platform/records.chrome.cjs
 node cmd/tenantportal/settings.test.cjs
+node --test cmd/tenantportal/expression-parser.test.cjs
+node cmd/tenantportal/rules.chrome.cjs
 ```
 
 The automated checks verify registered navigation, help anchors, missing or duplicate entries, the three HTML shells, tagged labels and sample workflows. Review new dynamic messages and prerequisite changes manually as well. Follow the [build guide](../AI_BUILD_GUIDE.md) for the remaining regression and isolated deployment checks.

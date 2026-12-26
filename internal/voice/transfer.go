@@ -110,6 +110,19 @@ func (s *Store) RequestTransfer(ctx context.Context, tenant, agent, source strin
 	})
 }
 
+const transferClaimDeadline = `least(t.requested_at+interval '3 seconds',c.media_deadline)`
+
+// Only a command that never left the service can release the End and Hold
+// fences on timeout. A claimed transfer still needs native settlement.
+func expireUnclaimedTransfers(ctx context.Context, tx *sql.Tx, b binding) error {
+	_, err := tx.ExecContext(ctx, `UPDATE v2_voice.transfers t SET finished_at=clock_timestamp()
+		FROM v2_voice.calls c
+		WHERE t.tenant_id=$1 AND c.tenant_id=t.tenant_id AND c.id=t.call_id AND c.binding=$2
+		  AND t.claimed_at IS NULL AND t.finished_at IS NULL AND `+transferClaimDeadline+`<=clock_timestamp()`,
+		b.tenant, b.id)
+	return err
+}
+
 func (s *Store) ClaimTransfer(ctx context.Context, claim voicewire.Claim) (voicewire.TransferCommand, error) {
 	b, err := s.resolveBinding(ctx, claim.Binding)
 	if err != nil {
@@ -118,7 +131,7 @@ func (s *Store) ClaimTransfer(ctx context.Context, claim voicewire.Claim) (voice
 	return routing.InTenant(ctx, s.db, b.tenant, func(tx *sql.Tx) (voicewire.TransferCommand, error) {
 		var cmd voicewire.TransferCommand
 		err := tx.QueryRowContext(ctx, `UPDATE v2_voice.transfers t SET claimed_at=clock_timestamp(),
-		    dispatch_deadline=least(t.requested_at+interval '3 seconds',c.media_deadline)
+		    dispatch_deadline=`+transferClaimDeadline+`
 		    FROM v2_voice.calls c
 		    JOIN v2_voice.bindings b ON b.generation=c.binding AND b.tenant_id=c.tenant_id
 		    JOIN v2_voice.media_attempts m ON m.tenant_id=c.tenant_id AND m.call_id=c.id AND m.visit=c.visit
@@ -132,7 +145,7 @@ func (s *Store) ClaimTransfer(ctx context.Context, claim voicewire.Claim) (voice
 		      AND m.id=t.attempt_id AND m.finished_at IS NULL AND m.confirmed_at IS NOT NULL AND m.end_request_id IS NULL
 		      AND i.id=t.source_id AND i.state='active' AND i.assigned_agent_id=t.agent_id AND i.revision=t.source_revision
 		      AND NOT i.voice_end_pending AND u.active AND u.role='agent'
-		      AND t.claimed_at IS NULL AND t.finished_at IS NULL AND t.requested_at+interval '3 seconds'>clock_timestamp()
+		      AND t.claimed_at IS NULL AND t.finished_at IS NULL AND `+transferClaimDeadline+`>clock_timestamp()
 		    RETURNING m.id,c.observation,c.core_uuid,c.caller_leg,m.station_leg,t.dispatch_deadline,t.request_id,c.media_deadline`,
 			b.tenant, b.id, claim.Observation, claim.Core).Scan(&cmd.Attempt, &cmd.Observation, &cmd.Core,
 			&cmd.Caller, &cmd.Station, &cmd.Deadline, &cmd.Request, &cmd.NativeDeadline)

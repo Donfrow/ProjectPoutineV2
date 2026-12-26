@@ -10,10 +10,15 @@ import (
 	"projectpoutinev2/internal/workflow"
 )
 
+// Both admission and evaluation must leave the original native receipt window
+// open. A finalized voicemail upload has more time to arrive than a menu fact.
+const workflowReceiptCutoff = `e.deadline + CASE WHEN e.kind='voicemail'
+	THEN interval '1250 milliseconds' ELSE interval '750 milliseconds' END`
+
 func readWorkflowEffects(ctx context.Context, tx *sql.Tx, b binding, call string) (map[string]workflow.VoiceOutcome, bool, bool, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT node_id,CASE WHEN resume_at IS NULL OR resume_at<=clock_timestamp() THEN outcome END,
-		deadline+interval '750 milliseconds'<=clock_timestamp()
-		FROM v2_voice.workflow_effects WHERE tenant_id=$1 AND call_id=$2`, b.tenant, call)
+		`+workflowReceiptCutoff+`<=clock_timestamp()
+		FROM v2_voice.workflow_effects e WHERE tenant_id=$1 AND call_id=$2`, b.tenant, call)
 	if err != nil {
 		return nil, false, false, err
 	}
@@ -88,10 +93,9 @@ func confirmWorkflowEffect(ctx context.Context, tx *sql.Tx, b binding, event voi
 		  AND c.state='parked' AND c.visit=1 AND c.switched_end_at IS NULL AND c.interaction_id IS NULL
 		  AND clock_timestamp()<least(e.deadline+interval '750 milliseconds',c.deadline)
 		  AND $8::timestamptz>=e.claimed_at-interval '100 milliseconds'
-		  AND (e.callback_queue_id IS NULL OR $8::timestamptz>=e.activated_at)
 		  AND ((e.kind='audio' AND $7='played' AND $8<=e.deadline) OR
 		       (e.kind='musicOnHold' AND $7='elapsed' AND $8 BETWEEN e.claimed_at+interval '1900 milliseconds' AND e.deadline) OR
-		       (e.kind='menu' AND e.activated_at IS NOT NULL AND
+		       (e.kind='menu' AND $8::timestamptz>=e.activated_at AND
 		         ((($7 IN ('chosen','invalid') OR (e.two_choices AND $7='alternative')) AND $8<=e.deadline) OR
 		          ($7='no_input' AND $8 BETWEEN e.deadline AND least(e.deadline+interval '750 milliseconds',c.deadline)))))`,
 		b.tenant, b.id, event.Observation, event.Core, event.Leg, event.Workflow, event.Reason, event.At)

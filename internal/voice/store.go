@@ -43,8 +43,21 @@ type binding struct {
 }
 
 func (s *Store) resolveBinding(ctx context.Context, generation string) (binding, error) {
-	b := binding{id: generation, privateCallback: s.privateCallbackBinding != "" && s.privateCallbackBinding == generation}
-	err := s.db.QueryRowContext(ctx, `SELECT tenant_id,queue_id FROM v2_voice.bindings WHERE generation=$1`, b.id).Scan(&b.tenant, &b.queue)
+	return s.lookupBinding(ctx, generation, false)
+}
+
+func (s *Store) lookupBinding(ctx context.Context, generation string, terminal bool) (binding, error) {
+	if !voicewire.IsUUID(generation) {
+		return binding{}, ErrUnknownBinding
+	}
+	b := binding{id: generation, privateCallback: s.privateCallbackBinding == generation}
+	query := `SELECT tenant_id,queue_id FROM v2_voice.bindings b WHERE generation=$1`
+	// The private callback process may be reconfigured after the immutable
+	// operator pin. Preserve terminal cleanup but never claim a local effect.
+	if b.privateCallback && !terminal {
+		query += ` AND NOT coalesce((to_jsonb(b)->>'local_mixed_ivr')::boolean,false)`
+	}
+	err := s.db.QueryRowContext(ctx, query, b.id).Scan(&b.tenant, &b.queue)
 	if errors.Is(err, sql.ErrNoRows) {
 		return binding{}, ErrUnknownBinding
 	}
@@ -52,7 +65,8 @@ func (s *Store) resolveBinding(ctx context.Context, generation string) (binding,
 }
 
 func (s *Store) Receive(ctx context.Context, event voicewire.Event) (voicewire.Receipt, error) {
-	b, err := s.resolveBinding(ctx, event.Binding)
+	terminal := event.Kind == "retire" || event.Kind == "end" || event.Kind == "station_end"
+	b, err := s.lookupBinding(ctx, event.Binding, terminal)
 	if err != nil {
 		return voicewire.Receipt{}, err
 	}
@@ -408,6 +422,7 @@ func (s *Store) sweep(ctx context.Context) error {
 	}
 	var sweepErr error
 	for _, b := range bindings {
+		b.privateCallback = s.privateCallbackBinding == b.id
 		_, err := routing.InTenant(ctx, s.db, b.tenant, func(tx *sql.Tx) (struct{}, error) {
 			return struct{}{}, advance(ctx, tx, b)
 		})
@@ -417,6 +432,9 @@ func (s *Store) sweep(ctx context.Context) error {
 }
 
 func advance(ctx context.Context, tx *sql.Tx, b binding) error {
+	if err := expireUnclaimedTransfers(ctx, tx, b); err != nil {
+		return err
+	}
 	// A lost terminal must not turn into an answer or restart the question.
 	if _, err := tx.ExecContext(ctx, `UPDATE v2_voice.media_attempts SET survey_result='timeout',
 	 survey_finished_at=end_dispatched_at+interval '10 minutes'
@@ -433,6 +451,8 @@ func advance(ctx context.Context, tx *sql.Tx, b binding) error {
 	if managed {
 		decisionColumn = "c.tenant_decision"
 	}
+	// Waiting IVRs must not consume the entire batch. Always process due
+	// settlement, even when a caller still has a pending native command.
 	rows, err := tx.QueryContext(ctx, `WITH pending AS (
 		SELECT c.id,c.observation,c.deadline,c.state,c.interaction_id,`+decisionColumn+` AS tenant_decision,
 		       m.station_ended_at IS NOT NULL AS station_ended,
@@ -452,7 +472,9 @@ func advance(ctx context.Context, tx *sql.Tx, b binding) error {
 	)
 	SELECT id,observation,deadline,due,waiting_station,unconfirmed,station_ended,coalesce(tenant_decision,'')
 	FROM work WHERE due OR ($3 AND state='parked' AND interaction_id IS NULL AND deadline>clock_timestamp()+interval '250 milliseconds'
-	  AND NOT EXISTS(SELECT FROM v2_voice.workflow_runs r WHERE r.tenant_id=$1 AND r.call_id=work.id AND r.status<>'running'))
+	  AND NOT EXISTS(SELECT FROM v2_voice.workflow_runs r WHERE r.tenant_id=$1 AND r.call_id=work.id AND r.status<>'running')
+	  AND NOT EXISTS(SELECT FROM v2_voice.workflow_effects e WHERE e.tenant_id=$1 AND e.call_id=work.id
+	    AND (e.outcome IS NULL OR e.resume_at>clock_timestamp()) AND `+workflowReceiptCutoff+`>clock_timestamp()))
 	ORDER BY due DESC,deadline,id LIMIT 16`, b.tenant, b.id, enabled)
 	if err != nil {
 		return err

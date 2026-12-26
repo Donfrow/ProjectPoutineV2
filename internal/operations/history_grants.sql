@@ -32,6 +32,48 @@ BEGIN
     GRANT SELECT (tenant_id, interaction_id, revision, kind, occurred_at, received_at) ON v2_history.events TO v2_ops_reporting;
     GRANT SELECT (tenant_id, id, queue_id, work_kind) ON v2_routing.interactions TO v2_ops_reporting;
     GRANT SELECT (tenant_id, id, name) ON v2_routing.queues TO v2_ops_reporting;
+
+    -- HRP-3. The intake and queue ledgers have different sort keys. Both
+    -- seek past the last displayed row even when a whole page shares a time.
+    CREATE INDEX IF NOT EXISTS history_receipt_seek ON v2_history.events
+        (tenant_id,occurred_at DESC,interaction_id DESC) WHERE kind='task.received';
+    CREATE INDEX IF NOT EXISTS history_visit_seek ON v2_history.events
+        (tenant_id,occurred_at DESC,interaction_id DESC)
+        WHERE kind IN ('interaction.enqueued','interaction.voice_transfer_arrived');
+
+    -- REP-2, INV-3. Only enrich a stage that has reached History. Do not
+    -- expose outbox identities, addresses or an agent merely offered a task.
+    -- A transfer whose other leg has not yet projected stays unmatched.
+    DROP POLICY IF EXISTS report_stage_owner ON v2_history.events;
+    CREATE POLICY report_stage_owner ON v2_history.events FOR SELECT TO v2_schema_owner
+        USING (tenant_id=nullif(current_setting('app.current_tenant',true),'')::uuid);
+    CREATE OR REPLACE FUNCTION v2_routing.report_task_v1(task uuid, rev bigint, stage text)
+    RETURNS TABLE(channel text, source_id uuid, destination_id uuid, agent_id uuid, agent_name text,
+                  receipt boolean, disposition_id text, disposition_label text)
+    LANGUAGE sql STABLE STRICT SECURITY DEFINER SET search_path=pg_catalog ROWS 1 AS $metadata$
+        SELECT v2_routing.task_channel(i.work_kind,i.voice_deadline,i.external_id),
+               CASE WHEN e.kind='interaction.voice_transfer_arrived' AND EXISTS (
+                   SELECT FROM v2_history.events x WHERE x.tenant_id=e.tenant_id
+                     AND x.interaction_id=i.voice_source_id AND x.kind='interaction.voice_transferred'
+               ) THEN i.voice_source_id END,
+               (SELECT d.id FROM v2_routing.interactions d
+                JOIN v2_history.events a ON a.tenant_id=d.tenant_id AND a.interaction_id=d.id
+                  AND a.revision=1 AND a.kind='interaction.voice_transfer_arrived'
+                WHERE e.kind='interaction.voice_transferred' AND d.tenant_id=i.tenant_id AND d.voice_source_id=i.id),
+               o.agent_id, u.display_name, c.interaction_id IS NOT NULL, c.disposition_id, c.disposition_label
+        FROM v2_history.events e
+        JOIN v2_routing.interactions i ON i.tenant_id=e.tenant_id AND i.id=e.interaction_id
+        LEFT JOIN v2_routing.outbox o ON o.tenant_id=e.tenant_id AND o.interaction_id=e.interaction_id
+          AND o.revision=e.revision AND o.event_kind=e.kind AND o.id=e.event_id
+          AND e.kind IN ('offer.accepted','interaction.voice_bridged','interaction.callback_bridged')
+        LEFT JOIN v2_identity.users u ON u.tenant_id=o.tenant_id AND u.id=o.agent_id AND u.role='agent'
+        LEFT JOIN v2_routing.completion_receipts c ON c.tenant_id=e.tenant_id AND c.interaction_id=e.interaction_id
+          AND e.kind IN ('interaction.completed','interaction.callback_completed') AND c.from_revision=e.revision-1
+        WHERE e.tenant_id=nullif(current_setting('app.current_tenant',true),'')::uuid
+          AND e.interaction_id=task AND e.revision=rev AND e.kind=stage AND e.revision>0
+    $metadata$;
+    REVOKE ALL ON FUNCTION v2_routing.report_task_v1(uuid,bigint,text) FROM PUBLIC;
+    GRANT EXECUTE ON FUNCTION v2_routing.report_task_v1(uuid,bigint,text) TO v2_ops_reporting;
     -- This private registry contains only identifiers and the canonical digest
     -- of the accepted leg. The reporting login has no access to it.
     CREATE TABLE IF NOT EXISTS v2_history.review_segments (

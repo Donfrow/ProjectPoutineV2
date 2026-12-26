@@ -309,6 +309,11 @@ BEGIN
 END;
 $lifecycle_event$;
 
+-- HRP-5. Seek only within the signed-in agent's actual handling events.
+CREATE INDEX IF NOT EXISTS handled_by_agent ON v2_routing.outbox
+    (tenant_id,agent_id,occurred_at DESC,interaction_id DESC,revision DESC)
+    WHERE event_kind IN ('offer.accepted','interaction.voice_bridged','interaction.callback_bridged');
+
 CREATE TABLE IF NOT EXISTS v2_routing.dispositions (
     tenant_id uuid NOT NULL REFERENCES v2_identity.tenants(id),
     id text NOT NULL CHECK (id COLLATE "C" ~ '^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$' AND lower(id COLLATE "C") NOT LIKE 'dgrp-%'),

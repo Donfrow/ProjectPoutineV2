@@ -143,6 +143,23 @@ func testReceiptHistory(t *testing.T, password string, role func(string) *sql.DB
 		if report.Entered != entered || report.QueueVisits != entered || int64(len(report.Queues)) != entered || report.Wait.Measured != 0 || report.LatestReceivedAt == nil {
 			t.Fatal("receipt changed reporting cohorts or freshness")
 		}
+		// HRP-3. Follow the same real intake through loss of the publish
+		// acknowledgement and projector replacement. The receipt stays one
+		// row and becomes linked only when admission has reached History.
+		stamp := first.ReceivedAt.UTC()
+		filter := operations.RecordFilter{View: "receipts", TaskID: first.ID, Zone: "UTC",
+			From: stamp.Format(time.DateOnly), To: stamp.AddDate(0, 0, 2).Format(time.DateOnly)}
+		receipts, err := reporting.Records(ctx, tenant, filter)
+		check(err)
+		if len(receipts.Rows) != 1 || !receipts.Rows[0].At.Equal(stamp) || (receipts.Rows[0].AdmittedAt != nil) != (entered == 1) {
+			t.Fatal("receipt search lost identity or inferred admission")
+		}
+		filter.View = "visits"
+		visits, err := reporting.Records(ctx, tenant, filter)
+		check(err)
+		if int64(len(visits.Rows)) != entered || (entered == 1 && visits.Rows[0].QueueID != first.QueueID) {
+			t.Fatal("queue visit search disagrees with admission")
+		}
 	}
 	// Lose the ACK after the broker has accepted the real event. No delivery
 	// marker can survive that error. The next worker must publish the same ID.

@@ -44,7 +44,8 @@ func CivilRange(first, last, zone string) (time.Time, time.Time, error) {
 	}
 	from, e1 := time.ParseInLocation(time.DateOnly, first, loc)
 	to, e2 := time.ParseInLocation(time.DateOnly, last, loc)
-	if e1 != nil || e2 != nil || from.IsZero() || from.Format(time.DateOnly) != first || to.Format(time.DateOnly) != last || !to.After(from) || to.After(from.AddDate(0, 0, 31)) {
+	if e1 != nil || e2 != nil || from.IsZero() || from.Year() < 1 || from.UTC().Year() < 1 || to.UTC().Year() > 9999 ||
+		from.Format(time.DateOnly) != first || to.Format(time.DateOnly) != last || !to.After(from) || to.After(from.AddDate(0, 0, 31)) {
 		return zero, zero, ErrInput
 	}
 	return from.UTC(), to.UTC(), nil

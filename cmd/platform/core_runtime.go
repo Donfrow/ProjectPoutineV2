@@ -268,6 +268,25 @@ func corePermissionCheck(mode string) string {
    AND has_table_privilege('v2_routing.agent_state','INSERT')`
 	case "live-supervision":
 		query += ` AND has_function_privilege('v2_operations.agent_online(uuid)','EXECUTE')`
+	case "reporting":
+		query += ` AND EXISTS (
+		 SELECT FROM pg_proc p JOIN pg_roles owner_role ON owner_role.oid=p.proowner
+		 WHERE p.oid=to_regprocedure('v2_routing.report_task_v1(uuid,bigint,text)')
+		   AND owner_role.rolname='v2_schema_owner' AND NOT (owner_role.rolsuper OR owner_role.rolbypassrls)
+		   AND p.prosecdef AND 'search_path=pg_catalog'=ANY(p.proconfig)
+		   AND has_function_privilege(p.oid,'EXECUTE')
+		   AND NOT EXISTS (SELECT FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) acl
+		      WHERE acl.grantee<>p.proowner AND (acl.grantee<>r.oid OR acl.is_grantable))
+		   AND NOT EXISTS (
+		    SELECT FROM (VALUES ('v2_history','events','report_stage_owner'),
+		      ('v2_routing','outbox','tenant_scope'),('v2_routing','completion_receipts','tenant_scope'),
+		      ('v2_identity','users','users_agent_session_owner')) AS needed(ns,rel,policy)
+		    WHERE NOT EXISTS (
+		     SELECT FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+		     JOIN pg_policy pol ON pol.polrelid=c.oid
+		     WHERE n.nspname=needed.ns AND c.relname=needed.rel AND c.relforcerowsecurity AND c.relrowsecurity
+		       AND pol.polname=needed.policy AND pol.polpermissive AND pol.polcmd IN ('*','r')
+		       AND (0=ANY(pol.polroles) OR p.proowner=ANY(pol.polroles)))))`
 	case "report-exports":
 		// The report is read in a read-only transaction. Only the snapshot
 		// routines may mutate state, with no direct access to those tables.

@@ -218,6 +218,24 @@ try {
     // Reapplying common history grants must leave the export login usable.
     sql(db,"SET client_min_messages=warning; SET ROLE v2_schema_owner;\n"+
       fs.readFileSync(path.join(root,"internal/operations/history_grants.sql"),"utf8"));
+    // INV-3, REP-2. Replaying the migration must not extend CSV access or
+    // expose the underlying address, assignment and receipt tables.
+    sql(db,`
+      DO $access$ DECLARE
+        projection regprocedure := 'v2_routing.report_task_v1(uuid,bigint,text)'::regprocedure;
+      BEGIN
+        IF NOT has_function_privilege('v2_ops_reporting',projection,'EXECUTE')
+           OR has_function_privilege('v2_report_export',projection,'EXECUTE')
+           OR has_function_privilege('v2_ops_supervisor',projection,'EXECUTE')
+           OR has_any_column_privilege('v2_ops_reporting','v2_routing.outbox','SELECT')
+           OR has_any_column_privilege('v2_ops_reporting','v2_routing.completion_receipts','SELECT')
+           OR has_column_privilege('v2_ops_reporting','v2_routing.interactions','external_id','SELECT')
+           OR NOT EXISTS (SELECT FROM pg_proc p JOIN pg_roles r ON r.oid=p.proowner
+             WHERE p.oid=projection AND p.prosecdef AND r.rolname='v2_schema_owner'
+               AND NOT (r.rolsuper OR r.rolbypassrls) AND 'search_path=pg_catalog'=ANY(p.proconfig)
+               AND NOT EXISTS (SELECT FROM aclexplode(p.proacl) acl WHERE acl.grantee=0))
+        THEN RAISE EXCEPTION 'Check Reporting projection privileges'; END IF;
+      END $access$;`);
     docker(["exec",pg,"pg_dump","-U","postgres","-Fc","--exclude-table-data=v2_exports.slots",
       "--exclude-table-data=v2_exports.snapshots","-f","/tmp/exports.dump",db]);
     const archive=docker(["exec",pg,"pg_restore","--list","/tmp/exports.dump"]);

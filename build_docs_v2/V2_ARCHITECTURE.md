@@ -115,6 +115,16 @@ The [gateway](../cmd/platform/core_gateway.go) and [runtime](../cmd/platform/cor
 6. **Project.** The [History relay](../internal/history/history.go) publishes routing facts throughout this flow. The filter is `tenant.*.routing.>`. New Admin receipts publish `tenant.<tenantId>.routing.task.received` at revision zero. Queue wait starts at enqueue, revision one. A broker acknowledgement permits the SQL delivery marker. The `V2_HISTORY` consumer of `V2_ROUTING_HISTORY` acknowledges after a committed event, matching duplicate or quarantine record.
 7. **Report and review.** [Reporting](../internal/operations/report.go) exposes an exclusive end, metric version, as-of time, latest receipt and separate entry, completion, visit and pickup counts. Keep the 31-day window, time zone, measured denominators and truncation visible. Some counts join current routing rows. A private [export claim](../cmd/platform/export_store.go) commits with audit before delivery. Unlogged snapshots can disappear after a database crash. [Quality](../deploy/local/QualityFeedback.md) checks the completed chat and scorecard version. Reviewers have tenant-wide completed-chat access. Sharing feedback with the handling Agent excludes the transcript and calibration. Queue-specific reviewer grants and native recording access need separate verification.
 
+The [O1 workspace reads](V2_IMPLEMENTATION_PLAN.md#o1-reporting-agent-history-and-live-supervision)
+follow the existing portal and tenant gateway. Reporting reads projected events
+and asks the [Routing metadata function](../internal/operations/history_grants.sql)
+for the matching stage under row security. Live Supervision reads visible
+queue work. The tenant Router verifies an agent's session and own pickup
+history. No new service profile, worker or recovery store is involved.
+The shared-database function depends on the current schema and role
+boundaries. A move to separate stores requires a versioned replacement
+for this read contract before cutover.
+
 ### Channel-specific boundaries
 
 | Ingress | What the build does | Required recovery behavior |

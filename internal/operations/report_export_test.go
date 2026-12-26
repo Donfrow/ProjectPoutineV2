@@ -23,6 +23,8 @@ func TestReportCivilWindow(t *testing.T) {
 		{"2026-10-22", "2026-11-22", "America/New_York", 745},
 		{"2026-10-22", "2026-11-23", "America/New_York", 0},
 		{"2011-12-30", "2011-12-31", "Pacific/Apia", 0},
+		{"0000-01-01", "0000-01-02", "UTC", 0},
+		{"0001-01-01", "0001-01-02", "Asia/Tokyo", 0},
 	} {
 		a, b, err := CivilRange(tc.from, tc.to, tc.zone)
 		if (err == nil) != (tc.hours > 0) || b.Sub(a) != time.Duration(tc.hours)*time.Hour {

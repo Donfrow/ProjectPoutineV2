@@ -1,5 +1,53 @@
 # ProjectPoutine V2 implementation plan
 
+## O1 reporting, agent history and live supervision
+
+O1 v1, iteration 1. These read-only contracts use the signed tenant
+gateway and the existing owners. Every request checks current role and
+tenant. Workspace requests pin the displayed account. The historical
+range is a half-open interval of up to 31 civil days in an IANA zone.
+
+| Outcome | Contract and owner |
+|---|---|
+| 1, 2, 5, 6, 7, 8. Size queue demand, compare handled work by agent, investigate abandonment, trace transfers, assess review coverage and measure disposition mix | Reporting, `GET /api/reporting/analysis` with `from`, `to`, `zone`, `view` and interval for trends. REP-1/2, HRP-2/3/5. |
+| 3, 4. Locate queue visits or check intake before admission | Reporting, `GET /api/reporting/records`. Visits use queue entry and receipts use intake time. Each has its own bounded filters and cursor. INT-5, HRP-3/5. |
+| 9, 10. Check waiting work and inspect agent assignments | Live Supervision, `GET /api/supervisor/work`. The supervisor's current queue scope and visible membership bound the result. ACD-26. |
+| 11. Find and inspect one's own handled work | Tenant Router, `GET /api/agent/history`. The signed-in agent must own the pickup event. HRP-5, REP-2. |
+
+Routing provides a versioned, tenant-scoped metadata read through
+`v2_routing.report_task_v1(uuid,bigint,text)` for a projected task,
+revision and event kind. Only Reporting may use the routine. Pickup
+identity comes from the corresponding outbox event. Transfer linkage
+requires a projected arrival. A completion receipt preserves the original
+disposition. There are no new data stores, publishers or export grants.
+Reads expose no customer messages, contact details or recording content.
+
+All four reads reject repeated or unknown parameters. Historical readers
+take ISO dates `from` and `to` and an IANA `zone`. Times in JSON are
+absolute instants. The UI identifies the display zone. Responses include
+`asOf` and `rows`. Reporting adds `latestReceivedAt` for routing events.
+The [read limits](SYSTEM_BUILD_SPEC_APPENDIX_B_LIMITS.md) apply before
+the client renders the response.
+
+* Analysis accepts `view=queues|agents|abandonment|transfers|reviews|dispositions`,
+  optional `queueId` and `interval=day|hour|15m` (default day). Agents
+  also accepts a literal, case-insensitive `agent` name fragment and
+  `channel`. Each group has inclusive `start`, exclusive `end` and
+  typed measures. Durations include a nullable average and measured count.
+  The newest 200 groups have priority. Check `truncated` before comparison.
+* Records accepts `view=visits|receipts` and optional `taskId` or `queueId`.
+  Visits support `outcome=completed|abandoned|timeout|transferred`. Receipts
+  support `admission=admitted|unconfirmed`. Unconfirmed receipts have no
+  queue filter. Each page seeks by event time and task ID. The cursor is
+  specific to the search. Changes in late evidence require a fresh search.
+* Live work requires either `queueId` (optionally `state=pending|offered`)
+  or `agentId`. The oldest 100 appear first with `total` and `truncated`.
+  The service checks current visibility again after the read.
+* Personal history optionally filters by `queue` and `disposition` text,
+  `channel` or `taskId`. Pages seek by pickup time, task ID and revision.
+  Both historical lists accept `cursor` from the previous `nextCursor`.
+  Neither cursor grants access or carries a session.
+
 ## C15 to C17 station registration and control
 
 **C15, station inventory** (OPC-6, REF-1). A full or telephony administrator

@@ -197,4 +197,5 @@ These are protocol, storage-model or abuse-safety dimensions where an editable c
 | Interaction Log | message 400 characters; 12 details × 200 (10 KiB for administrator-only detail); list window ≤ 32 days, ≤ 1,000 rows | Readability / cost |
 | Layout transport | JSON-token and object ceilings from the layout catalogue; share secret 32 bytes | Allocation safety |
 | Quality report directory batch | 256 ids | RPC transport batch |
+| Reporting and workspace reads (HRP-3, ACD-26) | 4 KiB encoded query, 31 civil days of history, 200 report groups or search rows, 50 personal history rows, 100 live rows | Transport bounds. History lists return continuation cursors. Grouped and live views flag truncation. |
 | Phone/monitor leases | lease TTL 45 s (phone), 5–300 s (busy-elsewhere), renewed every 5 s | Liveness |

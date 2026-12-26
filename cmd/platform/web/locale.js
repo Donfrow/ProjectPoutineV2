@@ -14,7 +14,7 @@
     const pairs = messages[scope];
     return source => french && pairs && Object.hasOwn(pairs, source) ? pairs[source] : source;
   }
-  globalThis.PoutineUI = Object.freeze({ locale, translator, error: translator("errors") });
+  globalThis.PoutineUI = Object.freeze({ locale, translator, error: translator("errors"), helpButton });
   const text = translator("static");
   function staticText(source, key) {
     return text(key && Object.hasOwn(messages.static, key) ? key : source);

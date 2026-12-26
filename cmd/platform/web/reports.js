@@ -184,7 +184,10 @@ window.reportExplorer = (() => {
     const reset = button(tr("Clear conditions"), () => { set(view); update(); add.focus(); });
     const controls = node("div", "", "report-filters");
     controls.append(add, wrap, reset);
-    box.append(node("strong", tr("Additional conditions")), node("p",
+    const heading = node("strong", tr("Additional conditions"));
+    const help = globalThis.PoutineUI?.helpButton?.("reporting.conditions");
+    if (help) heading.append(" ", help);
+    box.append(heading, node("p",
       tr("The period and filters above always apply. Choose AND to require every condition or OR to allow any match. Add a subgroup for parentheses."), "hint"),
       list, controls, preview, node("p", tr("Up to 12 conditions, 8 groups and 4 levels."), "hint"));
     const fields = [

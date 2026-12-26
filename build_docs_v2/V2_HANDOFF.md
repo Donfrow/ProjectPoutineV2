@@ -1,5 +1,11 @@
 # ProjectPoutine V2 handoff
 
+**December 26, architecture review.** The [V2 architecture and resilience audit](V2_ARCHITECTURE.md)
+maps the service profiles, shared stores and worker startup paths at `b5831f0f`.
+Before expanding capacity, review the [prioritized findings](V2_ARCHITECTURE.md#findings-and-owners)
+and [recovery gates](V2_ARCHITECTURE.md#evidence-and-release-gates). This documentation review
+changed no runtime or installation. Hosted release and station delivery remain blocked.
+
 **December 26, C15 to C17.** Three [station workflows](evidence/core-services-2026-12-26/stations.md)
 passed in the isolated Linux deployment. Full and telephony administrators
 can pin a tenant in **System Admin → Telephony → Stations**, see assignments
@@ -102,7 +108,7 @@ Milestone 3.30 qualified six real agent-first SIP scenarios in a disposable V2 s
 
 The installed local V2 callback slice completed milestone 3.32 on December 13, 2026 (Eastern time). [Installed acceptance](V2_IMPLEMENTATION_PLAN.md#332-installed-acceptance) Disposable qualification verified real physical pickup, Agent End, paired Wrap-up, ordinary Complete, and exact completion recovery after a lost TLS response. The original Chrome and SIP endpoints carried reciprocal audio beyond the five-second setup cutoff. In a separate run the connected broker lost its first committed claim response, replay returned only the outcome, and the original peer reached setup expiry without native promotion. PostgreSQL and Redis also verified customer deferral, separate platform retry races, and a real deferral worker replaced before due time and after commit. Scoped physical pickup History and the 390-pixel lifecycle view passed. [Physical completion and connected lease](V2_IMPLEMENTATION_PLAN.md#332-durable-end-request-on-the-original-physical-pair) · [Platform retries and worker](V2_IMPLEMENTATION_PLAN.md#333-scratch-pre-forward-platform-fault-retries) · [Callback lifecycle](V2_IMPLEMENTATION_PLAN.md#334-scratch-queue-scoped-callback-pickup-counts)
 
-The inbound, cold-transfer, timed IVR, voicemail, Chat End, and local SMS reply regressions passed in the pinned V2 lab. The digital regressions kept their generated synthetic data. The booked callback preview resolves the planned UTC instant and is still unavailable to the live voice publisher. [Regression evidence](V2_IMPLEMENTATION_PLAN.md#335-disposable-timed-ivr-regression) · [Booked preview](V2_IMPLEMENTATION_PLAN.md#336-booked-callback-time-preview)
+The inbound, cold-transfer, timed IVR, voicemail, Chat End, and local SMS reply regressions passed in the pinned V2 lab. The digital regressions kept their generated synthetic data. The booked callback preview resolves the planned UTC instant and is still unavailable to the live voice publisher. [Regression evidence](V2_IMPLEMENTATION_PLAN.md#earlier-regression-runs) · [Booked preview](V2_IMPLEMENTATION_PLAN.md#336-booked-callback-time-preview)
 
 The December 8, 2026 continuation qualified natural recipient Wrap-up, both writer failure cases, terminal-pair TLS response loss, and connected native acknowledgment loss in disposable runs. The terminal-pair TLS loss run used the optional CPU headroom profile. Agent End after setup, production deferral startup and reporting across a completed physical callback’s history remain open. Milestones 3.36–3.39 have tested preview and policy components for booked time, queue position and wait, pre-notification, and synthetic recording evidence. Those components still need their live integration. The Secure Pause patch applies to the locked native source, and its image and audio qualification are pending. Recipient-first voicemail return has an approved scratch authorization design and no qualified implementation. The installed V2 product stayed at 3.31 throughout. [Remaining qualification](V2_IMPLEMENTATION_PLAN.md#340-through-343-isolated-qualification)
 
@@ -864,7 +870,7 @@ The disposable PostgreSQL and Redis fixture waits for the original one-minute po
 
 ### Proposed order after qualification
 
-The 20-milestone sequence runs from 3.32 through 3.51. The table below keeps the existing callback gates. Later work is proposed in delivery order in the implementation plan. [Next 20 milestones](V2_IMPLEMENTATION_PLAN.md#next-20-milestones)
+The [original milestone sequence](V2_IMPLEMENTATION_PLAN.md#original-scope-and-earlier-test-history) runs from 3.32 through 3.51. The table below keeps the existing callback gates.
 
 | Milestone | Deliverable and exit evidence |
 | --- | --- |

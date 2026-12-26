@@ -47,6 +47,8 @@ Record numeric recovery point objective (RPO, maximum tolerable data loss) and r
 
 ## 2. Establish the baseline and missing deliverables
 
+Compare the proposed site with the [V2 runtime map](V2_ARCHITECTURE.md#runtime-map) and [capacity checks](V2_ARCHITECTURE.md#capacity-checks). Include workers that start before gateway selection, shared database pools and single-writer storage in the deployment and recovery plans.
+
 For [private callbacks](../deploy/local/CallbackService.md), provision a guarded FreeSWITCH instance, isolated worker and receiver, native witness, browser adapter, station executor and tenant control service. PostgreSQL TLS and the inactive lifecycle schema are installed locally. Require six separate expiring database credentials, authenticated SIP directory identities, one approved return route per identity, private UDP signaling and scoped PCMU media, plus an authenticated browser media path. Requalify the switch identity after replacement. Budget one serial station per supported installation until concurrency and recovery are qualified. The local tenant is for testing. Public telephone delivery still requires a carrier integration and trunk.
 
 On the current Windows V2 workstation only, run these from the repository root in sequence. They expect the dedicated kubeconfig, Docker Desktop and a drained installation. Stop on a nonzero exit and retain the failing phase. [Callback qualification](../deploy/local/CallbackC8-C13.md) covers System generation 61 and the tenant setup service. Run `node deploy/local/CallbackReadiness.cjs` for missing station configuration and `node deploy/local/CallbackMonitor.cjs` for sealed-state diagnostics. Production requires separate active-service telemetry, paging and failover tests.
@@ -58,7 +60,9 @@ node deploy/local/Release-CallbackC1.cjs verify
 if ($LASTEXITCODE) { throw 'Switch or trust verification failed' }
 ~~~
 
-The [U1 receipt](evidence/voice-u1/verified.json) covers one local node, 15 ready pods, 227 claims, 83 archived interactions, a switch with 27 runtime and six init containers, and five dormant launchers. Both application health endpoints returned 204. Four quarantine entries remain. Investigate their ownership and replay safety before migration. The first launcher certificate expires **December 28, 2026 at 21:02:03 UTC**. Recommission identities before relying on them beyond expiry.
+The [U1 receipt](evidence/voice-u1/verified.json) recorded one local node, 15 ready pods, 227 claims, 83 archived interactions, a switch with 27 runtime and six init containers, and five dormant launchers. Both application health endpoints returned 204. Investigate the four recorded quarantine entries and replay safety before migration.
+
+**Station recovery blocked.** The [December 25 diagnosis](../deploy/local/FreeSwitch.md#december-25-launcher-recovery) found five terminal launchers, missing retirement evidence and a changed tenant inventory. Preserve both tenants and prior receipts. The [December 26 control tests](evidence/core-services-2026-12-26/stations.md) used a synthetic switch in isolation. The first recorded launcher certificate expires **December 28, 2026 at 21:02:03 UTC**. Verify predecessor retirement, recommission trust and pass the [switch release gates](../deploy/local/TelephonyRouting.md#switch-release-gates) before enabling delivery.
 
 | Existing evidence or source | Production deliverable still required |
 |---|---|

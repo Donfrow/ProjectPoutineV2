@@ -49,8 +49,10 @@ customer organization running its own contact center on shared infrastructure. T
 - **Gives the platform operator a separate control plane** (the operator console) to create tenants, set their
   commercial limits and feature switches, and manage telephony (trunks, DIDs, extensions).
 
-It is implemented as Go microservices speaking gRPC, with a NATS JetStream event bus, PostgreSQL as the
-system of record and Redis for hot-path real-time state, running on Kubernetes (a single-node cluster for development and a multi-node cluster for production-like use).
+The target uses Go services with gRPC contracts, NATS JetStream for events, PostgreSQL for durable state
+and Redis for real-time matching. The [V2 build](V2_ARCHITECTURE.md#runtime-map) combines embedded
+handlers, private HTTPS services and workers on a single-node local cluster with a separate Docker web
+relay. The service diagrams and ownership rules below describe the intended architecture.
 
 ---
 
@@ -198,7 +200,7 @@ specified in `SYSTEM_BUILD_SPEC.md` §4; design the exact routes and event paylo
 | **Hosted voice subscriber service** (optional) | Browser subscriber token minting and operator-only management of the provider subscriber pool. | Call orchestration, which is owned by Voice Media Gateway. |
 | **Operator API** | Operator backend: tenants, limits, providers, trunks/extensions/DIDs, TTS key, dead letters. | Run like any other service; separate from the tenant-facing services. |
 
-**Shared plumbing (`/pkg`)** — `tenantctx`, `eventbus`, `pgtenant` (RLS), `pgqueue`, `jwtauth`,
+**Shared responsibilities in the target design** — `tenantctx`, `eventbus`, `pgtenant` (RLS), `pgqueue`, `jwtauth`,
 `svcauth`, `redact`, `health`, `config`, `trace`, `permissions`/`permcheck` (catalog and
 enforcement), `settings`, `tenantlimits`, `tenantpurge`, `refcheck`, `itemtags`, `channels`/`channelgate`,
 `featuregate`, `egress` (guarded outbound HTTP), `secretbox`, `interactionlog`.
@@ -633,6 +635,7 @@ likely to matter:
 |---|---|
 | `AI_BUILD_GUIDE.md` | Operating rules, glossary, stage-by-stage loading plan, default decisions. Read first. |
 | `SYSTEM_OVERVIEW.md` (this file) | What the platform is and must support. |
+| [V2 architecture and resilience audit](V2_ARCHITECTURE.md) | How the build maps to the target, where scaling is constrained and which recovery checks remain open. |
 | `SYSTEM_BUILD_SPEC.md` | Normative requirements, build order, acceptance, lessons and pitfalls. |
 | `SYSTEM_BUILD_SPEC_APPENDIX_A…I` | Complete catalogues (permissions, settings, limits, workflow steps, expression language, system variables, events, jobs, pages, widgets) and complete capability requirements for the larger areas. Read the appendix section for the stage you build. |
 

@@ -18,6 +18,7 @@ ProjectPoutine V2 is a multi-tenant Contact Center as a Service (CCaaS) platform
 |---|---|---|
 | `AI_BUILD_GUIDE.md` (this file) | How to work: rules, glossary, loading plan, default decisions, templates | First, always |
 | `SYSTEM_OVERVIEW.md` | What the platform is, who uses it, what it must support, and why it is shaped this way | Second; then per stage |
+| [V2 architecture and resilience audit](V2_ARCHITECTURE.md) | Maps logical owners to commands, private profiles, stores, failure modes and open release gates | Before changing service boundaries, capacity or recovery |
 | `SYSTEM_BUILD_SPEC.md` | **Normative requirements** with IDs, build order, acceptance criteria, pitfalls | Per stage; it is the authority |
 | `SYSTEM_BUILD_SPEC_APPENDIX_A_PERMISSIONS_SETTINGS.md` | Complete permission, settings, feature-switch and channel catalogues | At T0 (mechanics) and T5 |
 | `SYSTEM_BUILD_SPEC_APPENDIX_B_LIMITS.md` | Complete tenant limits catalogue and the fixed safety bounds | At T0 (mechanics) and T5; whenever you add a limit |
@@ -30,7 +31,7 @@ ProjectPoutine V2 is a multi-tenant Contact Center as a Service (CCaaS) platform
 | [Appendix I](SYSTEM_BUILD_SPEC_APPENDIX_I_ARCHITECTURE_RECOVERY.md) | System topology, dependency and data ownership, disaster recovery, optional hosted voice | I.1–I.3 at T0, I.4–I.6 as applicable |
 | [Docker setup guide](DOCKER_SETUP_GUIDE.md) | Isolated k3d/K3s topology on Docker Desktop, startup, verification and mandatory voice-provider restrictions | Before T0 or any voice test |
 
-The build spec and appendices are normative. The overview explains the product. For review evidence, see the [source coverage index](SOURCE_COVERAGE.md), [functional audit](AUDIT_REPORT.md#9-functional-implementation-review), and [architecture assessment](ARCHITECTURE_ASSESSMENT.md). Add each new owner and external boundary to the contract catalogue and apply Appendix I at its stage gate. Where a detail is not specified, you design it (§3 below).
+The build spec and appendices are normative. The overview explains the product. For review evidence, see the [source coverage index](SOURCE_COVERAGE.md), [functional audit](AUDIT_REPORT.md#9-functional-implementation-review), and [historical architecture assessment](ARCHITECTURE_ASSESSMENT.md). Add each new owner and external boundary to the contract catalogue, update the [V2 runtime map](V2_ARCHITECTURE.md#runtime-map) and apply Appendix I at its stage gate. Where a detail is not specified, you design it (§3 below).
 
 Load only the current stage and its dependencies. Use the loading plan in §4.
 

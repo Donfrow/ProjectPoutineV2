@@ -274,6 +274,21 @@ func TestCoreServices(t *testing.T) {
 	admin, foreign := login("core-first", "admin"), login("core-second", "admin")
 	member, boss, analyst := login("core-first", "agent"), login("core-first", "supervisor"), login("core-first", "reporting")
 
+	// Replace the tenant application and Router pool for the second read.
+	// The tests share only the durable database and private service locations.
+	secondDB := role("v2_routing")
+	second := &application{identity: identity.New(role("v2_identity")), router: routing.NewSessionRouter(secondDB, nil), routingDB: secondDB, core: gateway}
+	next := httptest.NewUnstartedServer(second.routes())
+	second.host = next.Listener.Addr().String()
+	second.origin = "https://" + second.host
+	next.StartTLS()
+	defer next.Close()
+	testOperationsWorkspaces(t, coreFixture{call: call, db: owner, base: app.origin, client: client, other: other},
+		tenant("core-operations"), password, auth, login, func(mode string) {
+			stop[mode](syscall.SIGTERM)
+			stop[mode] = start(mode)
+		}, next.Client(), second.origin)
+
 	direct := &http.Client{Transport: gateway.transport, Timeout: 5 * time.Second}
 	service := func(name string) string { return "https://" + coreHost(name) + ":8443" }
 	for _, mode := range modes {
@@ -283,6 +298,8 @@ func TestCoreServices(t *testing.T) {
 			"admin/schedules": "schedule", "admin/jobs": "worker-pool", "admin/media-library": "media-library",
 			"admin/interaction-log/id": "interaction-log", "agent/position": "queue-position",
 			"admin/history": "admin-history", "supervisor": "live-supervision", "reporting": "reporting",
+			"agent/history": "", "supervisor/work": "live-supervision",
+			"reporting/analysis": "reporting", "reporting/records": "reporting",
 			"admin/intake/id": "task-initiator", "admin/interactions": "task-initiator",
 			"admin/campaigns": "task-initiator", "admin/priority/id": "task-initiator",
 			"directory/rows": "directory", "directory/contacts": "directory",
@@ -614,6 +631,10 @@ func TestCoreServices(t *testing.T) {
 	checkProbe("worker-pool", "/readyz", 503)
 	execSQL("REVOKE SELECT ON v2_history.events FROM v2_worker_pool")
 	checkProbe("worker-pool", "/readyz", 200)
+	execSQL("GRANT EXECUTE ON FUNCTION v2_routing.report_task_v1(uuid,bigint,text) TO v2_report_export")
+	checkProbe("reporting", "/readyz", 503)
+	execSQL("REVOKE EXECUTE ON FUNCTION v2_routing.report_task_v1(uuid,bigint,text) FROM v2_report_export")
+	checkProbe("reporting", "/readyz", 200)
 	execSQL("GRANT SELECT ON v2_exports.snapshots TO v2_report_export")
 	checkProbe("report-exports", "/readyz", 503)
 	execSQL("REVOKE SELECT ON v2_exports.snapshots FROM v2_report_export")

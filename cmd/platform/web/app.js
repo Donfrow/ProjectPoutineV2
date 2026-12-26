@@ -310,6 +310,7 @@ function welcome(moveFocus = false) {
   find("operations-scope-form").reset();
   find("operations-scope-status").textContent = "Choose a supervisor to review queue access.";
   supervisorRequest += 1;
+  globalThis.workHistory?.reset();
   clearSupervisor("");
   resetReport();
   resetQuality();
@@ -1609,6 +1610,7 @@ async function refreshCallbackLifecycle(role, enabled, range) {
 }
 
 function clearSupervisor(message) {
+  globalThis.workHistory?.clearSupervisor();
   clearMonitor();
   clearCallbackPauses("supervisor");
   resetCallbackLifecycle("supervisor");
@@ -1647,6 +1649,7 @@ function renderSupervisor(data) {
   find("supervisor-freshness").textContent = "Snapshot at " + historyTime.format(new Date(data.asOf));
   find("supervisor-freshness").hidden = false;
   find("supervisor-data").hidden = false;
+  globalThis.workHistory?.supervisor(session, data);
 }
 
 let monitorExpiry;
@@ -1712,7 +1715,7 @@ async function refreshSupervisor() {
   try {
     const data = account?.workspaceUpdates === true
       ? await workspaceSnapshot(account, "/api/supervisor", 4000)
-      : await request("/api/supervisor", undefined, undefined, 4000);
+      : await requestJSON("/api/supervisor", { headers: reportHeaders(account), timeout: 4000 });
     if (supervisorRequest !== requested || account !== session || document.hidden) return;
     renderSupervisor(data);
     void refreshMonitor(account, requested, data.agents ?? []);
@@ -1749,6 +1752,7 @@ const dayMillis = 24 * 60 * 60 * 1000;
 let displayedReport = null;
 
 function invalidateReport() {
+  globalThis.reportExplorer?.reset();
   reportRequest += 1;
   displayedReport = null;
   find("report-export").disabled = true;
@@ -1827,10 +1831,11 @@ function renderReport(data, filters) {
     : " No routing events have reached reporting.";
   find("report-freshness").textContent = "Report run " + utcTime.format(new Date(data.asOf)) + "." + latest;
   find("report-data").hidden = false;
+  globalThis.reportExplorer?.open(session, filters, data.queues ?? []);
 }
 
 function reportHeaders(account) {
-  if (account.role === "reporting") return { "X-Report-Tenant": account.tenantId, "X-Report-User": account.userId };
+  return { "X-Report-Tenant": account.tenantId, "X-Report-User": account.userId };
 }
 
 function appliedFilters(filters) {
@@ -5419,6 +5424,7 @@ async function openTenant(account, moveFocus) {
   navigation([["work", "My work"]]);
   show("agent", moveFocus);
   void window.qualityFeedback?.agent();
+  globalThis.workHistory?.agent(session);
   find("availability-status").textContent = "Checking";
   find("work-state").hidden = true;
   find("work-detail").hidden = true;

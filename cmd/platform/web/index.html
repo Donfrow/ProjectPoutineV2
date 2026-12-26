@@ -17,6 +17,8 @@
   <script src="/assets/quality-feedback.js" defer></script>
   <script src="/assets/dial.js" defer></script>
   <script src="/assets/phone.js" defer></script>
+  <script src="/assets/reports.js" defer></script>
+  <script src="/assets/work-history.js" defer></script>
   <script src="/assets/app.js" defer></script>
   <script src="/assets/recording.js" defer></script>
 </head>
@@ -773,6 +775,7 @@
             </section>
           </div>
           <section id="agent-quality" class="panel stack" hidden></section>
+          <section id="agent-history" class="panel stack" hidden></section>
         </section>
 
         <section id="supervisor" hidden>
@@ -803,6 +806,7 @@
                 </table>
               </div>
             </section>
+            <section id="supervisor-work" class="panel stack" hidden></section>
             <section class="panel callback-lifecycle" id="supervisor-callback-lifecycle" aria-labelledby="supervisor-callback-heading" hidden>
               <h2 id="supervisor-callback-heading">Callbacks</h2>
               <label>Queue <select id="supervisor-callback-queue" disabled></select></label>
@@ -859,9 +863,10 @@
             <label>Time zone <input name="zone" required maxlength="80" value="UTC" list="report-zones"></label>
             <datalist id="report-zones"><option>UTC</option><option>America/New_York</option><option>America/Los_Angeles</option><option>Europe/London</option></datalist>
             <button type="submit">Run report</button>
-            <p class="hint">Choose up to 31 calendar days. Daily counts use the selected time zone. Timestamps are shown in UTC.</p>
+            <p class="hint">Choose up to 31 calendar days. Daily counts and detail views use the selected time zone. Summary timestamps use UTC.</p>
           </form>
           <p id="report-status" class="hint section-status" role="status" aria-live="polite"></p>
+          <section id="report-explorer" class="panel stack" hidden></section>
           <div class="stack" id="report-data" hidden>
             <section class="panel" aria-labelledby="report-volume-heading">
               <h2 id="report-volume-heading">Interaction volume</h2>

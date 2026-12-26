@@ -362,6 +362,16 @@ tbody tr:last-child td { border-bottom: 0; }
 .report-filters { display: flex; flex-wrap: wrap; align-items: end; gap: .65rem 1rem; }
 .report-filters label { flex: 1 0 min(100%, 11rem); }
 .report-filters .hint { flex: 1 0 100%; }
+#report-explorer, #agent-history, #supervisor-work { grid-template-columns: minmax(0, 1fr); }
+#report-explorer, #agent-history { margin-block: .9rem; }
+#report-explorer table, #agent-history table, #supervisor-work table { min-width: 42rem; }
+#report-explorer td { vertical-align: top; }
+#report-explorer summary, #agent-history summary, #supervisor-work summary {
+  cursor: pointer;
+  color: var(--accent);
+  font-weight: 650;
+}
+#report-explorer details[open] { min-width: 14rem; }
 .report-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); gap: .7rem; margin-top: .65rem; }
 .report-metrics div { background: #f0f3fc; border-radius: .6rem; padding: .65rem .85rem; }
 .report-metrics span, .report-metrics strong { display: block; }

@@ -656,6 +656,8 @@ func (app *application) routes() http.Handler {
 		mux.HandleFunc("GET /assets/quality-feedback.js", serveAsset("quality-feedback.js", "text/javascript; charset=utf-8"))
 		mux.HandleFunc("GET /assets/dial.js", serveAsset("dial.js", "text/javascript; charset=utf-8"))
 		mux.HandleFunc("GET /assets/phone.js", serveAsset("phone.js", "text/javascript; charset=utf-8"))
+		mux.HandleFunc("GET /assets/reports.js", serveAsset("reports.js", "text/javascript; charset=utf-8"))
+		mux.HandleFunc("GET /assets/work-history.js", serveAsset("work-history.js", "text/javascript; charset=utf-8"))
 	}
 	mux.HandleFunc("GET /assets/recording.js", serveAsset("recording.js", "text/javascript; charset=utf-8"))
 	if app.lifecycleEnabled {
@@ -873,7 +875,7 @@ func (app *application) authorized(role string, handle signedHandler) http.Handl
 			writeError(w, errAccess)
 			return
 		}
-		if role == "reporting" && !reportwire.MatchesViewer(r.Header, session.TenantID, session.UserID) {
+		if !reportwire.MatchesViewer(r.Header, session.TenantID, session.UserID) {
 			writeError(w, identity.ErrSession)
 			return
 		}

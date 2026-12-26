@@ -27,6 +27,7 @@ function workspace(role = "agent") {
     }
   };
   vm.runInNewContext([
+    section("function reportHeaders(", "function appliedFilters("),
     section("async function workspaceSnapshot(", "const dayMillis"),
     section("async function loadAgentSnapshot()", "function changeCallbackReservation("),
     section("async function pollAgent(", "\nwelcome();"),
@@ -57,9 +58,14 @@ test("only legacy sessions use the unticketed snapshot", async () => {
   for (const role of ["agent", "supervisor"]) {
     const app = workspace(role);
     delete app.session.workspaceUpdates;
-    app.request = async (path, body) => {
+    app[role === "agent" ? "request" : "requestJSON"] = async (path, options) => {
       assert.equal(path, "/api/" + role);
-      assert.equal(body, undefined);
+      if (role === "agent") assert.equal(options, undefined);
+      else {
+        assert.equal(options.timeout, 4000);
+        assert.equal(options.body, undefined);
+        assert.deepEqual({ ...options.headers }, { "X-Report-Tenant": "tenant", "X-Report-User": "member" });
+      }
       return { work: "legacy", queues: ["legacy"] };
     };
     await (role === "agent" ? app.pollAgent() : app.pollSupervisor());

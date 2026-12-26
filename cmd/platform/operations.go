@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"net/http"
 
@@ -59,6 +60,20 @@ func (app *application) operationsRoutes(mux *http.ServeMux) {
 		scope, err := app.operations.ReplaceScopes(r.Context(), s.TenantID, input.SupervisorID, input.QueueIDs)
 		operationsResult(w, http.StatusOK, scope, err)
 	}))
+}
+
+// REP-2, ACD-26. A session may expire or be revoked while a reader waits
+// for a lock. Recheck after releasing the read snapshot, before any rows
+// cross the service boundary. The original request budget still applies.
+func (app *application) workspaceResult(ctx context.Context, w http.ResponseWriter, r *http.Request, viewer identity.Session, value any, err error) {
+	if err == nil {
+		var active identity.Session
+		active, err = app.identity.Session(ctx, tokenFrom(r))
+		if err == nil && (active.TenantID != viewer.TenantID || active.UserID != viewer.UserID || active.Role != viewer.Role) {
+			err = identity.ErrSession
+		}
+	}
+	operationsResult(w, http.StatusOK, value, err)
 }
 
 func operationsResult(w http.ResponseWriter, status int, value any, err error) {

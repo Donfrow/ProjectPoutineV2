@@ -66,7 +66,7 @@ func (f *fakeTenantService) RoundTrip(r *http.Request) (*http.Response, error) {
 			body = `{"tenantSlug":"` + f.tenant + `","role":"` + f.role + `","userId":"12345678-1234-4567-8000-123456789abc","tenantId":"` + testTenant + `"}`
 		case "/api/logout":
 			headers.Add("Set-Cookie", "__Host-poutinev2=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Strict")
-		case "/assets/app.js", "/assets/workspace-stream.js", "/assets/whatsapp.js", "/assets/quality-feedback.js":
+		case "/assets/app.js", "/assets/workspace-stream.js", "/assets/whatsapp.js", "/assets/quality-feedback.js", "/assets/reports.js", "/assets/work-history.js":
 			headers.Set("Content-Type", "text/javascript")
 			body = "void 0;"
 		}
@@ -216,10 +216,36 @@ func TestPrivateServicePaths(t *testing.T) {
 	}
 }
 
+// REP-2, ACD-26. The portal validates the viewer against the current
+// session before it forwards the read with its cookie.
+func TestPortalHistoryReads(t *testing.T) {
+	const shared = "acme.portal.localhost:28445"
+	for _, tc := range []struct{ role, path string }{
+		{"reporting", "/api/reporting/analysis"},
+		{"reporting", "/api/reporting/records"},
+		{"agent", "/api/agent/history"},
+		{"supervisor", "/api/supervisor/work"},
+	} {
+		f := fakeTenantService{t: t, tenant: "acme", role: tc.role}
+		req := portalRequest(shared, tc.path, "")
+		req.Header.Set("X-Report-Tenant", testTenant)
+		req.Header.Set("X-Report-User", "12345678-1234-4567-8000-123456789abc")
+		f.execute(req, 200)
+		if strings.Join(f.calls, ",") != "/api/session,"+tc.path {
+			t.Fatal("expected session check before history read", f.calls)
+		}
+		req.Header.Set("X-Report-User", "different")
+		f.execute(req, 401)
+		f.execute(portalRequest(shared, tc.path, "{}"), 403)
+		f.role = "admin"
+		f.execute(portalRequest(shared, tc.path, ""), 403)
+	}
+}
+
 func TestPortalWorkspaceAssetsAndActions(t *testing.T) {
 	const shared = "acme.portal.localhost:28445"
 	f := fakeTenantService{t: t, tenant: "acme", role: "agent"}
-	for _, asset := range []string{"workspace-stream", "whatsapp", "quality-feedback"} {
+	for _, asset := range []string{"workspace-stream", "whatsapp", "quality-feedback", "reports", "work-history"} {
 		f.execute(portalRequest(shared, "/assets/"+asset+".js", ""), 200)
 	}
 	for _, tc := range []struct{ role, path string }{

@@ -93,6 +93,9 @@ func (app *application) coreRoutes(mux *http.ServeMux, only string) {
 	if only == "" || only == "report-exports" {
 		app.reportRoutes(bind, only != "")
 	}
+	app.analysisRoutes(bind)
+	app.recordsRoutes(bind)
+	app.workHistoryRoutes(bind, only, mux)
 	if only == "task-initiator" || app.core.uses("task-initiator") {
 		app.campaignRoutes(bind)
 		app.priorityRoutes(bind)

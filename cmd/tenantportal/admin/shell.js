@@ -9,12 +9,13 @@
     hours: ["Hours & holidays", "Set weekly hours and special dates in the time zone used for routing."],
     people: ["People", "Create staff accounts, review queue and skill assignments, and manage extensions."],
     groups: ["Permission groups", "Choose who can change tenant settings."],
+    dialing: ["Dial plans", "Set which numbers agents may dial and test the saved rules without placing a call."],
     skills: ["Skills", "Manage agent skills and review queue eligibility."],
     "setup-audit": ["Setup history", "Review recent changes to tenant routing, people, groups and skills."]
   };
   const groups = [
     ["Team", "agents", "people", "groups", "skills", "operations"],
-    ["Routing", "queues", "resources", "routing", "hours", "workflows", "callbacks"],
+    ["Routing", "queues", "resources", "dialing", "routing", "hours", "workflows", "callbacks"],
     ["Interactions", "interactions", "local-sms", "dispositions"],
     ["Activity", "history", "setup-audit"]
   ];
@@ -138,6 +139,11 @@
             notice(error.message, true);
           }
         }),
+        checkDial: async (userId, digits) => {
+          if (!current() || key !== "dialing") return;
+          const result = await request("/api/admin/dial/check", {userId, digits});
+          if (current()) return result;
+        },
         preview: async input => {
           if (!current()) return;
           return request(endpoint + "/preview", { Revision: data.Revision, Value: input });
@@ -147,7 +153,19 @@
           const payload={displayName,email,password};
           if (role !== "agent") payload.role=role;
           const user=await request(role==="agent"?"/api/admin/agents":"/api/admin/operations/users",payload);
-          await showStaff(user.id, role, "Account created. Extension assignment is a separate step.");
+          await showStaff(user.id, role, role === "agent" ? "Account created and station reserved. Phone registration is separate." : "Account created. Extension assignment is a separate step.");
+        },
+        station: async user => {
+          if (!current() || key !== "people" || user.Role !== "agent") return;
+          const page = await request("/api/admin?agentIds=" + encodeURIComponent(user.ID));
+          if (!current()) return;
+          const agent = page?.agents?.find(a => a.id === user.ID);
+          if (agent?.stationId) return {id:agent.stationId, enabled:page.lifecycleEnabled === true, removable:agent.removable === true};
+        },
+        retire: async user => {
+          if (!current() || key !== "people" || user.Role !== "agent") return;
+          await request("/api/admin/workspaces/" + encodeURIComponent(user.ID) + "/remove", {workspace:"agent"});
+          await showStaff(null, "agent", "Agent removed and station released.");
         },
         rename: async (user,Name) => {
           if (!current() || key !== "people" || !data.CanRename) return;
@@ -172,7 +190,7 @@
         }
       };
       const activation = data.ActivationRevision ?? data.Revision;
-      if (key==="groups") {
+      if (key==="groups" || key==="dialing") {
         element(body,"p","Edit revision " + data.Revision, "hint");
       } else if (key==="people") {
         element(body,"p","Activation revision " + activation + " · For an active lab number, an operator must reactivate routing after an extension assignment changes.","hint");
@@ -181,7 +199,12 @@
         element(body,"p","Activation revision " + activation + " · If a lab number is active, saving changes here pauses new calls until an operator activates the new revision.","hint");
       }
       if (key === "setup-audit") audit(body, data);
-      else if (key === "people") renderDirectory(body,ui);
+      else if (key === "people") {
+        ui.stationCapacity = agentStationCapacity(await request("/api/admin"));
+        if (!current()) return;
+        renderDirectory(body,ui);
+      }
+      else if (key === "dialing") renderDialing(body,ui);
       else {
         // Editors clear their own root when redrawing. Keep the revision outside it.
         const editor = element(body, "div", null, "stack");

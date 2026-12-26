@@ -1,6 +1,9 @@
 package main
 
-import "net/http"
+import (
+	"net/http"
+	"strings"
+)
 
 // Only named staff endpoints cross this gateway. New methods or routes require
 // explicit review even if the upstream adds them under an existing role.
@@ -11,6 +14,10 @@ var routes = func() *http.ServeMux {
 		"GET /api/admin/setup",
 		"POST /api/admin/setup",
 		"POST /api/admin/setup/preview",
+		"POST /api/admin/dial/check",
+		"POST /api/agent/dial/check",
+		"POST /api/agent/dial/manual",
+		"POST /api/agent/dial/transfer",
 		"GET /api/admin/callback-policy",
 		"GET /api/admin/connectors",
 		"GET /api/admin/disposition-groups",
@@ -170,6 +177,10 @@ func workspaceRoleAllowed(resource, role string) bool {
 }
 
 func allowedRoute(r *http.Request) bool {
+	// DPL-4. Phone inputs are body-only, never forward a dial query string.
+	if r.URL.RawQuery != "" && strings.Contains(r.URL.Path, "/dial/") {
+		return false
+	}
 	if r.Method != "GET" && r.Method != "POST" && r.Method != "PUT" {
 		return false
 	}

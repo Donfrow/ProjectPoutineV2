@@ -15,6 +15,7 @@
   <script src="/assets/workspace-stream.js" defer></script>
   <script src="/assets/whatsapp.js" defer></script>
   <script src="/assets/quality-feedback.js" defer></script>
+  <script src="/assets/dial.js" defer></script>
   <script src="/assets/app.js" defer></script>
   <script src="/assets/recording.js" defer></script>
 </head>
@@ -158,17 +159,18 @@
               <h2>Agent directory</h2>
               <div class="table-wrap" role="region" aria-label="Agent directory" tabindex="0">
                 <table>
-                  <thead><tr><th scope="col">Name</th><th scope="col">Email</th></tr></thead>
+                  <thead><tr><th scope="col">Name</th><th scope="col">Email</th><th scope="col">Station ID</th><th scope="col">Account</th></tr></thead>
                   <tbody id="agent-rows"></tbody>
                 </table>
               </div>
             </section>
             <form id="create-agent" class="panel form-stack" method="post">
               <h2>New agent</h2>
+              <p class="hint" role="status" id="station-usage">Checking station capacity.</p>
               <label>Display name <input name="displayName" autocomplete="off" required></label>
               <label>Email <input name="email" type="email" autocomplete="off" required></label>
               <label>Password <input name="password" type="password" autocomplete="new-password" required></label>
-              <button type="submit">Create agent</button>
+              <button type="submit" disabled aria-describedby="station-usage">Create agent</button>
             </form>
           </div>
           <div class="columns" id="admin-queues" hidden>
@@ -601,6 +603,17 @@
               </label>
               <button type="submit">Check current estimate</button>
               <p id="position-result" role="status" class="hint"></p>
+            </form>
+          </details>
+          <details class="panel" id="agent-dial">
+            <summary>Check dialing permission</summary>
+            <form class="form-stack" id="agent-dial-form" method="post" autocomplete="off">
+              <label for="agent-dial-digits">Number to check</label>
+              <input id="agent-dial-digits" type="tel" maxlength="32" required
+                     spellcheck="false" autocomplete="off" aria-describedby="agent-dial-hint">
+              <p class="hint" id="agent-dial-hint">Enter up to 32 characters using digits and an optional leading +. This checks your current plan without placing a call. Manual calling requires a connected station and switch route.</p>
+              <button id="agent-dial-check" type="submit" disabled>Check permission</button>
+              <p class="hint" id="agent-dial-result" role="status"></p>
             </form>
           </details>
           <div class="agent-grid">

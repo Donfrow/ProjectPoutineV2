@@ -13,6 +13,8 @@ func TestSetupBoundaries(t *testing.T) {
 	}{
 		{"admin", "/assets/admin/routing.js", 200},
 		{"admin", "/assets/admin/people.js", 200},
+		{"admin", "/assets/admin/dialing.js", 200},
+		{"agent", "/assets/admin/dialing.js", 403},
 		{"admin", "/assets/admin/directory.js", 200},
 		{"portal", "/assets/admin/directory.css", 200},
 		{"agent", "/assets/admin/directory.js", 403},

@@ -143,6 +143,14 @@ function renderPeople(section, root, ui) {
     } else {
       element("p", panel, "Delete " + current.Name);
     }
+    if (current && item?.Name !== current.Name) {
+      const plans = (Config.Dialing?.Plans || []).filter(p => p.Groups?.includes(current.Name));
+      const members = Config.Dialing?.Memberships?.find(g => g.Name === current.Name)?.Members || [];
+      if (plans.length || members.length) {
+        element("p", panel, "This removes " + members.length + " agent memberships and " + plans.length +
+          " dial plan assignments from this group. Direct assignments and other groups stay in effect.");
+      }
+    }
     element("p", panel, "Based on active admins at the last refresh.", "hint");
     const changes = [];
     for (const u of candidates) {

@@ -86,6 +86,7 @@ spec:
           imagePullPolicy: Never
           env:
             - {name: PLATFORM_MODE, value: tenant}
+            - {name: V2_LIFECYCLE_ENABLED, value: 'true'}
             - {name: VOICE_INGRESS_ENABLED, value: 'true'}
             - name: IDENTITY_DB
               valueFrom:

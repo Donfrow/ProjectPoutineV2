@@ -6,7 +6,7 @@ const path = require("node:path");
 const {createHash} = require("node:crypto");
 const {isIPv4} = require("node:net");
 
-const tenantDigest = "98cea392f8da723357ac7f7923490542a106096ab94e3083a5a39b923fa75bd4";
+const tenantDigest = "fe65797b35154e2f7de977778701bf5f4b2d522d0509e502910651676a4fd12d";
 
 function connectorAddress(value) {
   if (!isIPv4(value)) throw Error("Expected one canonical public IPv4 address per connector flag");

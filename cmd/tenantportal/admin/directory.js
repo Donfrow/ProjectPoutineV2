@@ -188,6 +188,45 @@ window.renderDirectory = function(root, ui) {
     else if(!extensions.length) add(detail,"p","Ask System Admin to provision extensions for this tenant.","hint");
     else if(!stale) assign(user);
     add(detail,"p","Directory links do not register phones or transfer active calls.","hint");
+    if(user.Role==="agent") void showStation(user);
+  }
+  async function showStation(user) {
+    const status=add(detail,"p","Checking station…","hint","dir-station");
+    status.setAttribute("role","status");
+    const current=()=>selected===user && detail.contains(status);
+    let station;
+    try {
+      station=await ui.station(user);
+    } catch {
+      // Lost access and an unavailable service must both leave removal closed.
+    }
+    if(!current())return;
+    if(!station){
+      status.textContent="Station unavailable. Refresh the directory to recheck access and account status.";
+      return;
+    }
+    status.textContent="Station ID "+station.id;
+    if(!station.enabled){
+      add(detail,"p","Removal requires a settings owner or sole administrator and enabled account removal.","hint");
+      return;
+    }
+    const remove=button(detail,"Remove agent",()=>{
+      if(!current() || remove.disabled)return;
+      if(!confirm("Remove "+display(user)+"? This ends access, releases the station and discards unsaved edits. History and the email reservation are retained."))return;
+      ui.run(async()=>{
+        if(!current())return;
+        remove.disabled=true;
+        try {
+          await ui.retire(user);
+        } catch(error) {
+          if(current())status.textContent="Refresh to check the account and station before retrying removal.";
+          throw error;
+        }
+      });
+    },"dir-remove");
+    remove.disabled=!station.removable;
+    remove.setAttribute("aria-label","Remove agent "+user.Email);
+    if(remove.disabled)add(detail,"p","Finish assigned work and quality follow-ups, reconcile pending calls and ask the operator to drain any transfer route for this agent.","hint");
   }
   function createForm() {
     const form=add(detail,"form",null,"dir-stack","dir-create");
@@ -201,13 +240,23 @@ window.renderDirectory = function(root, ui) {
     email.autocomplete="off";name.autocomplete="off";
     password.autocomplete="new-password";
     password.minLength=12;password.maxLength=256;
-    add(form,"p","Use at least 12 characters. Assign an extension after creating the account.","hint");
+    add(form,"p","Use at least 12 characters. Extension assignment is separate.","hint");
+    const capacity=add(form,"p","","hint");
+    capacity.setAttribute("role","status");
     const buttons=add(form,"div",null,"dir-actions");
-    add(buttons,"button","Create account");
+    const create=add(buttons,"button","Create account");
+    role.onchange=()=>{
+      const agent=role.value==="agent";
+      capacity.hidden=!agent;
+      capacity.textContent=agent ? ui.stationCapacity.message : "";
+      create.disabled=agent && !ui.stationCapacity.available;
+    };
+    role.onchange();
     if(users.length)button(buttons,"Cancel",()=>open(users[0]));
     form.oninput=()=>{dirty=true;};
     form.onsubmit=e=>{
       e.preventDefault();
+      if(create.disabled)return;
       const input={role:role.value,displayName:name.value.trim(),email:email.value.trim(),password:password.value};
       password.value="";
       if(!input.displayName){name.focus();ui.notice("Enter a display name.",true);return;}

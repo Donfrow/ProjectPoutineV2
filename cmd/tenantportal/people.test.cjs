@@ -16,15 +16,38 @@ async function exercise() {
   let adminSection = key => { adminPage = key; find("admin-" + key).hidden = false; };
   let navigation = () => {};
   function notice() {}
+  function renderAdmin() {}
   class RequestError extends Error {}
   const posts = [];
+  const checks = [];
+  const target="0da57088-e750-4371-8699-3194338ea9eb";
+  const station="56842cbd-bbf8-47eb-a755-96a7986193cd";
+  const stationReads=[];
+  let enabled=false, removable=false, retired=false, release;
   async function request(path, body) {
+    if (path === "/api/admin" && !body) return {stationCount:1, stationLimit:1};
+    if (path === "/api/admin?agentIds="+target && !body) {
+      stationReads.push(target);
+      if(stationReads.length===1)await new Promise(resolve=>{release=resolve;});
+      return {lifecycleEnabled:enabled,agents:[{id:target,stationId:station,removable}]};
+    }
+    if (path === "/api/admin/workspaces/"+target+"/remove") {
+      check(enabled && removable && !retired && body.workspace==="agent","unexpected retirement");
+      retired=true;
+      snapshot.Catalog.Users=snapshot.Catalog.Users.filter(u=>u.ID!==target);
+      return;
+    }
+    if (path === "/api/admin/dial/check") {
+      checks.push(body);
+      return {allowed: body.digits === "+1200"};
+    }
     check(path === "/api/admin/setup", "unexpected request");
     if (!body) return snapshot;
     posts.push(body);
     if (failure) throw Object.assign(new RequestError(), {status:failure});
     const Config = structuredClone(snapshot.Config);
     if (body.Section === "accounts") Config.Accounts[body.Value.UserID] = body.Value.Permissions;
+    else if (body.Section === "dialing") Config.Dialing = body.Value;
     else Object.assign(Config.People, body.Value);
     snapshot = {...snapshot, Revision:String(Number(snapshot.Revision)+1), Config};
     return snapshot;
@@ -43,7 +66,7 @@ async function exercise() {
   const alpha = {Name:"<b>Alpha</b>", Members:["a"], Permissions:["routing","skills"]};
   const beta = {Name:"Beta", Members:["a"], Permissions:["routing"]};
   async function open(Groups, Owner = "owner", Actor = "owner", section = "groups", Accounts = {}) {
-    snapshot = {Revision:"7", ActivationRevision:"5", Owner, Actor, Permissions:Owner === Actor ? ["groups","skills","accounts"] : [],
+    snapshot = {Revision:"7", ActivationRevision:"5", Owner, Actor, Permissions:Owner === Actor ? ["groups","skills","accounts","dialing"] : [],
       Catalog:{Users:users}, Config:{Accounts, People:{Groups, Skills:[]}}};
     adminSection(section);
     await pending;
@@ -183,10 +206,106 @@ async function exercise() {
   const detail = find("admin-people").querySelector(".dir-detail").textContent;
   check(detail.includes("a@example.test") && detail.includes("Skills and queue requirements") &&
     detail.includes("Beta") && !detail.includes("Inbound routes"), "directory mixed direct and inherited grants");
+  click("Add user");
+  const role = find("admin-people").querySelector('[name="role"]');
+  const create = [...role.form.querySelectorAll("button")].find(b => b.textContent === "Create account");
+  role.value = "agent";
+  role.dispatchEvent(new Event("change"));
+  check(create.disabled && role.form.textContent.includes("1 of 1"), "agent creation at the station limit");
+  role.value = "supervisor";
+  role.dispatchEvent(new Event("change"));
+  check(!create.disabled, "non-agent creation consumed a station");
   snapshot.Audit = [{At:"2026-01-01T00:00:00Z",Actor:"Owner",Section:"accounts",Revision:"7"}];
   adminSection("setup-audit");
   await pending;
   check(rows("Setup history")[0].cells[2].textContent === "Direct access", "account audit label");
+
+  const dial = find("admin-dialing");
+  const field = key => dial.querySelector('[name="' + key + '"]');
+  const inputValue = (key, value) => {
+    field(key).value = value;
+    field(key).dispatchEvent(new Event("input", {bubbles:true}));
+  };
+  await open([alpha], "owner", "a", "dialing");
+  check(!field("Name") && !dial.querySelector("b"), "unauthorized plan editor or HTML in group name");
+  inputValue("digits", "1X");
+  check(dial.querySelector('[type="submit"]').disabled && !checks.length, "invalid number enabled");
+  inputValue("digits", "+1200");
+  click("Check number");
+  await pending;
+  check(checks.length === 1 && checks[0].userId === "staff" && checks[0].digits === "+1200" &&
+    dial.textContent.includes("Allowed by the saved dial plans"), "server policy check");
+  inputValue("digits", "+1201");
+  check(!dial.textContent.includes("Allowed by the saved dial plans"), "stale result");
+  click("Check number");
+  await pending;
+  check(dial.textContent.includes("Denied by the saved dial plans"), "denied check");
+
+  await open([alpha], "owner", "owner", "dialing");
+  check(!dial.textContent.includes("pauses new calls") && dial.textContent.includes("Edit revision 7"), "policy revision");
+  inputValue("Name", "Local");
+  inputValue("Patterns", "NXX");
+  check(field("Patterns").form.querySelector('[type="submit"]').disabled, "invalid patterns enabled");
+  inputValue("Patterns", "2XXX\n+1XXX\n2XXX");
+  inputValue("Tags", "Regional");
+  field("Users").click();
+  field("Groups").click();
+  click("Save plan");
+  await pending;
+  const policy = posts.at(-1);
+  const plan = policy.Value.Plans[0];
+  check(policy.Section === "dialing" && policy.Revision === "7" && plan.Name === "Local" &&
+    plan.Patterns.join() === "2XXX,+1XXX" && plan.Tags.join() === "Regional" &&
+    plan.Users.join() === "staff" && plan.Groups.join() === alpha.Name, "plan payload");
+  dial.querySelector("summary").click();
+  click("Edit plan");
+  check(field("Name").readOnly && [...dial.querySelectorAll("button")]
+    .some(b => b.textContent === "Delete plan" && b.disabled), "assigned plan deletion enabled");
+  const member = dial.querySelector('[aria-label^="Edit members of"]');
+  member.closest("details").open = true;
+  member.click();
+  field("Members").click();
+  click("Save membership");
+  await pending;
+  check(posts.at(-1).Value.Memberships[0].Members.join() === "staff" &&
+    posts.at(-1).Value.Plans[0].Name === "Local" && posts.at(-1).Revision === "8", "group membership dropped plan");
+  adminSection("groups");
+  await pending;
+  click("Edit");
+  click("Review deletion");
+  check(find("admin-groups").textContent.includes("1 dial plan assignments"), "missing impact on group removal");
+
+  // A selected agent may be beyond the first 100 visible to /api/admin.
+  for(let i=0;i<100;i++) users.push({ID:"u"+i,Role:"agent",Name:"Team "+i,Email:"u"+i+"@example.test"});
+  users.push({ID:target,Role:"agent",Name:"Zed",Email:"zed@example.test"});
+  await open([], "owner", "owner", "people");
+  const selectAgent=async()=>{
+    const search=find("dir-search");
+    search.value="zed@example.test";
+    search.dispatchEvent(new Event("input"));
+    find("admin-people").querySelector(".dir-select").click();
+    await Promise.resolve();
+    await Promise.resolve();
+  };
+  await selectAgent();
+  click("Add user");
+  release();
+  await Promise.resolve();
+  await Promise.resolve();
+  check(!find("dir-station")&&!find("dir-remove"), "stale station read changed selection");
+  await selectAgent();
+  check(find("dir-station").textContent.includes(station)&&!find("dir-remove"),"limited admin retirement");
+  enabled=true;
+  await selectAgent();
+  check(find("dir-remove").disabled,"pending call allowed retirement");
+  removable=true;
+  await selectAgent();
+  check(!find("dir-remove").disabled && stationReads.length===4 && document.documentElement.scrollWidth<=390,
+    "targeted station lookup or layout");
+  window.confirm=message=>message.includes("zed@example.test");
+  click("Remove agent");
+  await pending;
+  check(retired && !find("dir-remove") && !snapshot.Catalog.Users.some(u=>u.ID===target),"selected agent not retired");
 }
 
 const read = file => fs.readFileSync(path.join(__dirname,file),"utf8");
@@ -194,9 +313,11 @@ const test = exercise.toString().replace("/* INSERT SHELL */", () => read("admin
 const html = `<!doctype html><style>${read("../platform/web/app.css")}${read("admin/shell.css")}${read("admin/directory.css")}</style>
 <div class="rail" hidden><nav id="navigation"></nav></div>
 <button id="admin-refresh" hidden></button><div id="admin"></div>
-<script>${read("admin/people.js")}
+<script>${read("../platform/web/app.js").match(/function agentStationCapacity\(data\) \{[\s\S]*?\n\}/)[0]}
+${read("admin/people.js")}
 ${read("admin/directory.js")}
 ${read("admin/routing.js")}
+${read("admin/dialing.js")}
 (${test})().then(()=>parent.document.body.dataset.result="passed",
   e=>parent.document.body.dataset.result=e.message)</script>`;
 const dir = fs.mkdtempSync(path.join(os.tmpdir(),"ppv2-people-"));
@@ -208,7 +329,7 @@ try {
       "--user-data-dir="+path.join(dir,"profile"),"--virtual-time-budget=2500","--dump-dom",pathToFileURL(file).href],
     {windowsHide:true,encoding:"utf8",timeout:20000,maxBuffer:2<<20});
   if (!out.includes('<body data-result="passed">')) throw Error("Setup UI failed "+out.slice(0,160));
-  console.log("Passed direct access, permission groups, skills and routing revision checks in Chrome at 390px");
+  console.log("Passed direct access, permission groups, skills, routing revision, station retirement and dial plan checks in Chrome at 390px");
 } finally {
   fs.rmSync(dir,{recursive:true,force:true,maxRetries:5});
 }

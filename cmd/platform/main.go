@@ -70,6 +70,7 @@ type application struct {
 	origin            string
 	token             string
 	identity          *identity.Store
+	manualPhone       manualStation
 	lifecycleEnabled  bool
 	directory         *directory.Store
 	tools             *interactiontools.Owner
@@ -653,6 +654,7 @@ func (app *application) routes() http.Handler {
 		mux.HandleFunc("GET /assets/workspace-stream.js", serveAsset("workspace-stream.js", "text/javascript; charset=utf-8"))
 		mux.HandleFunc("GET /assets/whatsapp.js", serveAsset("whatsapp.js", "text/javascript; charset=utf-8"))
 		mux.HandleFunc("GET /assets/quality-feedback.js", serveAsset("quality-feedback.js", "text/javascript; charset=utf-8"))
+		mux.HandleFunc("GET /assets/dial.js", serveAsset("dial.js", "text/javascript; charset=utf-8"))
 	}
 	mux.HandleFunc("GET /assets/recording.js", serveAsset("recording.js", "text/javascript; charset=utf-8"))
 	if app.lifecycleEnabled {
@@ -901,6 +903,7 @@ func jsonMutation[T any](status int, run func(*http.Request, identity.Session, T
 }
 
 func (app *application) tenantRoutes(mux *http.ServeMux) {
+	app.dialRoutes(mux)
 	app.coreRoutes(mux, "")
 	if app.updatesEnabled {
 		app.updateRoutes(mux)
@@ -941,17 +944,17 @@ func (app *application) tenantRoutes(mux *http.ServeMux) {
 				return
 			}
 			requested := strings.SplitN(query.Get("agentIds"), ",", identity.AgentPageSize+1)
-			agents, err := app.identity.AgentsByID(r.Context(), s.TenantID, requested)
+			page, err := app.identity.AgentDirectory(r.Context(), s, app.lifecycleEnabled, requested)
 			if errors.Is(err, identity.ErrInvalid) {
 				write(w, http.StatusBadRequest, map[string]string{"error": "send 1 to 100 valid agent IDs"})
 			} else if err != nil {
 				writeError(w, err)
 			} else {
-				write(w, http.StatusOK, map[string][]identity.User{"agents": agents})
+				write(w, http.StatusOK, map[string]any{"agents": page.Agents, "lifecycleEnabled": page.LifecycleEnabled})
 			}
 			return
 		}
-		agents, err := app.identity.Agents(r.Context(), s.TenantID)
+		directory, err := app.identity.AgentDirectory(r.Context(), s, app.lifecycleEnabled, nil)
 		if err != nil {
 			writeError(w, err)
 			return
@@ -963,16 +966,20 @@ func (app *application) tenantRoutes(mux *http.ServeMux) {
 		}
 		write(w, http.StatusOK, struct {
 			routing.AdminSnapshot
-			Agents []identity.User `json:"agents"`
-		}{snapshot, agents})
+			identity.AgentDirectory
+		}{snapshot, directory})
 	}))
-	mux.HandleFunc("POST /api/admin/agents", app.authorized("admin", func(w http.ResponseWriter, r *http.Request, s identity.Session) {
+	mux.HandleFunc("POST /api/admin/agents", app.authorized("admin", func(w http.ResponseWriter, r *http.Request, _ identity.Session) {
 		var input identity.AccountInput
 		if !decode(w, r, &input) || !app.acquireHash(w) {
 			return
 		}
 		defer func() { <-app.hashSlots }()
-		agent, err := app.identity.CreateAgent(r.Context(), s.TenantID, input)
+		agent, err := app.identity.CreateAgentForAdmin(r.Context(), tokenFrom(r), input)
+		if identity.StationUnavailable(err) {
+			write(w, http.StatusConflict, map[string]string{"error": "Agent station unavailable. Refresh the directory and ask System Admin to check tenant status and station capacity."})
+			return
+		}
 		if err != nil {
 			writeError(w, err)
 			return

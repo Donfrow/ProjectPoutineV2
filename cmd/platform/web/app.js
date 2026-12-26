@@ -235,6 +235,7 @@ function welcome(moveFocus = false) {
   find("system-user-rows").replaceChildren();
   for (const id of ["operator-login", "provision", "system-create-user", "system-change-password"]) find(id).reset();
   session = null;
+  window.agentDial?.clear();
   agentLease = null;
   presenceLost = false;
   find("intake-receipts").replaceChildren();
@@ -288,6 +289,7 @@ function welcome(moveFocus = false) {
   renderAgentCallback();
   find("tenant-rows").replaceChildren();
   find("agent-rows").replaceChildren();
+  updateStationCapacity(null);
   find("queue-rows").replaceChildren();
   find("interaction-rows").replaceChildren();
   find("disposition-form").reset();
@@ -380,7 +382,10 @@ async function operation(action, control) {
   } finally {
     busy = false;
     if (control) control.disabled = false;
-    if (session?.role === "admin") updateIntakeControls();
+    if (session?.role === "admin") {
+      updateIntakeControls();
+      find("create-agent").querySelector("button[type=submit]").disabled = !stationCapacity.available;
+    }
     updateAgentControls();
     updateAgentChatControls();
     updateAgentSMSControls();
@@ -514,6 +519,49 @@ function updateIntakeControls() {
   form.querySelector("button[type=submit]").disabled = busy || Boolean(problem);
 }
 
+function agentStationCapacity(data) {
+  const used = data?.stationCount;
+  const limit = data?.stationLimit;
+  if (!Number.isSafeInteger(used) || !Number.isSafeInteger(limit) || used < 0 || limit < 0) {
+    return {available:false, message:"Refresh to check station capacity before creating an agent."};
+  }
+  const message = used + " of " + limit + " agent stations in use. ";
+  return {available: used < limit, message: message + (used < limit
+    ? "Creating an agent reserves a station. Phone registration is separate."
+    : "Ask System Admin to raise the limit or remove an unused agent account first.")};
+}
+
+let stationCapacity = agentStationCapacity(null);
+function updateStationCapacity(data) {
+  stationCapacity = agentStationCapacity(data);
+  find("station-usage").textContent = stationCapacity.message;
+  find("create-agent").querySelector("button[type=submit]").disabled = busy || !stationCapacity.available;
+}
+
+function agentRemoval(agent, enabled) {
+  if (!enabled) return "Active";
+  const action = document.createElement("button");
+  action.type = "button";
+  action.className = "secondary";
+  action.textContent = "Remove agent";
+  action.setAttribute("aria-label", "Remove agent " + agent.email);
+  action.disabled = !agent.removable;
+  if (action.disabled) {
+    const reason = document.createElement("span");
+    reason.append(action, " Finish assigned work and quality follow-ups, reconcile pending calls and ask the operator to drain any transfer route for this agent.");
+    return reason;
+  }
+  action.addEventListener("click", () => {
+    if (!window.confirm("Remove " + agent.email + "? This ends access and releases their station. History and the email reservation are retained.")) return;
+    void operation(async () => {
+      await request("/api/admin/workspaces/" + agent.id + "/remove", {workspace:"agent"});
+      await refreshAdmin();
+      notice("Agent removed and station released.");
+    }, action);
+  });
+  return action;
+}
+
 function renderAdmin(data) {
   find("intake-backlog").textContent = data?.waitingIntake > 0
     ? data.waitingIntake + " awaiting queue admission. Oldest receipt " + data.oldestIntakeId + ". Refresh to check progress."
@@ -523,7 +571,9 @@ function renderAdmin(data) {
   const interactions = data?.interactions ?? [];
   const queueNames = new Map(queues.map((queue) => [queue.id, queue.name]));
   const agentName = (agent) => agent.displayName || agent.email;
-  setRows("agent-rows", agents, (agent) => [agentName(agent), agent.email], "No agents have been created.");
+  updateStationCapacity(data);
+  setRows("agent-rows", agents, (agent) => [agentName(agent), agent.email, agent.stationId || "Unavailable",
+    agentRemoval(agent, data.lifecycleEnabled)], "No agents have been created.");
   setRows("queue-rows", queues, (queue) => [queue.name], "No queues have been created.");
   setRows("interaction-rows", interactions, (interaction) => {
     const state = document.createElement("span");
@@ -5424,6 +5474,7 @@ bindForm("provision", async (data, form) => {
 
 function bindAdminMutation(id, path, message) {
   bindForm(id, async (data, form) => {
+    if (id === "create-agent" && !stationCapacity.available) return;
     await request("/api/admin/" + path, data);
     form.reset();
     await refreshAdmin();
@@ -5431,7 +5482,7 @@ function bindAdminMutation(id, path, message) {
   });
 }
 
-bindAdminMutation("create-agent", "agents", "Agent created.");
+bindAdminMutation("create-agent", "agents", "Agent created and station reserved.");
 bindAdminMutation("create-queue", "queues", "Queue created.");
 bindAdminMutation("assign-agent", "members", "Agent assigned to the queue.");
 find("create-interaction").addEventListener("input", updateIntakeControls);

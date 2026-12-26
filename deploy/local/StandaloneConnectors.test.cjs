@@ -26,6 +26,8 @@ test("only the tenant pod changes and the existing TLS Service remains the only 
   const original=split(base);
   assert.equal(output.length,original.length);
   assert.equal(output[0],original[0]);
+  assert.match(output[1],/name: V2_LIFECYCLE_ENABLED, value: 'true'/);
+  assert.doesNotMatch(output[0],/V2_LIFECYCLE_ENABLED/);
   assert.deepEqual(output.slice(2),original.slice(2));
   assert.match(policy,/^  egress: \[\]$/m);
   assert.match(policy,/platform-tenant, projectpoutine\.version: v2, projectpoutine\.connectors: enabled/);

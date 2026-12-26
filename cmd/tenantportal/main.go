@@ -325,7 +325,7 @@ func (p portal) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if read && (path == "/" || path == "/assets/app.css" || path == "/assets/app.js" || path == "/assets/recording.js" ||
 		path == "/assets/campaigns.js" || path == "/assets/priority.js" || path == "/assets/rehearsals.js" ||
 		path == "/assets/core-tools.js" || path == "/assets/schedules.js" || path == "/assets/media-library.js" ||
-		path == "/assets/workspace-stream.js" || path == "/assets/whatsapp.js" || path == "/assets/quality-feedback.js") {
+		path == "/assets/workspace-stream.js" || path == "/assets/whatsapp.js" || path == "/assets/quality-feedback.js" || path == "/assets/dial.js") {
 		if r.URL.RawQuery != "" {
 			fail(w, 403)
 			return
@@ -348,7 +348,7 @@ func (p portal) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		hint := host[1]
 		if setupHost {
-			const setupTags = `<link rel="stylesheet" href="/assets/admin/shell.css"><link rel="stylesheet" href="/assets/admin/canvas.css"><link rel="stylesheet" href="/assets/admin/inspector.css"><link rel="stylesheet" href="/assets/admin/simulator.css"><link rel="stylesheet" href="/assets/admin/ivr.css"><link rel="stylesheet" href="/assets/admin/directory.css"><script defer src="/assets/admin/directory.js"></script><script defer src="/assets/admin/people.js"></script><script defer src="/assets/admin/routing.js"></script><script defer src="/assets/admin/shell.js"></script><script defer src="/assets/admin/canvas.js"></script><script defer src="/assets/admin/inspector.js"></script><script defer src="/assets/admin/simulator.js"></script><script defer src="/assets/admin/combined.js"></script><script defer src="/assets/admin/ivr.js"></script></body>`
+			const setupTags = `<link rel="stylesheet" href="/assets/admin/shell.css"><link rel="stylesheet" href="/assets/admin/canvas.css"><link rel="stylesheet" href="/assets/admin/inspector.css"><link rel="stylesheet" href="/assets/admin/simulator.css"><link rel="stylesheet" href="/assets/admin/ivr.css"><link rel="stylesheet" href="/assets/admin/directory.css"><script defer src="/assets/admin/directory.js"></script><script defer src="/assets/admin/people.js"></script><script defer src="/assets/admin/routing.js"></script><script defer src="/assets/admin/dialing.js"></script><script defer src="/assets/admin/shell.js"></script><script defer src="/assets/admin/canvas.js"></script><script defer src="/assets/admin/inspector.js"></script><script defer src="/assets/admin/simulator.js"></script><script defer src="/assets/admin/combined.js"></script><script defer src="/assets/admin/ivr.js"></script></body>`
 			html = bytes.Replace(html, []byte("</body>"), []byte(setupTags), 1)
 		}
 		if host[2] != "" {

@@ -3,6 +3,7 @@ package operations
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"regexp"
 	"strconv"
 	"strings"
@@ -13,7 +14,7 @@ import (
 	"projectpoutinev2/internal/wirejson"
 )
 
-// REP-2. OR groups of AND predicates, always subordinate to the signed
+// REP-2. A tree of all/any groups, always subordinate to the signed
 // tenant, civil-date window, optional cohort filters and cursor position.
 type recordCriterion struct {
 	Field string `json:"field"`
@@ -36,33 +37,106 @@ func (f RecordFilter) searchSQL() (string, []any, error) {
 	if f.Where == "" {
 		return "", nil, nil
 	}
-	var groups [][]recordCriterion
-	if len(f.Where) > 4096 || !utf8.ValidString(f.Where) || !wirejson.Decode([]byte(f.Where), &groups) || len(groups) < 1 || len(groups) > 4 {
+	if len(f.Where) > 4096 || !utf8.ValidString(f.Where) {
 		return "", nil, ErrInput
 	}
 	zone, err := time.LoadLocation(f.Zone)
 	if err != nil {
 		return "", nil, ErrInput
 	}
+	search := recordSearch{zone: zone, view: f.View}
+	raw := []byte(f.Where)
+	if !strings.HasPrefix(strings.TrimSpace(f.Where), "[") {
+		// Scan the entire tree for duplicate keys before decoding individual
+		// nodes. A map retains the distinction between absent and null keys.
+		var root recordNode
+		if !wirejson.Decode(raw, &root) {
+			return "", nil, ErrInput
+		}
+		sql := search.compile(root, 1)
+		if sql == "" {
+			return "", nil, ErrInput
+		}
+		return " WHERE " + sql, search.args, nil
+	}
+
+	// Legacy arrays are strictly OR-of-AND. Never reinterpret a malformed
+	// array as a tree or drop a clause that might narrow the result.
+	var groups [][]recordCriterion
+	if !wirejson.Decode(raw, &groups) || len(groups) < 1 || len(groups) > 4 {
+		return "", nil, ErrInput
+	}
 	var alternatives []string
-	var args []any
 	for _, group := range groups {
-		if len(group) == 0 || len(group)+len(args) > 12 {
+		if len(group) == 0 {
 			return "", nil, ErrInput
 		}
 		var clauses []string
 		for _, item := range group {
-			// The existing seek query already binds $1 through $11.
-			test, arg, ok := item.condition(zone, "$"+strconv.Itoa(12+len(args)), f.View)
-			if !ok {
+			test := search.leaf(item)
+			if test == "" {
 				return "", nil, ErrInput
 			}
-			args = append(args, arg)
 			clauses = append(clauses, test)
 		}
 		alternatives = append(alternatives, "("+strings.Join(clauses, " AND ")+")")
 	}
-	return " WHERE (" + strings.Join(alternatives, " OR ") + ")", args, nil
+	return " WHERE (" + strings.Join(alternatives, " OR ") + ")", search.args, nil
+}
+
+type recordNode map[string]json.RawMessage
+
+type recordSearch struct {
+	zone   *time.Location
+	view   string
+	groups int
+	args   []any
+}
+
+func (s *recordSearch) leaf(item recordCriterion) string {
+	if len(s.args) >= 12 {
+		return ""
+	}
+	// The existing seek query already binds $1 through $11.
+	test, arg, ok := item.condition(s.zone, "$"+strconv.Itoa(12+len(s.args)), s.view)
+	if !ok {
+		return ""
+	}
+	s.args = append(s.args, arg)
+	return test
+}
+
+func (s *recordSearch) compile(node recordNode, depth int) string {
+	if depth > 1 && len(node) == 3 {
+		var item recordCriterion
+		if json.Unmarshal(node["field"], &item.Field) != nil ||
+			json.Unmarshal(node["op"], &item.Op) != nil ||
+			json.Unmarshal(node["value"], &item.Value) != nil {
+			return ""
+		}
+		return s.leaf(item)
+	}
+	if len(node) != 1 || depth > 4 || s.groups >= 8 {
+		return ""
+	}
+	s.groups++
+	raw, join := node["all"], " AND "
+	if raw == nil {
+		raw, join = node["any"], " OR "
+	}
+	var children []recordNode
+	if json.Unmarshal(raw, &children) != nil || len(children) == 0 {
+		return ""
+	}
+	var clauses []string
+	for _, child := range children {
+		clause := s.compile(child, depth+1)
+		if clause == "" {
+			return ""
+		}
+		clauses = append(clauses, clause)
+	}
+	return "(" + strings.Join(clauses, join) + ")"
 }
 
 func (c recordCriterion) condition(zone *time.Location, bind, view string) (string, any, bool) {

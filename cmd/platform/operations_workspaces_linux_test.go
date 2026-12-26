@@ -204,6 +204,13 @@ func testOperationsWorkspaces(t *testing.T, f coreFixture, tenant, password stri
 		coreCheck(t, err)
 		return "&where=" + url.QueryEscape(string(body))
 	}
+	for _, invalid := range []string{
+		`{"all":[{"field":"channel","op":"=","value":"voice"},{"any":[]}]}`,
+		`{"all":[{"field":"channel","op":"=","value":"voice"}],"any":null}`,
+		`{"any":[{"field":"channel","op":"=","value":"voice"},{"all":[{"field":"tenantId","op":"=","value":"other"}]}]}`,
+	} {
+		call(analyst, records+"visits"+where("%s", invalid), "", 422, nil)
+	}
 	// The only match comes *after* the first 200 tied queue entries.
 	var late operations.RecordPage
 	var tail string
@@ -216,9 +223,11 @@ func testOperationsWorkspaces(t *testing.T, f coreFixture, tenant, password stri
 		var one, two operations.RecordPage
 		path := records + view
 		if view == "visits" {
-			path += "&queueId=" + other
+			path += "&queueId=" + other + where(`{"any":[{"field":"channel","op":"=","value":"voice"},
+			 {"all":[{"field":"date","op":"<=","value":"2026-11-01T01:31:00-04:00"},{"field":"queueId","op":"=","value":"%s"}]}]}`, other)
+		} else {
+			path += where(`[[{"field":"date","op":"<=","value":"2026-11-01T01:31:00-04:00"}]]`)
 		}
-		path += where(`[[{"field":"date","op":"<=","value":"2026-11-01T01:31:00-04:00"}]]`)
 		call(analyst, path, "", 200, &one)
 		cursor := "&cursor=" + url.QueryEscape(one.NextCursor)
 		call(analyst, path+cursor, "", 200, &two)
@@ -310,6 +319,31 @@ func testOperationsWorkspaces(t *testing.T, f coreFixture, tenant, password stri
 		call(analyst, records+"pickups"+where(`[[{"field":"agentId","op":"=","value":"%s"},{"field":"date","op":"=","value":"2026-11-01T05:30:20Z"}]]`, agent.ID), "", 200, &byPickup)
 		check(len(byPickup.Rows) == 1 && byPickup.Rows[0].TaskID == id(1) && byPickup.Rows[0].At.Equal(base.Add(20*time.Second)), "pickup drilldown")
 		t.Logf("O2 round %d passed grouped interaction, historical ID, duration, queue, receipt and agent filters", round+1)
+		// REP-2. The same four leaves with different parentheses. Visits 3
+		// and 5 are voice at the cutoff, 4 is voice in another queue, and
+		// only 7 is later, in Support and assigned to Avery.
+		const dateClause = `{"field":"date","op":">","value":"2026-11-01T01:30:00-04:00"}`
+		const queueClause = `{"field":"queueId","op":"=","value":"%s"}`
+		const agentClause = `{"field":"agentId","op":"=","value":"%s"}`
+		const voiceClause = `{"field":"channel","op":"=","value":"voice"}`
+		wide := where(`{"any":[{"all":[`+dateClause+","+queueClause+","+agentClause+`]},`+voiceClause+`]}`, team, agent.ID)
+		narrow := where(`{"all":[`+dateClause+","+queueClause+`,{"any":[`+agentClause+","+voiceClause+`]}]}`, team, agent.ID)
+		assertVisits := func(cookie, path string, expect ...int) {
+			t.Helper()
+			var page operations.RecordPage
+			call(cookie, path, "", 200, &page)
+			check(len(page.Rows) == len(expect) && page.NextCursor == "", "nested group count")
+			for i, n := range expect {
+				check(page.Rows[i].TaskID == id(n), "nested group member")
+			}
+		}
+		assertVisits(analyst, records+"visits"+wide, 7, 4, 5, 3)
+		assertVisits(analyst, records+"visits"+narrow, 7)
+		assertVisits(analyst, records+"visits&queueId="+team+wide, 7, 5, 3)
+		assertVisits(analyst, "reporting/records?from=2026-11-02&to=2026-11-03&zone=America%2FToronto&view=visits"+wide)
+		assertVisits(foreign, records+"visits"+wide)
+		call(supervisor, records+"visits"+wide, "", 403, nil)
+		t.Logf("O3 round %d passed nested AND/OR grouping, paging, queue, period, role and tenant boundaries", round+1)
 		var lost []operations.Abandonment
 		read("abandonment", &lost)
 		check(len(lost) == 1 && lost[0].Abandoned == 2 && lost[0].LossWait.Measured == 1 && *lost[0].LossWait.AverageSeconds == 10 &&

@@ -59,13 +59,17 @@ func TestTenantInboundPostgres(t *testing.T) {
 			if scenario == "workflow" {
 				r.Zone = "UTC"
 			}
+			// Simulate an inconsistent legacy restore. Normal edits are now
+			// blocked once a route pins the number (TestStationControlHTTP).
+			// Admission must still refuse the stale revision independently.
+			if scenario == "DID changed" {
+				f.exec("UPDATE v2_identity.console_telecom SET revision=2 WHERE id=$1", did)
+			}
 			raw, _ := json.Marshal(map[string]any{"Routing": r})
 			f.exec("INSERT INTO v2_tenantadmin.setup(tenant_id,owner_id,revision,config) VALUES($1,$2,1,$3)", f.b.tenant, f.agent, raw)
 			switch scenario {
 			case "stale":
 				f.exec("UPDATE v2_tenantadmin.setup SET revision=2 WHERE tenant_id=$1", f.b.tenant)
-			case "DID changed":
-				f.exec("UPDATE v2_identity.console_telecom SET revision=2 WHERE id=$1", did)
 			case "skills":
 				f.exec(`UPDATE v2_tenantadmin.setup SET config=config||jsonb_build_object('People',jsonb_build_object('Skills',jsonb_build_array(jsonb_build_object('Queues',jsonb_build_array($2::text))))) WHERE tenant_id=$1`, f.b.tenant, f.b.queue)
 			case "callback":

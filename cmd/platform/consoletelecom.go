@@ -15,11 +15,13 @@ import (
 )
 
 type telecomItem struct {
-	ID       string            `json:"id"`
-	Kind     string            `json:"kind"`
-	Name     string            `json:"name"`
-	Settings map[string]string `json:"settings"`
-	Revision string            `json:"revision"`
+	ID              string            `json:"id"`
+	Kind            string            `json:"kind"`
+	Name            string            `json:"name"`
+	Settings        map[string]string `json:"settings"`
+	Revision        string            `json:"revision"`
+	RouteBlocked    bool              `json:"routeBlocked,omitempty"`
+	RouteUnverified bool              `json:"routeUnverified,omitempty"`
 }
 
 var telecomFields = map[string]string{
@@ -156,7 +158,11 @@ func telecomLinks(all map[string]telecomItem) string {
 }
 
 func telecomSnapshot(ctx context.Context, tx *sql.Tx, tenant string) ([]telecomItem, error) {
-	rows, err := tx.QueryContext(ctx, "SELECT id,kind,name,settings,revision::text FROM v2_identity.console_telecom WHERE tenant_id=$1 ORDER BY kind,lower(name)", tenant)
+	rows, err := tx.QueryContext(ctx, `WITH refs AS MATERIALIZED (SELECT v2_identity.console_route_pins($1) AS pins)
+ SELECT id,kind,name,settings,revision::text,
+   kind IN ('did','smsnumber','extension') AND (pins IS NULL OR pins ? id::text),
+   kind IN ('did','smsnumber','extension') AND pins IS NULL
+ FROM v2_identity.console_telecom CROSS JOIN refs WHERE tenant_id=$1 ORDER BY kind,lower(name)`, tenant)
 	if err != nil {
 		return nil, err
 	}
@@ -165,7 +171,7 @@ func telecomSnapshot(ctx context.Context, tx *sql.Tx, tenant string) ([]telecomI
 	for rows.Next() {
 		var item telecomItem
 		var raw []byte
-		if err = rows.Scan(&item.ID, &item.Kind, &item.Name, &raw, &item.Revision); err != nil {
+		if err = rows.Scan(&item.ID, &item.Kind, &item.Name, &raw, &item.Revision, &item.RouteBlocked, &item.RouteUnverified); err != nil {
 			return nil, err
 		}
 		if err = json.Unmarshal(raw, &item.Settings); err != nil {
@@ -224,6 +230,8 @@ func (app *application) telecomInventory(w http.ResponseWriter, r *http.Request)
 	write(w, 200, map[string]any{"items": items})
 }
 
+const inboundRouteConflict = "Reassign or remove the inbound route using this record in Tenant Admin, then refresh."
+
 func (app *application) telecomConfig(w http.ResponseWriter, r *http.Request) {
 	tenant := r.PathValue("tenant")
 	action := strings.TrimPrefix(r.URL.Path, "/api/console/telecom/"+tenant+"/")
@@ -247,7 +255,7 @@ func (app *application) telecomConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	if _, err = tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1::text,963634))", tenant); err != nil {
+	if _, err = tx.ExecContext(ctx, "SELECT set_config('app.current_tenant',$1,true),pg_advisory_xact_lock(hashtextextended($1::text,963634))", tenant); err != nil {
 		writeError(w, err)
 		return
 	}
@@ -298,6 +306,16 @@ func (app *application) telecomConfig(w http.ResponseWriter, r *http.Request) {
 	create := item.ID == "" && item.Revision == "" && action == "save"
 	if !create && (!found || existing.Revision != item.Revision || existing.Kind != item.Kind) {
 		reject(409, "The record changed or disappeared. Refresh and try again.")
+		return
+	}
+	// Use the locked snapshot, never the client's copy of the route flags.
+	// Each save increments the revision, including a name-only change.
+	if existing.RouteUnverified {
+		reject(409, "Cannot verify inbound routes. Check Tenant Admin routing and refresh before changing this record.")
+		return
+	}
+	if existing.RouteBlocked {
+		reject(409, inboundRouteConflict)
 		return
 	}
 	if legacyDID(existing) {
@@ -371,6 +389,10 @@ func (app *application) telecomConfig(w http.ResponseWriter, r *http.Request) {
 		err = tx.QueryRowContext(ctx, "UPDATE v2_identity.console_telecom SET name=$4,settings=$5,revision=revision+1 WHERE tenant_id=$1 AND id=$2 AND revision=$3::text::bigint RETURNING revision::text", tenant, item.ID, item.Revision, item.Name, string(raw)).Scan(&item.Revision)
 	}
 	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23503" && pgErr.ConstraintName == "console_telecom_inbound_route" {
+		reject(409, inboundRouteConflict)
+		return
+	}
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
 		reject(409, "That name, number, domain, extension or trunk caller ID is already in use.")
 		return

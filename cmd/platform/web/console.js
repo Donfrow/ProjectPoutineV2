@@ -8,6 +8,7 @@
  tenants:["Tenants","Overview","Select a tenant to review its settings and lifecycle."],
  create:["Create tenant","","Set up the tenant and its first administrator."],
  telephony:["Telephony","Configuration",""],messaging:["Messaging","Configuration",""],
+ stations:["Stations","Configuration","Review station assignments, switch registration and browser phone control."],
  calls:["Active calls","Operations","Current routed voice interactions, excluding completed calls."],
  events:["Event stream","Operations","Latest 200 routing events. Refreshes every 10 seconds."],
  failures:["Failed messages","Operations","Quarantined history messages. Payloads are withheld."],
@@ -97,14 +98,14 @@
   if(scope){
    const clear=button("Clear pin",()=>switchTenant(null));clear.id="clear-pin";clear.prepend(icon("close"));box.append(clear);
   }
-  $("context-label").textContent=["telephony","messaging"].includes(page)?"System Admin / Telephony":
+  $("context-label").textContent=["telephony","messaging","stations"].includes(page)?"System Admin / Telephony":
     scope&&["audit","calls","events"].includes(page)?scope.name+" / "+scope.slug:"System Admin";
  }
  async function switchTenant(t){
   monitorHealth();
   $("tenant-picker").close();
   pin(t);
-  const target=["telephony","messaging","audit","calls","events","tenants"].includes(page)?page:"telephony";
+  const target=["telephony","messaging","stations","audit","calls","events","tenants"].includes(page)?page:"telephony";
   await open(target,t?.id,category);
  }
  async function choose(){
@@ -155,6 +156,7 @@
   link(n,"tenants","Tenants","tenants");
   group("phone","Telephony",list=>{
    link(list,"telephony","Overview");
+   if(can("telephony"))link(list,"stations","Stations");
    for(const [key,label] of Object.entries(labels))if(!key.startsWith("sms"))link(list,"telephony",label,null,key);
    link(list,"messaging","Messaging");
    for(const key of ["smsprovider","smsnumber"])link(list,"messaging",labels[key],null,key);
@@ -258,15 +260,16 @@
     if(!scope)sessionStorage.removeItem(cacheKey);
    }
   }
-  if(["telephony","messaging"].includes(key))expanded.add("phone");
+  if(["telephony","messaging","stations"].includes(key))expanded.add("phone");
   if(["calls","events","audit","failures"].includes(key))expanded.add("operations");
   $("welcome").hidden=true;$("system").hidden=false;$("signout").hidden=false;
   $("account-label").textContent=account.username+" · "+roles[account.role];
   $("title").textContent=pages[key][0];$("subtitle").textContent=account.mustChange?"Replace your temporary password to continue.":pages[key][2];
-  $("system-refresh").parentElement.hidden=["messaging","telephony"].includes(key);
+  $("system-refresh").parentElement.hidden=["messaging","telephony","stations"].includes(key);
   $("system-refresh").hidden=["password","create"].includes(key);
   root.replaceChildren();nav();$("main").focus();
   const content=el("div",null,"stack");
+  if(key==="stations"){root.append(content);return renderStations(content,ui,scope)}
   if(key==="tenants"||key==="telephony"||key==="messaging"){
    root.append(content);
    if(key==="tenants")return renderTenants(content,ui,id);

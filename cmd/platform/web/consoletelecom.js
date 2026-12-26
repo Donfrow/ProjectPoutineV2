@@ -116,12 +116,14 @@ async function renderTelecom(root, ui, page, tenantID, kind) {
   let writable = false;
   const work = el("div", wrap);
   const sync = el("div", wrap);
-  async function reload() {
-    const data = await ui.api(path);
+  function applySnapshot(data) {
     byID.clear();
     for (const item of data.items) byID.set(item.id, item);
     writable = data.active && ui.can("telephony");
     draw();
+  }
+  async function reload() {
+    applySnapshot(await ui.api(path));
     sync.replaceChildren();
     if (voice && typeof window.consoleSwitchPanel === "function") await window.consoleSwitchPanel(sync, tenant.id, ui);
   }
@@ -162,7 +164,20 @@ async function renderTelecom(root, ui, page, tenantID, kind) {
           el("div",details,"SIP domain: "+(byID.get(trunk?.settings.domain)?.settings.domain||"Unavailable"));
           el("div",details,legacy?"Legacy extension override · Review required":"Tenant routing · No extension override");
         }
-        if (writable&&!legacy) button(tr.insertCell(), "Edit", () => edit(item, true)).setAttribute("aria-label", "Edit " + item.name);
+        if (item.routeBlocked) {
+          const reason = item.routeUnverified
+            ? "Cannot verify inbound routes. Check Tenant Admin routing and refresh before editing or deleting."
+            : "To edit or delete this record, reassign or remove its inbound route in Tenant Admin, then refresh.";
+          el("div", details, reason, "hint").id = "route-block-" + item.id;
+        }
+        if (writable&&!legacy) {
+          const editButton = button(tr.insertCell(), "Edit", () => edit(item, true));
+          editButton.setAttribute("aria-label", "Edit " + item.name);
+          if (item.routeBlocked) {
+            editButton.disabled = true;
+            editButton.setAttribute("aria-describedby", "route-block-" + item.id);
+          }
+        }
       }
     } else el("p", panel, "No records for this tenant yet.", "empty");
     if (kind === "plan" && list.length && tenant.active) {
@@ -190,6 +205,7 @@ async function renderTelecom(root, ui, page, tenantID, kind) {
     if (writable) edit();
 
     function edit(item, focus) {
+      if (item?.routeBlocked) return;
       side.replaceChildren();
       const form = el("form", side, undefined, "panel form-stack");
       const title = types[kind][0];
@@ -289,25 +305,33 @@ async function renderTelecom(root, ui, page, tenantID, kind) {
       const submit = el("button", form, item ? "Save changes" : "Create " + title);
       submit.type = "submit";
       submit.disabled = missing;
+      async function change(action, data) {
+        if (item && byID.get(item.id) !== item) return;
+        try {
+          await ui.api(path + "/" + action, data);
+        } catch (error) {
+          // A tenant administrator may have pinned the record while the
+          // editor was open. Remove stale controls on a new dependency.
+          if (item && error.status === 409 && ["did","smsnumber","extension"].includes(kind)) {
+            const current = await ui.api(path);
+            if (current.items.some(row => row.id === item.id && row.routeBlocked)) applySnapshot(current);
+          }
+          throw error;
+        }
+        await reload();
+        ui.notice(title + (action === "delete" ? " deleted." : " saved for " + tenant.name + "."));
+      }
       form.onsubmit = e => {
         e.preventDefault();
         const settings = Object.fromEntries(keys(kind).map(key => [key, inputs[key].value]));
         const data = {...item, kind, name:inputs.name.value, settings};
-        ui.run(async () => {
-          await ui.api(path + "/save", data);
-          await reload();
-          ui.notice(title + " saved for " + tenant.name + ".");
-        });
+        ui.run(() => change("save", data));
       };
       if (item) {
         button(form, "Cancel", () => edit());
         button(form, "Delete", () => {
           if (!window.confirm("Delete " + item.name + " from " + tenant.name + "?")) return;
-          ui.run(async () => {
-            await ui.api(path + "/delete", {id:item.id, kind:item.kind, revision:item.revision});
-            await reload();
-            ui.notice(title + " deleted.");
-          });
+          ui.run(() => change("delete", {id:item.id, kind:item.kind, revision:item.revision}));
         });
       }
     }

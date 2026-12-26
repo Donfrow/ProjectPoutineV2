@@ -54,6 +54,18 @@ body {background:#f5f7fb}
 #workspace td {overflow-wrap:anywhere}
 #workspace td button {min-height:2.1rem;padding:.4rem .65rem;text-align:left}
 #workspace td select {min-width:10rem}
+.station-search{display:flex;gap:.75rem;align-items:flex-end;flex-wrap:wrap}
+.station-search label{display:grid;gap:.35rem;min-width:min(100%,10rem)}
+.station-search label:first-child{flex:1 1 18rem}
+.station-search input,.station-search select{min-width:0}
+.station-roster{min-width:48rem}
+.station-roster td{vertical-align:top}
+.station-roster td>*{display:block;margin-block:.35rem}
+.station-roster td:first-child{min-width:11rem}
+.station-roster td:last-child{min-width:13rem}
+.station-roster [data-state=registered]{color:#105d50}
+.station-roster [data-state=unknown]{color:#7e4d07}
+.station-roster code{font-size:.8rem}
 #workspace a {color:#2945ae;font-weight:600}
 #workspace .actions {flex-wrap:wrap}
 #workspace .form-stack button[type=submit] {justify-self:start}

@@ -47,7 +47,7 @@ func consoleAudit(ctx context.Context, tx *sql.Tx, actor, action, tenantID, targ
 
 func (app *application) consoleRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /{$}", serveAsset("console.html", "text/html; charset=utf-8"))
-	for _, name := range []string{"console", "consoletenants", "consolehealth", "consoletelecom", "consoleswitch", "consoleusers"} {
+	for _, name := range []string{"console", "consoletenants", "consolehealth", "consoletelecom", "consoleswitch", "consoleusers", "consolestations"} {
 		mux.HandleFunc("GET /assets/"+name+".js", serveAsset(name+".js", "text/javascript; charset=utf-8"))
 	}
 	mux.HandleFunc("GET /assets/console.css", serveAsset("console.css", "text/css; charset=utf-8"))
@@ -56,6 +56,8 @@ func (app *application) consoleRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/console/summary", app.consoleSummary)
 	app.consoleTenantRoutes(mux)
 	mux.HandleFunc("POST /api/console/tenants/{id}/health", app.consoleHealth)
+	mux.HandleFunc("GET /api/console/tenants/{tenant}/stations", app.consoleStations)
+	mux.HandleFunc("POST /api/console/tenants/{tenant}/stations/{station}/release", app.consoleStations)
 	app.consoleTelecomRoutes(mux)
 	app.consoleSwitchRoutes(mux)
 }

@@ -270,7 +270,7 @@ SET LOCAL ROLE v2_schema_owner;
     $smsMigration = Get-Content -LiteralPath (Join-Path $root 'internal/sms/schema.sql') -Encoding utf8 -Raw
     $voiceMigration = Get-Content -LiteralPath (Join-Path $root 'internal/voice/schema.sql') -Encoding utf8 -Raw
     # PHN-1 and OPC-6 depend on both the interaction and identity catalogues.
-    foreach ($stationSchema in 'phone') {
+    foreach ($stationSchema in 'phone','console_stations') {
         $voiceMigration += "`n" + (Get-Content -LiteralPath (Join-Path $root "internal/identity/$stationSchema.sql") -Encoding utf8 -Raw)
     }
     $positionMigration = Get-Content -LiteralPath (Join-Path $root 'internal/voice/callback_position.sql') -Encoding utf8 -Raw

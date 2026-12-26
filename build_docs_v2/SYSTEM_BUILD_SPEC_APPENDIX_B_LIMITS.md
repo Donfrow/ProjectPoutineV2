@@ -5,6 +5,12 @@ Extends spec §12.5. Every tenant-facing size or capacity limit is a registered 
 "Zero" has a per-limit meaning given in the *Meaning* column (for count limits: nothing new may be created; for retention/history: nothing stored or found).
 
 
+**Telephony**
+
+| Key | Limit | Unit | Default | Min | Ceiling | Meaning |
+|---|---|---|---:|---:|---:|---|
+| `capacity.station` | Agent stations | count | 10000 | 0 | 100000 | One logical station per active agent. Zero prevents new activations. The limit cannot drop below current usage. A larger existing directory up to the ceiling retains exactly its occupied seats during upgrade. Operator SIP extensions are counted separately. |
+
 **Custom API**
 
 | Key | Limit | Unit | Default | Min | Ceiling | Meaning |

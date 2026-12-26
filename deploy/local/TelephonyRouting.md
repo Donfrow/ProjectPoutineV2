@@ -95,3 +95,80 @@ before enabling changes. Refresh if access cannot be verified.
 
 See [acceptance evidence](../../build_docs_v2/evidence/core-services-2026-12-25/telephony.md)
 for the exact scope and remaining release checks.
+
+## Station lifecycle and dial permission
+
+Use **System Admin → Tenants → Limits → Agent stations** to set the
+maximum number of active agent accounts. The default is 10,000 and the
+ceiling is 100,000. Zero prevents creation and reactivation. A limit
+below the current count is refused, including a reset to a lower default.
+An existing larger directory within the ceiling keeps its occupied seats.
+The operator's extension and switch dial plan limits are separate.
+
+1. Open **Admin → Team → People** or **Team → Agents**. Creating an
+   agent reserves one logical station. Other workspace roles consume none.
+   The station ID is independent of the extension, browser tab and SIP
+   registration. The People view can look up agents beyond the first page.
+2. The settings owner opens **Routing → Dial plans**. Save a named
+   list of one to 100 unique patterns. A literal digit matches itself,
+   `X` matches one digit and an initial `+` is literal. The entire entry
+   must match. The maximum length is 32 including the optional plus.
+   Assign a plan directly or to existing permission groups. Set agent
+   membership there without granting administrative permissions.
+3. Check a saved policy in that editor or use **Check dialing permission**
+   in Agent. For example, `2XXX` accepts `2010` and denies `20101` and
+   `+12010`. No plan denies every number. Removing a group clears its
+   grants and agent roster while preserving direct grants. Save a plan
+   without assignments before deleting or renaming it.
+4. To retire an agent, the settings owner selects **Remove agent**.
+   Resolve outstanding work, open quality follow-ups and uncertain calls.
+   Have the operator replace or disable and drain any immutable transfer
+   route naming this agent. Retirement ends access, releases the station
+   and optional extension assignment, and removes the agent from queues,
+   skills and dial grants. Account history and the email reservation stay
+   intact. An unstaffed skill keeps its queue requirements.
+
+### Deployment and recovery
+
+For a compatible fresh site, [Start-Platform.ps1](Start-Platform.ps1)
+loads [Identity](../../internal/identity/schema.sql), the operator schemas,
+Routing and [lifecycle](../../internal/identity/lifecycle.sql) in order.
+The tenant manifest requires lifecycle access. Install the matching
+Tenant Admin, portal and Platform applications together. The existing
+[setup initializer](Initialize-TenantAdmin.ps1) applies
+[tenant-admin.sql](tenant-admin.sql), [tenant-dial-cleanup.sql](tenant-dial-cleanup.sql)
+and [tenant-profile.sql](tenant-profile.sql). Apply these before enabling
+setup or accepting workspace changes. Inbound sites also require
+[tenant-inbound.sql](tenant-inbound.sql). Without these decision inputs
+dial checks refuse access. Never apply a base installation over a
+commissioned callback deployment.
+
+For an upgrade, stop writers, save the prior versions and a consistent
+database backup, review the site-specific migration and rehearse it on
+a restored copy. Check station count against active agents, compare IDs
+before and after reapplication, test a denied direct request and revoke
+a group grant. Keep old setup writers offline because they can discard
+unrecognized fields. On failure keep signaling disabled, roll back the
+transaction or restore matching schema and applications together. Fence
+old offers before retiring users, clear stale sessions, replay retirement
+records and reconcile uncertain calls against trusted switch evidence.
+Never clear pending intents to force another call.
+
+### Switch release gates
+
+Agent and Admin checks do not initiate calls. The gateway checks the
+caller's own session, station, entitlement, plan and exact digits before
+building any manual destination. It denies unverified country choices,
+routes and transfer legs. This build has no commissioned manual adapter.
+Its synthetic adapter is compiled only for the disposable suite.
+Outbound policy cannot be enforced by a browser alone. An eventual
+registration context must reject direct dialed destinations and REFER.
+Do not point a registering phone at the local loopback test profile.
+
+Follow [station recovery](FreeSwitch.md#december-25-launcher-recovery)
+and the [voice requirements inventory](../../build_docs_v2/evidence/core-services-2026-12-25/stations.md#voice-coverage).
+Require a current directory, short-lived credentials, a single current
+phone lease and a verified server-only switch path before enabling
+manual delivery. Confirm both media directions, denial of direct SIP
+requests, setup-leg identity, revocation, takeover and recovery on the
+actual instance. Keep paid registrations disabled.

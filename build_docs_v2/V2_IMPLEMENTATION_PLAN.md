@@ -1,5 +1,25 @@
 # ProjectPoutine V2 implementation plan
 
+## C13 and C14 agent stations and dial policy
+
+**C13, station lifecycle and capacity** (OPC-6, REF-1, INV-3). System Admin
+can set the tenant's station limit. Admin creates an agent and sees a
+distinct logical station ID. The settings owner can retire an eligible
+agent, releasing that seat, ending access and clearing optional assignments
+while retaining history. Active work, review obligations, pending calls and
+immutable transfer routes must be resolved first.
+
+**C14, effective dial permission** (DPL-1 through DPL-3). The settings
+owner can publish named plans to agents and permission groups. Admin
+can check an active agent's entered digits. Agents can check their own.
+The manual call boundary repeats authorization and rejects any unverified
+route or transfer. The isolated adapter verifies command construction and
+replay. DPL-4 live setup, transfer and reconciliation remain open.
+
+Both outcomes passed in the [isolated deployment](evidence/core-services-2026-12-25/stations.md).
+The same deployment extended C11 and C12 coverage through voicemail return,
+wrap-up and review. [Operator procedure and remaining voice requirements](../deploy/local/TelephonyRouting.md#station-lifecycle-and-dial-permission).
+
 ## C11 and C12 telephony contracts
 
 **C11, combined local IVR and routing recovery** (WF-1/2/4, ACD-14, CB-1,

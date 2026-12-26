@@ -1,5 +1,15 @@
 # ProjectPoutine V2 handoff
 
+**December 25, C13 and C14.** [Agent stations and dial permissions](evidence/core-services-2026-12-25/stations.md)
+passed locally. The signed-in tests include station creation, quota races,
+owner retirement, direct and inherited dial permissions, revocation and
+voicemail return through Quality review. These are logical stations.
+No installed switch, gateway or tenant was changed. Keep manual dialing
+and unmanaged transfers disabled until the [station and switch gates](../deploy/local/TelephonyRouting.md#station-lifecycle-and-dial-permission)
+pass. Review the [decision](CORE_SERVICE_WORK.md#c13-and-c14-station-and-dialing-decisions)
+and [contracts](V2_IMPLEMENTATION_PLAN.md#c13-and-c14-agent-stations-and-dial-policy)
+before any upgrade.
+
 **December 25, C11 and C12.** Two [telephony milestones](evidence/core-services-2026-12-25/telephony.md)
 passed in disposable Linux Docker. Admin can publish a combined queue,
 callback and voicemail IVR for one disposable tenant. Agent and Quality

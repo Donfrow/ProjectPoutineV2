@@ -1,5 +1,31 @@
 # Core service implementation and verification
 
+## C13 and C14 station and dialing decisions
+
+December 25, 2026. Independent review approved **T2 v1, iteration 1, at
+86/100** for isolated use. Security earned 22/25 for fresh session checks
+and refusal without a trusted switch route. Scalability earned 16/20 for
+bounded patterns and serialized tenant writes, with contention unmeasured.
+Architecture earned 23/25 for one station owner, atomic cleanup and
+independent policy revisions. Experience earned 13/15 for usage, remedies
+and accessible checks. Functionality earned 12/15 for logical provisioning
+and dial policy with synthetic dispatch. SIP delivery remains unqualified.
+
+Identity owns logical stations and effective permission. Tenant Admin
+edits policy. The voice gateway asks Identity under the caller's session
+for each operation. Reuse keeps changes and their authorizations consistent
+without another deployable service. It also means a slow handoff can hold
+the tenant lock, so the private submission has a 250 ms deadline and an
+ambiguous attempt stays blocked. Do not enable a remote adapter that
+cannot respect this deadline and fence the station generation.
+
+The independent challenge covered prefix substitution, permission
+resurrection, duplicate dispatch, last-seat contention and stale ownership.
+Lead review added transfer-route, skill and extension dependency checks
+and owner-only retirement. QA added selected-agent lookup past the first
+page and session revocation during creation. See the [contracts](V2_IMPLEMENTATION_PLAN.md#c13-and-c14-agent-stations-and-dial-policy)
+and [verification and open work](evidence/core-services-2026-12-25/stations.md).
+
 ## C11 and C12 telephony
 
 T1 v1, iteration 1, December 25, 2026. Independent design review approved

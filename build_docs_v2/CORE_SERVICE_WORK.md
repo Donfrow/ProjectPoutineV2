@@ -1,5 +1,27 @@
 # Core service implementation and verification
 
+## O2 search, account IDs and tenant settings
+
+December 26, 2026. Independent review approved O2 v1, iteration 1 at
+**84/100**. [Implementation and acceptance](evidence/core-services-2026-12-26/search-settings.md)
+records the installed local deployment separately from this decision.
+
+| Dimension | Score | Decision basis |
+|---|---:|---|
+| Security | 22/25 | Tenant and date predicates enclose every group. Owner-only changes and permanent alias reservations protect identity. Restricted SQL functions need policy checks. |
+| Scalability | 15/20 | Search windows and cursors bound responses. An uncommon match may still require many stage lookups. Measure query and lock costs at site volume. |
+| Architecture | 21/25 | UUIDs preserve account continuity and setup retains its revision fence. The installed callback extensions require a separate migration. |
+| Experience | 13/15 | Named selectors, visible groups, summary links and setting sources give context. Daylight changes and former logins need explicit labels. |
+| Functionality | 13/15 | The proposal covers 21 workflows. Applying all configured settings during live interactions requires more work. |
+
+The project manager assigned Reporting, Identity and Tenant Admin to
+separate implementers. Integration owns the workflow contract and the
+guarded rollout. The independent challenge identified ambiguity during
+renames, paging before filtering and unsafe variable edits. Lead review
+added account pinning to setup, session checks around slow reads,
+missing-policy refusals and draft-specific preview inputs. Keep load,
+recovery and production exposure open.
+
 ## O1 reporting and work history
 
 December 26, 2026. The independent decision approved O1 v1, iteration 1

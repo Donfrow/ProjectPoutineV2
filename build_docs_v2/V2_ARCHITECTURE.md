@@ -105,6 +105,16 @@ The [gateway](../cmd/platform/core_gateway.go) and [runtime](../cmd/platform/cor
 
 ## Interaction and configuration flows
 
+The [O2 workspace contracts](V2_IMPLEMENTATION_PLAN.md#o2-interaction-search-and-tenant-settings)
+add no background service. Reporting filters the signed tenant's events
+and resolves current labels through scoped database functions. Identity
+keeps an alias reservation with the staff UUID after a rename.
+Tenant Admin and Workflow serialize declaration checks on the tenant
+advisory lock. Workflow sees only declaration names and kinds. The
+settings owner can inspect usage in the active and latest saved revisions.
+These lookups depend on one PostgreSQL primary and its row policies.
+Measure setup lock wait and report query latency before expanding traffic.
+
 ### From a signed-in change to a completed interaction
 
 1. **Configure.** With private Task Initiator selected, an authorized Admin saves a campaign through [the campaign API](../cmd/platform/campaigns.go). [ChangeCampaign](../internal/routing/campaign.go) checks scope, tag, expected revision and destination on save, then records the version and actor in the transaction. Synthetic intake binds the external ID to a receipt and campaign revision. After a safe edit or removal, exact replay checks access to the original tag and returns the original decision. A conflicting subject or campaign fails. This path does not reconfigure provider ingress.

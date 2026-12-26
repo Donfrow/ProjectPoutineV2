@@ -198,4 +198,7 @@ These are protocol, storage-model or abuse-safety dimensions where an editable c
 | Layout transport | JSON-token and object ceilings from the layout catalogue; share secret 32 bytes | Allocation safety |
 | Quality report directory batch | 256 ids | RPC transport batch |
 | Reporting and workspace reads (HRP-3, ACD-26) | 4 KiB encoded query, 31 civil days of history, 200 report groups or search rows, 50 personal history rows, 100 live rows | Transport bounds. History lists return continuation cursors. Grouped and live views flag truncation. |
+| Search conditions (HRP-3) | Up to 4 OR groups, 12 conditions total, 3,400 encoded bytes for browser conditions within the 4 KiB query, 20 people per lookup | Narrow ambiguous searches. The first 200 matches are returned after applying the entire filter. |
+| Tenant variables (VKD-1/2/4) | 128 declarations, names up to 64 ASCII characters, 512 bytes of description, 4,096 bytes of text, whole numbers from −9,007,199,254,740,991 to 9,007,199,254,740,991 | Preserve exact browser round trips. Check up to 100 workflows with at most two current revisions apiece. |
+| Staff login ID | 3–64 ASCII characters starting with a letter | Lowercase normalized, separate from email, unique for that tenant across both former and current IDs. |
 | Phone/monitor leases | lease TTL 45 s (phone), 5–300 s (busy-elsewhere), renewed every 5 s | Liveness |

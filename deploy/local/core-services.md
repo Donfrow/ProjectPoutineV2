@@ -179,6 +179,62 @@ connections across 25 pods. Budget one more connection per monitored pod,
 plus gateway and host capacity. Verify the actual site limits first.
 Each replica admits 16 concurrent API requests.
 
+## Installed workspace release
+
+This is the December 26 successor to the local C1 tenant and generation
+4 setup. The [receipt](../../build_docs_v2/evidence/core-services-2026-12-26/search-settings.md)
+identifies the installed images. The [release tool](Release-Workspaces.cjs)
+is specific to the guarded predecessor in the V2 Docker Desktop cluster.
+Do not run the base installer over its callback catalogue.
+
+Use the [Docker prerequisites](../../build_docs_v2/DOCKER_SETUP_GUIDE.md)
+and [local verification](#local-verification). Keep tenant traffic paused
+through verification. Check sessions, active work, switch bindings,
+callback deferrals, pending intake, delivery and quarantine counts.
+Keep the previous images, the connector claim, station assets and the
+portal TLS volume. The [migration](WorkspaceUpgrade.cjs) imports the
+applicable schema fragments from this checkout and compares the protected
+catalogue before commit. The independent migration command always rolls
+back. Staging builds locally, dry-runs each patch and tests the tenant
+image with an isolated PostgreSQL sidecar. Review its ID and digests.
+
+~~~powershell
+node --test --test-isolation=none deploy/local/WorkspaceUpgrade.test.cjs
+node deploy/local/WorkspaceUpgrade.cjs
+node deploy/local/Release-Workspaces.cjs stage
+~~~
+
+Use the exact candidate ID from staging. For the installed December 26
+build, verification can be repeated with the following command.
+
+~~~powershell
+$candidate = '6824c4ebcbf9768525d3dbf8390a4425cf543d24ebc97db69b9c71913f999372'
+node deploy/local/Release-Workspaces.cjs verify $candidate
+~~~
+
+On the matching predecessor only, use `deploy` in place of `verify`.
+The release encrypts a database backup for the current Windows account
+and verifies decryption. It updates the projector before the relay,
+then Tenant Admin, tenant Platform and the gateway. The dedicated
+`bin/projectpoutine-v2/workspace-releases` directory contains local
+receipts and protected backups. Do not commit it.
+
+After an authorized local release, `node deploy/local/Accept-Platform.cjs --workspaces`
+creates a new synthetic tenant, completes an interaction through the
+installed services, checks both login IDs and suspends the tenant.
+It leaves a disabled record and purges the temporary sessions. Verify
+no new quarantines or pending receipts and check `node deploy/local/web/check.cjs`.
+
+If a deployment step fails, inspect the automatic rollback and the
+last ready image before retrying. For a fully deployed candidate that
+still matches its receipt, the operator may use `rollback` in place of
+`verify` once idle. Compatible readers must remain if intake has begun.
+The tool leaves additive schema changes and the new History processes
+in that case. Do not resume writes from a predecessor that does not
+understand the new setup fields or current identity rules. Keep the
+site paused until a compatible roll-forward or a rehearsed restore.
+The production release and paired voice upgrade are separate decisions.
+
 ## Reporting and live work
 
 The [O1 reads](../../build_docs_v2/V2_IMPLEMENTATION_PLAN.md#o1-reporting-agent-history-and-live-supervision)

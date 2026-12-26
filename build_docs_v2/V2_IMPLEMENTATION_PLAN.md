@@ -23,6 +23,30 @@ without changing a published graph. Reject stale, unauthorized, reserved
 and unsafe edits. Show the winning setting source and distinguish
 preview from enabled runtime use. See VAR-1/3, VKD-1/2/4/6 and A.2.
 
+* `GET /api/reporting/records` accepts `view=visits|receipts|pickups`
+  and the existing half-open date range. The optional `where` is a
+  URL-encoded JSON array of nonempty arrays of `{field,op,value}`
+  strings. Compare `date`, `pickedUpAt`, `completedAt`, `waitSeconds`
+  and, for receipts, `admittedAt` and `intakeSeconds`. An instant
+  needs UTC or the report zone's offset at that time. Choose equality
+  or inequality for `queueId`, `agentId`, `taskId`, `channel` and
+  `disposition`. Use equality for `outcome` or `login`. With
+  `view=people&search=...` the route returns matching agent UUIDs,
+  current names and login IDs, and a former-ID match indicator.
+* `POST /api/admin/setup` accepts `Section=login` with the profile
+  revision and `Value={ID,Previous,LoginID}`. The existing email
+  sign-in field also accepts the current login ID. Historical alias
+  resolution never authorizes a session.
+* Setup sections `variables` and `defaults` use the edit revision.
+  A variable change carries an action and a definition or deletion ID.
+  A setting carries a key and a typed value or a reset. Sections
+  `variablePreview` and `settingPreview` return an effect-free trace
+  or an effective setting and source without advancing a revision.
+  The [workflow contract](../deploy/local/tenant-variables.sql) reads
+  declarations and head/active snapshots using service-specific grants.
+  See the [limits](SYSTEM_BUILD_SPEC_APPENDIX_B_LIMITS.md) and
+  [verification record](evidence/core-services-2026-12-26/search-settings.md).
+
 ## O1 reporting, agent history and live supervision
 
 O1 v1, iteration 1. These read-only contracts use the signed tenant

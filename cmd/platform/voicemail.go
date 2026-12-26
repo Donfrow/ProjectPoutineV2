@@ -34,12 +34,21 @@ func (app *application) voicemailRoutes(mux *http.ServeMux) {
 			writeError(w, errAccess)
 			return
 		}
-		grants, err := app.voice.VoicemailGrants(r.Context(), s.TenantID)
+		cursor, hasCursor := strings.CutPrefix(r.URL.RawQuery, "cursor=")
+		if r.URL.ForceQuery || (r.URL.RawQuery != "" && (!hasCursor || cursor == "")) {
+			writeError(w, errInput)
+			return
+		}
+		grants, err := app.voice.PlaybackGrantPage(r.Context(), s.TenantID, s.UserID, cursor)
+		if errors.Is(err, voice.ErrPlaybackCursor) {
+			writeError(w, errInput)
+			return
+		}
 		if err != nil {
 			writeError(w, err)
 			return
 		}
-		write(w, http.StatusOK, map[string]any{"grants": grants})
+		write(w, http.StatusOK, grants)
 	}))
 	mux.HandleFunc("POST /api/admin/voicemail/quality-queues", app.authorized("admin", func(w http.ResponseWriter, r *http.Request, s identity.Session) {
 		if app.voice == nil {
@@ -58,7 +67,7 @@ func (app *application) voicemailRoutes(mux *http.ServeMux) {
 			writeError(w, errInput)
 			return
 		}
-		if err := app.voice.SetVoicemailGrant(r.Context(), s.TenantID, input.ReviewerID, input.QueueID, *input.Allow); err != nil {
+		if err := app.voice.SetVoicemailGrant(r.Context(), s.TenantID, s.UserID, input.ReviewerID, input.QueueID, *input.Allow); err != nil {
 			writeError(w, err)
 			return
 		}

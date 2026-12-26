@@ -28,19 +28,19 @@
     return { root, info, actions };
   }
   const admin = panel("admin-voicemail-grants", "Connected-call playback");
-  admin.info.textContent = "Use the reviewer and queue selected above. This permission applies only to call recordings.";
-  for (const allow of [true,false]) {
-    admin.actions.append(button(allow ? "Grant call playback" : "Revoke call playback", async () => {
-      const account = session;
-      const fields = find("admin-voicemail-grants").elements;
-      const Reviewer = fields.reviewerId.value, Queue = fields.queueId.value;
-      if (!Reviewer || !Queue) { admin.info.textContent = "Choose a reviewer and queue above."; return; }
-      try {
-        await request("/api/admin/recording-grants", { Reviewer, Queue, Allow: allow });
-        if (account === session) admin.info.textContent = allow ? "Call playback granted." : "Call playback revoked.";
-      } catch { admin.info.textContent = "Could not update playback access."; }
-    }));
-  }
+  const toggle = element("button");
+  toggle.type = "button";
+  toggle.className = "secondary";
+  admin.actions.append(toggle);
+  window.renderRecordingGrants = ({ canEdit, granted, reason }) => {
+    toggle.disabled = busy || !canEdit;
+    toggle.textContent = granted ? "Revoke call playback" : "Grant call playback";
+    toggle.onclick = () => operation(() => changePlaybackAccess(true, !granted), toggle);
+    admin.info.textContent = reason || (granted
+      ? "The selected reviewer can play completed calls in this queue."
+      : "The selected reviewer has no call playback access in this queue.");
+  };
+  updateVoicemailGrantControls();
 
   const agent = panel("work-actions", "Call recording");
   agent.root.hidden = true;
@@ -52,18 +52,22 @@
       const r = await request("/api/agent/recording", { ID: id, Action, Revision });
       if (account !== session || sequence !== current) return;
       agent.root.hidden = false;
-      const next = [id, r.Mode, r.State, r.Revision].join("/");
+      const next = [id, r.Mode, r.State, r.Revision, r.Transferring].join("/");
       if (next === key) return;
       key = next;
       agent.actions.replaceChildren();
       const add = (text, action) => agent.actions.append(button(text, () => update(action, r.Revision)));
-      if (r.Mode === "off") {
+      if (r.Transferring && r.Mode !== "revoked" && r.State !== "final") {
+        agent.info.textContent = "Transfer pending. Recording controls are limited. Do not share sensitive information.";
+        if (r.Mode !== "off") add("Withdraw consent", "revoke");
+      } else if (r.Mode === "off") {
         agent.info.textContent = "Only record a synthetic local call with the caller’s consent.";
         add("Confirm consent and record", "consent");
       } else if (r.Mode === "revoked") {
         agent.info.textContent = "Consent withdrawn. Playback disabled.";
       } else {
         agent.info.textContent = r.State === "failed" ? "Recording failed. Do not share sensitive information."
+          : r.State === "final" ? "Recording has stopped. The segment was saved."
           : r.State !== r.Mode ? "Waiting for switch confirmation. Do not share sensitive information."
           : r.Mode === "recording" ? "Recording is active." : "Secure Pause confirmed.";
         if (r.State === r.Mode) {

@@ -3,9 +3,12 @@ package voice
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"strings"
 	"time"
 
 	"projectpoutinev2/internal/routing"
+	"projectpoutinev2/internal/voicewire"
 )
 
 type VoicemailGrant struct {
@@ -21,43 +24,122 @@ type VoicemailReview struct {
 	ExpiresAt  time.Time `json:"expiresAt"`
 }
 
-func (s *Store) VoicemailGrants(ctx context.Context, tenant string) ([]VoicemailGrant, error) {
-	return routing.InTenant(ctx, s.db, tenant, func(tx *sql.Tx) ([]VoicemailGrant, error) {
-		rows, err := tx.QueryContext(ctx, `SELECT reviewer_id,queue_id FROM v2_voice.voicemail_quality_queues
-			WHERE tenant_id=$1 ORDER BY reviewer_id,queue_id LIMIT 1000`, tenant)
+type PlaybackGrants struct {
+	Voicemail  []VoicemailGrant `json:"grants"`
+	Recording  []VoicemailGrant `json:"recordingGrants"`
+	NextCursor string           `json:"nextCursor,omitempty"`
+}
+
+var ErrPlaybackCursor = errors.New("invalid playback continuation")
+
+func requirePlaybackAdmin(ctx context.Context, tx *sql.Tx, tenant, actor string) error {
+	var authorized bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM v2_identity.users
+		WHERE tenant_id=$1 AND id=$2 AND active AND role='admin')`, tenant, actor).Scan(&authorized); err != nil {
+		return err
+	}
+	if !authorized {
+		return routing.ErrNotFound
+	}
+	return nil
+}
+
+func (s *Store) PlaybackGrants(ctx context.Context, tenant, actor string) (PlaybackGrants, error) {
+	return s.PlaybackGrantPage(ctx, tenant, actor, "")
+}
+
+// A grant can exist for both media types. Include the type in the key so
+// a page ending on voicemail never skips the corresponding recording.
+func (s *Store) PlaybackGrantPage(ctx context.Context, tenant, actor, cursor string) (PlaybackGrants, error) {
+	const pageSize = 2000
+	args := []any{tenant, pageSize + 1}
+	filter := ""
+	if cursor != "" {
+		reviewer, rest, _ := strings.Cut(cursor, ".")
+		queue, kind, _ := strings.Cut(rest, ".")
+		if !voicewire.IsUUID(reviewer) || !voicewire.IsUUID(queue) || (kind != "0" && kind != "1") {
+			return PlaybackGrants{}, ErrPlaybackCursor
+		}
+		filter = "WHERE (reviewer_id,queue_id,recording)>($3::uuid,$4::uuid,$5::boolean)"
+		args = append(args, reviewer, queue, kind == "1")
+	}
+	return routing.InTenant(ctx, s.db, tenant, func(tx *sql.Tx) (PlaybackGrants, error) {
+		if err := requirePlaybackAdmin(ctx, tx, tenant, actor); err != nil {
+			return PlaybackGrants{}, err
+		}
+		rows, err := tx.QueryContext(ctx, `SELECT reviewer_id,queue_id,recording FROM (
+			SELECT reviewer_id,queue_id,false AS recording FROM v2_voice.voicemail_quality_queues WHERE tenant_id=$1
+			UNION ALL SELECT reviewer_id,queue_id,true FROM v2_voice.recording_grants WHERE tenant_id=$1
+			) grants `+filter+` ORDER BY reviewer_id,queue_id,recording LIMIT $2`, args...)
 		if err != nil {
-			return nil, err
+			return PlaybackGrants{}, err
 		}
 		defer rows.Close()
-		out := []VoicemailGrant{}
+		out := PlaybackGrants{Voicemail: []VoicemailGrant{}, Recording: []VoicemailGrant{}}
+		var item VoicemailGrant
+		var recording bool
 		for rows.Next() {
-			var item VoicemailGrant
-			if err := rows.Scan(&item.ReviewerID, &item.QueueID); err != nil {
-				return nil, err
+			if len(out.Voicemail)+len(out.Recording) == pageSize {
+				kind := "0"
+				if recording {
+					kind = "1"
+				}
+				out.NextCursor = item.ReviewerID + "." + item.QueueID + "." + kind
+				break
 			}
-			out = append(out, item)
+			if err := rows.Scan(&item.ReviewerID, &item.QueueID, &recording); err != nil {
+				return PlaybackGrants{}, err
+			}
+			if recording {
+				out.Recording = append(out.Recording, item)
+			} else {
+				out.Voicemail = append(out.Voicemail, item)
+			}
 		}
 		return out, rows.Err()
 	})
 }
 
-func (s *Store) SetVoicemailGrant(ctx context.Context, tenant, reviewer, queue string, allow bool) error {
+func (s *Store) SetVoicemailGrant(ctx context.Context, tenant, actor, reviewer, queue string, allow bool) error {
+	return s.setPlaybackGrant(ctx, tenant, actor, reviewer, queue, allow, false)
+}
+
+func (s *Store) RecordingGrant(ctx context.Context, tenant, actor, reviewer, queue string, allow bool) error {
+	return s.setPlaybackGrant(ctx, tenant, actor, reviewer, queue, allow, true)
+}
+
+// INV-3. Recheck authority and eligibility under the same tenant lock used
+// for deactivation. Existing grants stay removable after a role change.
+func (s *Store) setPlaybackGrant(ctx context.Context, tenant, actor, reviewer, queue string, allow, recording bool) error {
 	_, err := routing.InTenant(ctx, s.db, tenant, func(tx *sql.Tx) (struct{}, error) {
-		var valid bool
-		err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM v2_identity.users u JOIN v2_routing.queues q ON q.tenant_id=u.tenant_id
-			WHERE u.tenant_id=$1 AND u.id=$2 AND u.active AND u.role='quality' AND q.id=$3)`, tenant, reviewer, queue).Scan(&valid)
+		if err := requirePlaybackAdmin(ctx, tx, tenant, actor); err != nil {
+			return struct{}{}, err
+		}
+		table, prefix := "v2_voice.voicemail_quality_queues", "voicemail_"
+		if recording {
+			table, prefix = "v2_voice.recording_grants", ""
+		}
+		stmt, action := `DELETE FROM `+table+` WHERE tenant_id=$1 AND reviewer_id=$2 AND queue_id=$3`, "remove"
+		if allow {
+			var valid bool
+			err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM v2_identity.users u JOIN v2_routing.queues q ON q.tenant_id=u.tenant_id
+				WHERE u.tenant_id=$1 AND u.id=$2 AND u.active AND u.role='quality' AND q.id=$3)`, tenant, reviewer, queue).Scan(&valid)
+			if err != nil {
+				return struct{}{}, err
+			}
+			if !valid {
+				return struct{}{}, routing.ErrNotFound
+			}
+			stmt, action = `INSERT INTO `+table+` (tenant_id,reviewer_id,queue_id) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING`, "grant"
+		}
+		result, err := tx.ExecContext(ctx, stmt, tenant, reviewer, queue)
 		if err != nil {
 			return struct{}{}, err
 		}
-		if !valid {
-			return struct{}{}, routing.ErrNotFound
+		if n, err := result.RowsAffected(); err != nil || n == 0 {
+			return struct{}{}, err
 		}
-		if allow {
-			_, err = tx.ExecContext(ctx, `INSERT INTO v2_voice.voicemail_quality_queues VALUES ($1,$2,$3) ON CONFLICT DO NOTHING`, tenant, reviewer, queue)
-		} else {
-			_, err = tx.ExecContext(ctx, `DELETE FROM v2_voice.voicemail_quality_queues WHERE tenant_id=$1 AND reviewer_id=$2 AND queue_id=$3`, tenant, reviewer, queue)
-		}
-		return struct{}{}, err
+		return struct{}{}, logRecording(ctx, tx, tenant, actor, reviewer, prefix+action+":"+queue)
 	})
 	return err
 }

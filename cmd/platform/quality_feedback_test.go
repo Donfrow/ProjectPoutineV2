@@ -19,6 +19,7 @@ import (
 
 	"projectpoutinev2/internal/identity"
 	"projectpoutinev2/internal/quality"
+	"projectpoutinev2/internal/voice"
 )
 
 func TestExtendedQualityHTTP(t *testing.T) {
@@ -78,6 +79,7 @@ func TestExtendedQualityHTTP(t *testing.T) {
 		return &application{identity: auth, quality: quality.New(role("v2_quality")), lifecycleEnabled: true, origin: origin, host: "localhost"}
 	}
 	app := newApp()
+	app.voice = voice.New(role("v2_routing"))
 	handler := app.routes()
 	request := func(token, path, body string) *httptest.ResponseRecorder {
 		method := "GET"
@@ -222,7 +224,56 @@ func TestExtendedQualityHTTP(t *testing.T) {
 		t.Fatal("open dispute must appear only for its primary reviewer")
 	}
 	spare, _ := seed(org, "quality", "h")
+	// REC-4, INV-3. Both playback permissions survive account removal as
+	// revocable references. Only an Admin may inspect or change either one.
+	const archive = "/api/admin/voicemail/quality-queues"
+	const calls = "/api/admin/recording-grants"
+	change := func(path string, allow bool) string {
+		if path == calls {
+			return fmt.Sprintf(`{"Reviewer":%q,"Queue":%q,"Allow":%t}`, spare, queue, allow)
+		}
+		return fmt.Sprintf(`{"reviewerId":%q,"queueId":%q,"allow":%t}`, spare, queue, allow)
+	}
+	call(primary, archive, "", 403)
+	for _, path := range []string{archive, calls} {
+		call(agent, path, change(path, true), 403)
+		call(admin, path, change(path, true), 204)
+	}
+	if strings.Count(call(admin, archive, "", 200), spare) != 2 {
+		t.Fatal("playback grant summary")
+	}
 	remove(spare, "quality", 204)
+	call(admin, archive, change(archive, true), 404)
+	call(admin, calls, change(calls, true), 403)
+	// Place the two inactive grants on opposite sides of a page boundary.
+	// The cursor includes the media type, preserving both references.
+	exec(`WITH reviewers AS (
+		INSERT INTO v2_identity.users(tenant_id,id,role,email,display_name,salt,password_hash)
+		SELECT $1,('00000000-0000-0000-0000-'||lpad(i::text,12,'0'))::uuid,'quality',
+			'page-'||i,'Reviewer','x','x' FROM generate_series(1,45) i RETURNING id
+	), queues AS (
+		INSERT INTO v2_routing.queues(tenant_id,name) SELECT $1,'Playback '||i FROM generate_series(1,45) i RETURNING id
+	) INSERT INTO v2_voice.voicemail_quality_queues SELECT $1,r.id,q.id FROM reviewers r CROSS JOIN queues q LIMIT 1999`, org)
+	var firstPage, secondPage voice.PlaybackGrants
+	check(json.Unmarshal([]byte(call(admin, archive, "", 200)), &firstPage))
+	if len(firstPage.Voicemail) != 2000 || len(firstPage.Recording) != 0 || firstPage.NextCursor != spare+"."+queue+".0" {
+		t.Fatal("incorrect playback grant boundary")
+	}
+	continuation := archive + "?cursor=" + firstPage.NextCursor
+	check(json.Unmarshal([]byte(call(admin, continuation, "", 200)), &secondPage))
+	if len(secondPage.Voicemail) != 0 || len(secondPage.Recording) != 1 || secondPage.Recording[0].ReviewerID != spare || secondPage.NextCursor != "" {
+		t.Fatal("missing playback grant beyond first page")
+	}
+	for _, bad := range []string{"?cursor=", "?cursor=x", "?unknown=1", "?cursor=" + firstPage.NextCursor + "&cursor=x", "?cursor=" + spare + "." + queue + ".2"} {
+		call(admin, archive+bad, "", 422)
+	}
+	call(primary, continuation, "", 403)
+	for _, path := range []string{archive, calls} {
+		call(admin, path, change(path, false), 204)
+	}
+	if strings.Contains(call(admin, archive, "", 200), spare) || strings.Contains(call(admin, continuation, "", 200), spare) {
+		t.Fatal("stale playback grants")
+	}
 	call(primary, feedback, `{"action":"coach","expectedRevision":4,"note":"Wait"}`, 409)
 	call(agent, own, `{"action":"uphold","expectedRevision":4,"note":"No"}`, 409)
 	if _, err := owner.Exec("UPDATE v2_identity.users SET active=false WHERE tenant_id=$1 AND id=$2", org, agentID); err == nil || !strings.Contains(err.Error(), "P7146") {

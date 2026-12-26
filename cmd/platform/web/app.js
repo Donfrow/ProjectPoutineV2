@@ -118,6 +118,8 @@ let smsBindings = [];
 let smsQueues = [];
 let operations = null;
 let voicemailGrants = null;
+let recordingGrants = null;
+let playbackRead = 0;
 let supervisorRequest = 0;
 let supervisorPolling = false;
 let reportRequest = 0;
@@ -293,7 +295,8 @@ function welcome(moveFocus = false) {
   resetDispositionGroups();
   resetHistory();
   operations = null;
-  voicemailGrants = null;
+  playbackRead++;
+  setPlaybackGrants(null);
   find("admin-voicemail-grants").reset();
   find("media-grants").reset();
   find("media-grants-status").textContent = "";
@@ -362,6 +365,7 @@ async function operation(action, control) {
   if (control) control.disabled = true;
   updateWorkflowControls();
   updateQualityControls();
+  if (session?.role === "admin") updateVoicemailGrantControls();
   updateAgentSMSControls();
   notice();
   try {
@@ -1243,7 +1247,7 @@ function renderOperations(data) {
   fillSelect(select, people.filter((person) => person.role === "supervisor"), name, "a supervisor");
   renderOperationsScope();
   const grant = find("admin-voicemail-grants");
-  fillSelect(grant.elements.reviewerId, people.filter((person) => person.role === "quality"), name, "a reviewer");
+  setPlaybackGrants(null);
   fillSelect(grant.elements.queueId, data.queues ?? [], (queue) => queue.name, "a queue");
   const media = find("media-grants").elements;
   fillSelect(media.queue, data.queues ?? [], (q) => q.name, "a queue");
@@ -1284,13 +1288,16 @@ function renderOperationsScope() {
 }
 
 async function refreshOperations() {
-  renderOperations(await request("/api/admin/operations"));
+  const viewer = session;
+  const read = ++playbackRead;
+  const data = await request("/api/admin/operations");
+  if (session !== viewer || read !== playbackRead) return;
+  renderOperations(data);
   const list = find("connector-status");
   list.replaceChildren();
-  const viewer = session;
   try {
     const state = await request("/api/admin/connectors");
-    if (session !== viewer) return;
+    if (session !== viewer || read !== playbackRead) return;
     for (const [key, label] of [["mail","Email"], ["whatsapp","WhatsApp intake"], ["customApi","Custom API intake"]]) {
       const row = document.createElement("li");
       row.textContent = label + " — " + (state[key] || "unavailable");
@@ -1298,38 +1305,119 @@ async function refreshOperations() {
     }
   } catch (error) {
     if (error.status === 401) throw error;
-    if (viewer !== session) return;
+    if (viewer !== session || read !== playbackRead) return;
     list.textContent = "Channel status is unavailable. Refresh to try again.";
   }
-  voicemailGrants = null;
-  updateVoicemailGrantControls();
   try {
-    const { grants } = await request("/api/admin/voicemail/quality-queues");
-    voicemailGrants = Array.isArray(grants) ? grants : null;
+    const snapshot = await loadPlaybackGrants(viewer, read);
+    if (!snapshot || session !== viewer || read !== playbackRead) return;
+    setPlaybackGrants(snapshot);
   } catch (error) {
+    if (viewer !== session || read !== playbackRead) return;
     if (error.status === 401) throw error;
   }
   updateVoicemailGrantControls();
 }
 
-function voicemailGrantExists(reviewerId, queueId) {
-  return voicemailGrants?.some((grant) => grant.reviewerId === reviewerId && grant.queueId === queueId);
+function setPlaybackGrants(snapshot) {
+  voicemailGrants = Array.isArray(snapshot?.grants) ? snapshot.grants : null;
+  recordingGrants = Array.isArray(snapshot?.recordingGrants) ? snapshot.recordingGrants : null;
+  const people = operations?.people?.filter(p => p.role === "quality") ?? [];
+  const names = new Map(people.map(p => [p.id, p.displayName || p.email]));
+  // Deactivated reviewers disappear from the roster. Preserve only the
+  // references an Admin still needs to remove their residual permissions.
+  for (const { reviewerId } of [...(voicemailGrants ?? []), ...(recordingGrants ?? [])]) {
+    if (!names.has(reviewerId)) names.set(reviewerId, "Unavailable reviewer · " + reviewerId);
+  }
+  fillSelect(find("admin-voicemail-grants").elements.reviewerId,
+    Array.from(names, ([id, label]) => ({id, label})), p => p.label, "a reviewer");
+}
+
+// Build the whole view off screen. An incomplete or superseded response
+// cannot authorize a grant or hide a revoke action.
+async function loadPlaybackGrants(account, read) {
+  const path = "/api/admin/voicemail/quality-queues";
+  const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
+  const valid = id => uuid.test(id) && id !== "00000000-0000-0000-0000-000000000000";
+  const all = {grants:[], recordingGrants:[]};
+  const invalid = () => new RequestError(0, "Playback access is incomplete. Refresh and try again.");
+  let cursor = "";
+  while (true) {
+    const page = await request(path + (cursor ? "?cursor=" + cursor : ""));
+    if (session !== account || playbackRead !== read) return null;
+    if (!Array.isArray(page?.grants)) throw invalid();
+    if (!cursor && page.nextCursor === undefined && page.recordingGrants === undefined) return page;
+    if (!Array.isArray(page.recordingGrants)) throw invalid();
+    let last = "";
+    for (const [kind, field] of ["grants","recordingGrants"].entries()) {
+      let prior = cursor;
+      for (const grant of page[field]) {
+        if (!grant?.reviewerId || !grant.queueId) throw invalid();
+        const key = [grant.reviewerId,grant.queueId,kind].join(".");
+        if (key <= prior) throw invalid();
+        prior = key;
+        if (key > last) last = key;
+        all[field].push(grant);
+      }
+    }
+    if (page.nextCursor === undefined) return all;
+    if (!last || last !== page.nextCursor || last <= cursor) throw invalid();
+    const parts = last.split(".");
+    if (parts.length !== 3 || !valid(parts[0]) || !valid(parts[1])) throw invalid();
+    cursor = last;
+  }
+}
+
+function playbackSelection(grants) {
+  const fields = find("admin-voicemail-grants").elements;
+  const reviewerId = fields.reviewerId.value, queueId = fields.queueId.value;
+  const available = Array.isArray(grants) && session?.role === "admin";
+  const selected = available && !!reviewerId && !!queueId;
+  const active = operations?.people?.some(p => p.id === reviewerId && p.role === "quality");
+  const granted = selected && grants.some(g => g.reviewerId === reviewerId && g.queueId === queueId);
+  const canEdit = selected && (granted || !!active);
+  const reason = !available && operations ? "Playback access is unavailable. Refresh to try again."
+    : !selected ? "Choose a reviewer and a queue."
+    : !active ? "This reviewer is unavailable. You can only revoke existing access."
+    : "";
+  return { reviewerId, queueId, granted, canEdit, reason };
 }
 
 function updateVoicemailGrantControls() {
   const form = find("admin-voicemail-grants");
-  const reviewer = form.elements.reviewerId.value;
-  const queue = form.elements.queueId.value;
-  const canEdit = Array.isArray(voicemailGrants) && reviewer && queue && session?.role === "admin";
-  const granted = canEdit && voicemailGrantExists(reviewer, queue);
+  const { granted, canEdit, reason } = playbackSelection(voicemailGrants);
   const button = form.querySelector("button[type=submit]");
   button.disabled = busy || !canEdit;
   button.textContent = granted ? "Revoke access" : "Grant access";
-  find("admin-voicemail-grants-status").textContent = voicemailGrants === null && operations
-    ? "Voicemail review access is unavailable. Refresh to try again."
-    : !canEdit ? "Choose a reviewer and a queue."
-    : granted ? "This reviewer can access completed voicemail in the selected queue."
-    : "This reviewer has no voicemail access in the selected queue.";
+  find("admin-voicemail-grants-status").textContent = reason ||
+    (granted ? "This reviewer can access completed voicemail in the selected queue."
+    : "This reviewer has no voicemail access in the selected queue.");
+  window.renderRecordingGrants?.(playbackSelection(recordingGrants));
+}
+
+async function changePlaybackAccess(recording, allow) {
+  const account = session;
+  const { reviewerId, queueId, granted, canEdit } = playbackSelection(recording ? recordingGrants : voicemailGrants);
+  if (!canEdit || granted === allow) return;
+  const read = ++playbackRead;
+  const path = "/api/admin/voicemail/quality-queues";
+  try {
+    if (recording) await request("/api/admin/recording-grants", { Reviewer: reviewerId, Queue: queueId, Allow: allow });
+    else await request(path, { reviewerId, queueId, allow });
+    if (session !== account || playbackRead !== read) return;
+    const snapshot = await loadPlaybackGrants(account, read);
+    if (!snapshot || session !== account || playbackRead !== read) return;
+    setPlaybackGrants(snapshot);
+    const updated = recording ? recordingGrants : voicemailGrants;
+    if (!updated || updated.some(g => g.reviewerId === reviewerId && g.queueId === queueId) !== allow) {
+      throw new RequestError(0, "Could not confirm playback access. Refresh and check the selected reviewer.");
+    }
+    notice((recording ? "Call playback" : "Voicemail review access") + (allow ? " granted." : " revoked."));
+  } catch (error) {
+    if (session !== account || playbackRead !== read) return;
+    setPlaybackGrants(null);
+    throw error;
+  }
 }
 
 function duration(value) {
@@ -5577,20 +5665,7 @@ for (const role of Object.keys(callbackLifecycle)) {
 }
 
 find("admin-voicemail-grants").addEventListener("change", updateVoicemailGrantControls);
-bindForm("admin-voicemail-grants", async ({ reviewerId, queueId }) => {
-  if (session?.role !== "admin" || !Array.isArray(voicemailGrants) || !reviewerId || !queueId) return;
-  const allow = !voicemailGrantExists(reviewerId, queueId);
-  try {
-    const result = await request("/api/admin/voicemail/quality-queues", { reviewerId, queueId, allow });
-    const { grants } = result ?? await request("/api/admin/voicemail/quality-queues");
-    if (!Array.isArray(grants)) throw new RequestError(0, "Could not confirm the voicemail access change.");
-    voicemailGrants = grants;
-    notice(allow ? "Voicemail review access granted." : "Voicemail review access revoked.");
-  } catch (error) {
-    voicemailGrants = null;
-    throw error;
-  }
-});
+bindForm("admin-voicemail-grants", () => changePlaybackAccess(false, !playbackSelection(voicemailGrants).granted));
 
 find("quality-evidence-form").elements.interactionId.addEventListener("change", clearQualityEvidence);
 bindForm("quality-evidence-form", async ({ interactionId }) => openQualityEvidence(interactionId));

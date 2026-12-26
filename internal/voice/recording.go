@@ -7,14 +7,16 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/binary"
+	"time"
+
 	rec "projectpoutinev2/internal/recordingevidence"
 	"projectpoutinev2/internal/routing"
-	"time"
 )
 
 type RecordingStatus struct {
 	Attempt, Mode, State string
 	Revision             int64
+	Transferring         bool
 }
 
 func logRecording(ctx context.Context, tx *sql.Tx, t, user, id, event string) error {
@@ -26,20 +28,22 @@ func (s *Store) RecordingControl(ctx context.Context, t, user, id, action string
 	return routing.InTenant(ctx, s.db, t, func(tx *sql.Tx) (RecordingStatus, error) {
 		var r RecordingStatus
 		var queue string
-		err := tx.QueryRowContext(ctx, `SELECT m.id,coalesce(m.recording_mode,'off'),coalesce(m.recording_state,'idle'),m.recording_rev,i.queue_id
+		err := tx.QueryRowContext(ctx, `SELECT m.id,coalesce(m.recording_mode,'off'),coalesce(m.recording_state,'idle'),m.recording_rev,i.queue_id,
+ EXISTS (SELECT FROM v2_voice.transfers t WHERE t.tenant_id=m.tenant_id AND t.call_id=m.call_id AND t.attempt_id=m.id AND t.finished_at IS NULL)
  FROM v2_voice.media_attempts m JOIN v2_voice.calls c ON c.tenant_id=m.tenant_id AND c.id=m.call_id AND c.visit=m.visit
  JOIN v2_routing.interactions i ON i.tenant_id=c.tenant_id AND i.id=c.interaction_id
  JOIN v2_voice.bindings b ON b.generation=c.binding AND b.tenant_id=c.tenant_id
+ JOIN v2_identity.users u ON u.tenant_id=m.tenant_id AND u.id=m.agent_id AND u.active AND u.role='agent'
  WHERE m.tenant_id=$1 AND m.agent_id=$2 AND i.assigned_agent_id=$2 AND i.id=$3 AND i.state='active' AND c.state='bridged'
  AND m.confirmed_at IS NOT NULL AND m.finished_at IS NULL AND m.end_request_id IS NULL AND b.enabled AND b.media_enabled
- AND c.media_deadline>clock_timestamp() FOR UPDATE OF m`, t, user, id).Scan(&r.Attempt, &r.Mode, &r.State, &r.Revision, &queue)
+ AND c.media_deadline>clock_timestamp() FOR UPDATE OF m`, t, user, id).Scan(&r.Attempt, &r.Mode, &r.State, &r.Revision, &queue, &r.Transferring)
 		if err != nil || s.voicemail == nil {
 			return RecordingStatus{}, routing.ErrNotFound
 		}
 		if action == "status" {
 			return r, nil
 		}
-		if r.Revision != revision {
+		if r.Revision != revision || (r.Transferring && action != "revoke") {
 			return RecordingStatus{}, routing.ErrNotFound
 		}
 		switch {
@@ -47,7 +51,7 @@ func (s *Store) RecordingControl(ctx context.Context, t, user, id, action string
 			r.Mode = "recording"
 		case action == "pause" && r.Mode == "recording" && r.State == "recording":
 			r.Mode = "paused"
-		case action == "revoke" && r.Mode != "off":
+		case action == "revoke" && (r.Mode == "recording" || r.Mode == "paused"):
 			r.Mode = "revoked"
 		default:
 			return RecordingStatus{}, routing.ErrNotFound
@@ -74,15 +78,16 @@ func (s *Store) RecordingReport(ctx context.Context, r rec.NativeReport) (rec.Na
 	return routing.InTenant(ctx, s.db, b.tenant, func(tx *sql.Tx) (rec.NativeCommand, error) {
 		var d rec.NativeCommand
 		var state string
-		var active bool
+		var active, transferring bool
 		var digest []byte
 		err := tx.QueryRowContext(ctx, `SELECT m.recording_mode,m.recording_rev,coalesce(m.recording_state,'idle'),m.recording_digest,
- (c.visit=m.visit AND m.finished_at IS NULL AND c.state='bridged' AND m.end_request_id IS NULL AND c.media_deadline>clock_timestamp() AND b.enabled AND b.media_enabled)
+ (c.visit=m.visit AND m.finished_at IS NULL AND c.state='bridged' AND m.end_request_id IS NULL AND c.media_deadline>clock_timestamp() AND b.enabled AND b.media_enabled),
+ EXISTS (SELECT FROM v2_voice.transfers t WHERE t.tenant_id=m.tenant_id AND t.call_id=m.call_id AND t.attempt_id=m.id AND t.claimed_at IS NOT NULL AND t.finished_at IS NULL)
  FROM v2_voice.media_attempts m JOIN v2_voice.calls c ON c.id=m.call_id AND c.tenant_id=m.tenant_id
  JOIN v2_voice.bindings b ON b.generation=m.binding AND b.tenant_id=m.tenant_id
  WHERE m.tenant_id=$1 AND m.binding=$2 AND m.id=$3 AND c.observation=$4 AND c.core_uuid=$5 AND c.caller_leg=$6 AND m.station_leg=$7
  AND m.recording_consent_at IS NOT NULL AND m.recording_consent_at>clock_timestamp()-interval '2 minutes' FOR UPDATE OF m`,
-			b.tenant, b.id, r.Attempt, r.Claim.Observation, r.Claim.Core, r.Caller, r.Station).Scan(&d.Mode, &d.Revision, &state, &digest, &active)
+			b.tenant, b.id, r.Attempt, r.Claim.Observation, r.Claim.Core, r.Caller, r.Station).Scan(&d.Mode, &d.Revision, &state, &digest, &active, &transferring)
 		if err == sql.ErrNoRows {
 			return rec.NativeCommand{Mode: "off"}, nil
 		}
@@ -96,24 +101,37 @@ func (s *Store) RecordingReport(ctx context.Context, r rec.NativeReport) (rec.Na
 			return none, routing.ErrNotFound
 		}
 		if r.State == "final" {
-			wav := recordingWave(r.In, r.Out)
-			defer clear(wav)
-			sum := sha256.Sum256(wav)
-			if state == "failed" || state == "final" && !bytes.Equal(sum[:], digest) {
+			// REC-4. VoiceWatch stops before transferring or ending the bridge.
+			// One outstanding pause/resume may never reach that recorder. Only
+			// accept its prior confirmed revision when teardown has started.
+			stoppingPrior := (!active || transferring) && r.Revision == d.Revision-1 && state != d.Mode &&
+				(state == "paused" || state == "recording")
+			if state == "failed" || (state != "final" && r.Revision != d.Revision && !stoppingPrior) {
 				return none, routing.ErrNotFound
 			}
-			if state != "final" {
+			wav := recordingWave(r.In, r.Out)
+			defer clear(wav)
+			sum := recordingReceipt(r)
+			if state == "final" {
+				// Older deployments stored the mixed WAV checksum.
+				legacy := sha256.Sum256(wav)
+				if !bytes.Equal(sum, digest) && (r.Revision != d.Revision || !bytes.Equal(legacy[:], digest)) {
+					return none, routing.ErrNotFound
+				}
+			} else {
 				nonce := make([]byte, s.voicemail.NonceSize())
 				rand.Read(nonce)
-				sealed := s.voicemail.Seal(nonce, nonce, wav, recordingAAD(b.tenant, r.Attempt, sum[:]))
-				_, err = tx.ExecContext(ctx, `UPDATE v2_voice.media_attempts SET recording_state='final',recording_digest=$3,recording_sealed=$4 WHERE tenant_id=$1 AND id=$2`, b.tenant, r.Attempt, sum[:], sealed)
+				sealed := s.voicemail.Seal(nonce, nonce, wav, recordingAAD(b.tenant, r.Attempt, sum))
+				_, err = tx.ExecContext(ctx, `UPDATE v2_voice.media_attempts SET recording_state='final',recording_digest=$3,recording_sealed=$4 WHERE tenant_id=$1 AND id=$2`, b.tenant, r.Attempt, sum, sealed)
 			}
 			return rec.NativeCommand{Mode: "saved"}, err
 		}
 		if state == "failed" || state == "final" || !active {
 			return rec.NativeCommand{Mode: "stop"}, nil
 		}
-		if r.State != "idle" && state != r.State {
+		// REC-5. An old poll still needs the next command. It cannot prove
+		// that this particular pause or resume reached the switch.
+		if r.Revision == d.Revision && (r.State == d.Mode || r.State == "failed") && state != r.State {
 			_, err = tx.ExecContext(ctx, `UPDATE v2_voice.media_attempts SET recording_state=$3 WHERE tenant_id=$1 AND id=$2`, b.tenant, r.Attempt, r.State)
 		}
 		if r.State == "idle" && state != "idle" {
@@ -121,6 +139,18 @@ func (s *Store) RecordingReport(ctx context.Context, r rec.NativeReport) (rec.Na
 		}
 		return d, err
 	})
+}
+
+// Mixing two streams loses their direction. A retry must match both original
+// streams in order and the exact revision that stopped the recording.
+func recordingReceipt(r rec.NativeReport) []byte {
+	h := sha256.New()
+	h.Write([]byte("v2:recording:receipt:1"))
+	h.Write(binary.BigEndian.AppendUint64(nil, uint64(r.Revision)))
+	h.Write(binary.BigEndian.AppendUint64(nil, uint64(len(r.In))))
+	h.Write(r.In)
+	h.Write(r.Out)
+	return h.Sum(nil)
 }
 
 func recordingAAD(t, id string, sum []byte) []byte {
@@ -210,19 +240,4 @@ func (s *Store) PlayRecording(ctx context.Context, t, user, id string) ([]byte, 
 		}
 		return wav, logRecording(ctx, tx, t, user, id, "listen")
 	})
-}
-func (s *Store) RecordingGrant(ctx context.Context, t, user, reviewer, queue string, allow bool) error {
-	_, err := routing.InTenant(ctx, s.db, t, func(tx *sql.Tx) (bool, error) {
-		q := `DELETE FROM v2_voice.recording_grants WHERE tenant_id=$1 AND reviewer_id=$2 AND queue_id=$3`
-		action := "remove"
-		if allow {
-			action = "grant"
-			q = `INSERT INTO v2_voice.recording_grants SELECT tenant_id,id,$3 FROM v2_identity.users WHERE tenant_id=$1 AND id=$2 AND role='quality' AND active ON CONFLICT DO NOTHING`
-		}
-		if _, err := tx.ExecContext(ctx, q, t, reviewer, queue); err != nil {
-			return false, err
-		}
-		return true, logRecording(ctx, tx, t, user, reviewer, action+":"+queue)
-	})
-	return err
 }

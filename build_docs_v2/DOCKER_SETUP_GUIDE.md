@@ -2,7 +2,7 @@
 
 **Select components before installing.** Use the base application alone by default. [Optional verification profiles](../deploy/local/verification/README.md) add the development worker pair or run one disposable validation container. Omit both on fresh production installs. Keep test data, runners and simulated endpoints separate from application images. Docker owns local runtime storage, including the gateway TLS volume. Host tools are for setup and maintenance only. Do not register Windows startup jobs.
 
-**Docker is the local production model.** Follow the [production implementation standard](SYSTEM_BUILD_SPEC.md#production-implementation-standard). Use the same versioned application images, service boundaries, durable storage contracts and operational procedures intended for hosted deployment. Keep local sizing and test endpoints in configuration. Record gaps such as single-node failover limits, missing TLS or unavailable provider connectivity.
+**Local Docker runs the production architecture.** Docker Desktop supplies the local host only. Production uses the same containerized services on Kubernetes without Docker Desktop. Apply the [production implementation standard](SYSTEM_BUILD_SPEC.md#production-implementation-standard) to every local build, installation and update. Keep host provisioning, sizing, placement, secrets and endpoints in environment configuration.
 
 The local V2 runtime is a dedicated k3d/K3s cluster on Windows Docker Desktop. Start with the [V2 handoff](V2_HANDOFF.md) for the current deployment, the [local runbook](../deploy/local/README.md) for install and test commands, and the [implementation plan](V2_IMPLEMENTATION_PLAN.md) for the product and hosted release gates.
 
@@ -56,6 +56,7 @@ Check running image identities and service readiness. Use the [local runbook](..
 
 ## 3. Verify startup, auth and recovery
 
+- For each build or update, run the [architecture parity check](V2_ARCHITECTURE.md#architecture-parity). Record the running image digests, enabled service profiles and workers, migration versions and any differences from the production design. Exercise the same service path that will ship.
 - Test a cold boot from an empty project and a warm restart with persisted data. Confirm migrations, key continuity, consumer positions and outbox drain. Verify `INFO`/warnings/errors with tracing Off and cumulative `DEBUG` using TRC-1.
 - Test cross-tenant authorization and revocation through REST, direct internal calls under actual service identities, WebSockets and recording access. Use a dedicated disposable Postgres database for integration tests. Never point tests at the development database.
 - Crash a worker around commit and publication, drop a mock provider response, and simulate Redis loss. Confirm stable work IDs, elapsed deadlines, scoped resync and zero repeated mock effects. Test volume backup and restore into a third isolated project with outbound effects disabled until reconciliation passes.

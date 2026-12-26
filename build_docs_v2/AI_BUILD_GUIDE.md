@@ -4,7 +4,7 @@
 
 Follow the [repository workflow](../AGENTS.md) for build and test cleanup, commit checkpoints and push verification.
 
-**Build for production on every task.** Apply the [production implementation standard](SYSTEM_BUILD_SPEC.md#production-implementation-standard) before choosing an approach. Use Docker to exercise the services and deployment procedures that will ship. Reject designs that require rewriting the feature for production. When work is staged, each increment must remain useful in the final system.
+**Every local Docker build and update must match the production architecture.** Docker Desktop hosts local V2 only. The production Kubernetes cluster runs the same containerized application without Docker Desktop. Apply the [production implementation standard](SYSTEM_BUILD_SPEC.md#production-implementation-standard) before coding and the [architecture parity check](V2_ARCHITECTURE.md#architecture-parity) before reporting completion. Reject designs that require a second implementation or a production rebuild.
 
 For a fresh site, upgrade or recovery, follow the [AI production deployment guide](AI_PRODUCTION_DEPLOYMENT.md). Record site-specific sizing, ownership and release evidence before enabling traffic.
 
@@ -88,7 +88,7 @@ Apply the [standalone infrastructure requirements](INFRASTRUCTURE_REQUIREMENTS.m
    *before* coding. List the requirement IDs you will satisfy.
 3. **Implement** in small steps; after each step run build, lint, unit tests.
 4. **Test.** Unit, contract, isolation (RLS as runtime role), concurrency, permission ("no other way in"), fence and failure-injection tests as the stage requires.
-5. **Review against §22.** For each defect class D-1…D-26, ask whether your new code can exhibit it. Fix or write the test.
+5. **Review against §22 and the production design.** For each defect class D-1…D-26, ask whether your new code can exhibit it. Fix or write the test. For local builds and updates, compare the affected images, service paths, workers, migrations and recovery behavior. Record site configuration differences and any unverified paths.
 6. **Update registers** (flow map, gaps, known issues, decision log, traceability matrix).
 7. **Report** using the stage report template (§7): what was built, requirement IDs covered, tests run and results,
    what was *not* verified, open decisions.
@@ -264,6 +264,7 @@ Stage: T… Exit gate: passed / failed
 Built: …            Requirement IDs covered: …
 Tests run (counts and results): unit … contract … isolation … concurrency … permission … fence … failure-injection …
 Verified with: …    NOT verified with: …
+Docker and production parity: tested digests … workload and migration comparison … site differences … evidence pending …
 New gaps recorded: …   Open decisions: …
 Next stage prerequisites: …
 ```

@@ -6,7 +6,7 @@ For every new site, start with only operational workloads. Promote the tested ap
 
 The [local profiles](../deploy/local/verification/README.md) are separate from site provisioning. Development requires an explicit lab selection. Run disposable validation in an isolated environment and retain sanitized evidence. Continue required production readiness and acceptance checks. Never copy the local cluster to a new site or treat the profile command as a production installer.
 
-Follow the [production implementation standard](SYSTEM_BUILD_SPEC.md#production-implementation-standard) throughout development. Promote the artifacts verified in Docker, apply site configuration and verify the target environment. Track any required rewrite as unfinished engineering work before cutover.
+**Deploy the same V2 architecture tested in local Docker to the production Kubernetes cluster without Docker Desktop.** Follow the [production implementation standard](SYSTEM_BUILD_SPEC.md#production-implementation-standard). Promote the application images verified in Docker by digest, apply the site overlay and verify the target environment. Any change to an application image requires a fresh local qualification of that candidate.
 
 **Release decision on December 23, 2026 — blocked for hosted production.** This is the deployment plan for an AI agent installing and operating the contact center. It assumes no model inference service or GPU requirement. Only the local V2 installation has qualification evidence. The repository does not yet supply a complete production installer.
 
@@ -142,7 +142,7 @@ Use a unique change ID and an exclusive deployment lock. Before every write, com
 
 | Step | Action | Evidence required before continuing |
 |---|---|---|
-| 1. Prepare the release | Build from a recorded revision including any local changes, run tests and scans, produce an image and dependency inventory, sign and mirror immutable artifacts. Retain the last known good release. | Verified signatures and digests, source provenance, tested installation and reversal in a clean staging environment. |
+| 1. Prepare the release | Select the candidate tested in local Docker. Verify its source revision, tests, scans and dependency inventory. Sign and mirror the images by digest. Compare the rendered workloads using the [architecture parity check](V2_ARCHITECTURE.md#architecture-parity). Retain the last known good release. | Matching digests, verified signatures and provenance, documented site differences, tested installation and reversal in a clean staging environment. |
 | 2. Prepare hosts | Provision approved networks, compute and disks. Apply the site OS baseline, time sync, DNS, host firewall, patching, disk encryption and restricted administrator access. | Host inventory, distinct failure domains, storage throughput and clock checks. |
 | 3. Bootstrap the cluster | Install the selected Kubernetes distribution, policy-capable networking, storage drivers, ingress, certificate issuer, secret integration and telemetry. Apply quotas and least-privilege roles. | Healthy control plane, verified API identity, test volume reattachment, isolation probes and working alerts. |
 | 4. Start data services | Initialize PostgreSQL roles and replication, Redis, JetStream, private object storage and backups. Keep outbound workers stopped. | Authenticated connections, unavailable-public-port checks, leadership and restore evidence for each store. |

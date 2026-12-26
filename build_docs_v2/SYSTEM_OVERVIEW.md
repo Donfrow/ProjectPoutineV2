@@ -568,14 +568,14 @@ real-time path.
 
 ### 13.2 Environments
 
-Provide at least two environments with the same manifest structure and different values:
+Local Docker and production share [one V2 architecture](V2_ARCHITECTURE.md#architecture-parity). Build each release once and promote the tested application images by digest. The environment supplies the host infrastructure and site values.
 
-| | Development | Production-like |
+| | Local Docker | Production |
 |---|---|---|
-| Cluster | Single-node Kubernetes | Multi-node Kubernetes |
-| Images | Built locally; **unique tag per build** | From a registry; immutable tags |
-| Manifests | One per service with environment overlays | Same, different values |
-| Infra | Postgres, Redis, NATS (container or in-cluster) | Managed or in-cluster, with persistence |
+| Host | Single-node k3d/K3s on Docker Desktop | Multi-node Kubernetes without Docker Desktop |
+| Images | Use a unique tag per build and verify the application image digests | Promote those same digests through the site registry with immutable tags |
+| Workloads | Shared service definitions with local settings | Same definitions with site settings and production capacity |
+| Data services | PostgreSQL, Redis and JetStream on dedicated local volumes | Same service contracts with redundant storage, replication and independent backups |
 
 Write install and update runbooks; verify the running image digest after every deploy; run the telephony server
 as a managed, declaratively configured component. [System architecture and disaster recovery](SYSTEM_BUILD_SPEC_APPENDIX_I_ARCHITECTURE_RECOVERY.md) defines production dependencies, recovery and verification by subsystem.

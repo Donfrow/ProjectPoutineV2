@@ -1,5 +1,7 @@
 # ProjectPoutine V2 handoff
 
+**Standing direction for all builds and updates.** Local Docker and production share [one V2 architecture](V2_ARCHITECTURE.md#architecture-parity). Docker Desktop hosts local V2 only. The production Kubernetes cluster runs the same tested application images. Follow the [production implementation standard](SYSTEM_BUILD_SPEC.md#production-implementation-standard), record configuration differences and keep unverified production requirements open. Limit disposable resources to isolated tests.
+
 **December 26, architecture review.** The [V2 architecture and resilience audit](V2_ARCHITECTURE.md)
 maps the service profiles, shared stores and worker startup paths at `b5831f0f`.
 Before expanding capacity, review the [prioritized findings](V2_ARCHITECTURE.md#findings-and-owners)
@@ -54,8 +56,6 @@ The installed cluster remains on its previous versions.
 **December 23, C27**. See [C27 callback acceptance](CALLBACK_C27_ACCEPTANCE.md) for recurring hours, history replay, controlled rotation, server validation and remaining activation work. C27 is installed in PostgreSQL. Five application images are staged.
 
 **December 23, C26**. The [callback acceptance record](CALLBACK_C26_ACCEPTANCE.md) supersedes earlier callback status. The database upgrade is installed. New images are staged and live traffic is disabled.
-
-**Standing direction for all future work** — Follow the [production implementation standard](SYSTEM_BUILD_SPEC.md#production-implementation-standard). The Docker environment should mirror production. Keep services, deployment automation and recovery procedures reusable. Limit disposable resources to isolated testing and report unfinished production requirements explicitly.
 
 **December 23, 2026** · [Private callback build and commissioning](../deploy/local/CallbackService.md) covers the installed C14 outbox, TLS, return routing, station evidence, retries and wrap-up. The authorized reset left one test tenant. Its reusable Callback Agent can sign in and belongs to Private Callbacks. [The installed monitor](evidence/callback-c15/monitor.json) found no active voice binding or commissioned station. Four [local images](evidence/callback-c15/images.json) await rollout. Keep customer delivery disabled until the authorized SIP endpoint, authenticated inbound identity, release and acceptance checks are complete. No trunk is configured.
 

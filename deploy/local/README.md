@@ -8,7 +8,7 @@ See [private core services](core-services.md) for the sixteen opt-in profiles an
 
 Omit development tools from a base installation. See the [optional Docker profiles](verification/README.md) for the System Admin verifier, one-shot validation and removal. Never register Poutine sign-in tasks.
 
-**Build for production here.** The [production implementation standard](../../build_docs_v2/SYSTEM_BUILD_SPEC.md#production-implementation-standard) applies to all local services and deployment work. Keep the installed system usable across restarts. Run disposable tests separately and preserve the installed configuration and business data.
+**Every local build and update must match the production architecture.** Docker Desktop hosts the local cluster only. Apply the [production implementation standard](../../build_docs_v2/SYSTEM_BUILD_SPEC.md#production-implementation-standard) and check [architecture parity](../../build_docs_v2/V2_ARCHITECTURE.md#architecture-parity) before reporting the change complete. Verify the same service and worker paths through a restart. Run disposable tests separately and preserve the installed configuration and business data.
 
 See [System Admin console](SystemAdminConsole.md) for tenant edits, operator roles, tenant-specific URLs, provider and dial-plan configuration, and isolated FreeSWITCH verification.
 

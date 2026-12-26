@@ -2,18 +2,35 @@
 
 **26 December 2026 · Source baseline `b5831f0f` · Hosted release blocked**
 
+**Local Docker is the reference deployment for the production architecture.** Docker Desktop hosts the local environment only. Production runs the same containerized V2 services on Kubernetes infrastructure without Docker Desktop. Every local build and update must implement that shared design.
+
 V2 can grow in stages. PostgreSQL retains committed offers across router restarts, and a private reporting process can be replaced independently. Both still depend on the same database service. The local build also depends on one host, one web relay, a single connector directory writer and one switch. **Adding application replicas alone cannot protect this installation from host loss or guarantee higher throughput.**
 
 First prove that recovery preserves accepted work and prevents duplicate calls or messages. Then establish safe retention for the 64 MiB History stream and measure database and routing contention. Expand only the services that pass the failure and drain checks below.
 
 | Question | Where to look |
 |---|---|
+| What must match on every build or update? | [Architecture parity](#architecture-parity) |
 | What runs together and what can move? | [Runtime map](#runtime-map) and [private profiles](#private-service-profiles) |
 | What does a successful operation guarantee? | [Interaction and configuration flows](#interaction-and-configuration-flows) |
 | Which limits matter first? | [Findings and owners](#findings-and-owners) and [capacity checks](#capacity-checks) |
 | What survives a failure? | [Recovery sequence](#recovery-sequence) and [evidence and release gates](#evidence-and-release-gates) |
 
 The [specification](SYSTEM_BUILD_SPEC.md#4-service-decomposition-and-ownership) and [Appendix I](SYSTEM_BUILD_SPEC_APPENDIX_I_ARCHITECTURE_RECOVERY.md) govern the **target**. **Build** describes source and checked-in deployment definitions. **Recorded evidence** identifies a particular isolated run or installed local release. This review did not inspect a running installation. Use the [handoff](V2_HANDOFF.md) for later changes and the [production guide](AI_PRODUCTION_DEPLOYMENT.md) for site decisions.
+
+## Architecture parity
+
+Apply the [production implementation standard](SYSTEM_BUILD_SPEC.md#production-implementation-standard) to each capability at the same release revision. Existing gaps in the audited build are work to close in the shared implementation. They do not define a second architecture for local use.
+
+| Keep identical for the enabled capability | Configure for the environment |
+|---|---|
+| Application image digests, service boundaries, process modes, workers, APIs and event contracts | Local Docker Desktop and k3d provisioning or site Kubernetes provisioning, registry location, nodes, replica counts and resource limits |
+| State ownership, migrations, durability, acknowledgement rules, retry and recovery behavior | Storage classes and sizes, placement across failure domains, backup destinations and replication settings that meet the required guarantees |
+| Authorization, tenant isolation, service identity checks, ingress policies and provider adapter code | DNS, load balancers, certificates, secrets and approved endpoints. Use isolated substitutes at external boundaries in local tests. |
+
+**Check every local change.** Compare the affected workloads and configuration with the intended production deployment. Verify the running image digests, service routes, worker selection and migration versions. Exercise the normal user or operator path and the applicable restart, retry and rollback checks. Record the differences and evidence in the handoff. If the site overlay is missing, compare against the documented target and mark the deployment comparison pending.
+
+For example, when production will use the private Reporting service, exercise that profile through the tenant gateway in local Docker. A passing embedded-handler test alone leaves the private route unverified. A single local node can prove restart behavior. Multi-node failover, site recovery and capacity still require [separate evidence](#evidence-and-release-gates).
 
 ## Runtime map
 
@@ -113,7 +130,7 @@ The [product plan](V2_IMPLEMENTATION_PLAN.md#product-architecture) requires veri
 
 The intended production site spreads stateless endpoints across three independent failure domains. Keep one active database writer and a fenced recovery target. A switch or mailbox has one active effect owner. Additional capacity comes from independently owned switches or connector partitions. Existing calls stay on their switch during drain. An active-active site design would require a separate decision.
 
-Three differences govern the next migrations.
+The next three migrations apply to local Docker and production together.
 
 * **INV-4, INV-8 and SEC-13.** Process separation still shares trust and data. Task Initiator, Presence and Queue Position use `v2_routing`. Matching joins Identity users. [Diagnostics](../deploy/local/Insights.sql) read selected columns across schemas. Reporting joins History to Routing. Preserve runtime row-level security (RLS), then migrate shared reads to owner APIs or versioned projections, split credentials and revoke old grants. Require parity during mixed-version rollout before dropping a path.
 * **INV-6 and INV-7.** The intended channel path is verified adapter → Task Initiator → pinned workflow or Router → effect owner. Current Admin receipts, digital relays and voice admission differ. Introduce one durable intake contract channel by channel, preserving original keys, receipt time, selected policy and deduplication across cutover. Keep workflow and routing decisions separate from provider execution.

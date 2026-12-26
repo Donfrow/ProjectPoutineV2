@@ -20,7 +20,8 @@ function exercise() {
     at: start, admittedAt: start, channel: "chat", taskId, offers: 1, pickedUpAt: start, completedAt: repeat,
   };
   let query, failure = 0, hold = false, resume;
-  const stage = step => { parent.document.body.dataset.records = step; };
+  const french = parent.document.body.hasAttribute("data-recordsfr");
+  const stage = step => { parent.document.body.dataset[french ? "recordsfr" : "records"] = step; };
   window.fetch = async (url, options) => {
     if (url === "/api/session") return Response.json({ role: "reporting", tenantId, userId, displayName: "Analyst", tenantName: "QA" });
     if (!url.startsWith("/api/reporting") || options.method !== "GET" ||
@@ -28,7 +29,7 @@ function exercise() {
         url.includes(tenantId) || url.includes(userId)) return Response.error();
     query = new URL(url, "https://fixture.invalid").searchParams;
     if (url.startsWith("/api/reporting?")) {
-      return Response.json({ zone: query.get("zone"), asOf: to, from, to, daily: [fact], queues: [{id: queueId, name: "West",
+      return Response.json({ zone: query.get("zone"), asOf: to, from, to, daily: [fact], queues: [{id: queueId, name: french ? "Refresh" : "West",
         visits: 2, pickups: 1, transferArrivals: 0, transferOuts: 0, wait: sample, handling: sample, wrapUp: sample }],
         entered: 2, completed: 1, wait: sample, handling: sample, wrapUp: sample });
     }
@@ -83,6 +84,37 @@ function exercise() {
     };
     fields.view.focus();
     check(document.activeElement === fields.view, "keyboard");
+    if (french) {
+      stage("localized-search");
+      check(document.documentElement.lang === "fr-CA" && button.textContent === "Afficher les détails", "localized");
+      edit(fields.view, "visits");
+      const rows = () => root.querySelectorAll(".criteria-row");
+      press("Ajouter une condition");
+      edit(rows()[0].querySelector("input"), "2026-11-01T09:00");
+      edit(rows()[0].querySelectorAll("select")[1], ">");
+      press("Ajouter une condition ET");
+      edit(rows()[1].querySelector("select"), "queueId");
+      edit(rows()[1].querySelector(".criteria-values select"), queueId);
+      press("Ajouter un sous-groupe");
+      edit(rows()[2].querySelector("select"), "agentId");
+      edit(rows()[2].querySelector("input"), "bfewster");
+      press("Trouver un agent");
+      await wait();
+      edit(rows()[2].querySelector(".criteria-values select"), agentId);
+      press("Ajouter une condition OU");
+      edit(rows()[3].querySelector("select"), "channel");
+      edit(rows()[3].querySelector(".criteria-values select"), "voice");
+      check(root.querySelector(".criteria-preview").textContent.includes(
+        'Date et heure > 2026-11-01 09:00:00-05:00 ET File = "Refresh" ET (Agent = "Lee · brfewster (ancien identifiant reconnu)" OU Canal = "Voix")'), "localized-preview");
+      form.requestSubmit();
+      await wait();
+      const tree = JSON.parse(query.get("where"));
+      check(tree.all[1].value === queueId && tree.all[2].any[0].value === agentId &&
+        tree.all[2].any[1].value === "voice" && root.textContent.includes("Page suivante"), "localized-wire");
+      check(document.documentElement.scrollWidth <= innerWidth, "localized-width");
+      stage("passed");
+      return;
+    }
     edit(fields.interval, "15m");
     edit(fields.queueId, queueId);
     edit(fields.agent, "Lee");
@@ -134,7 +166,7 @@ function exercise() {
       await run(source);
       press(title);
       await wait();
-      const criteria = JSON.parse(query.get("where"))?.[0];
+      const criteria = JSON.parse(query.get("where"))?.all;
       check(query.get("view") === target && criteria?.[0].value === "2026-11-01T01:15:00-04:00" &&
         criteria[1].value === "2026-11-01T01:15:00-05:00" && criteria[2].value === queueId &&
         (source === "queues" || criteria[3].value === agentId && criteria[4].value === "chat"), "drill-" + source);
@@ -162,22 +194,76 @@ function exercise() {
     await wait();
     check(root.textContent.includes("brfewster (matched former login)"), "former");
     edit(rows()[2].querySelector(".criteria-values select"), agentId);
-    press("Add OR group");
-    edit(rows()[3].querySelector("select"), "waitSeconds");
-    edit(rows()[3].querySelector("input"), "30");
+    press("Add alternative (OR)");
+    const preview = () => root.querySelector(".criteria-preview").textContent;
+    const editVoice = () => {
+      edit(rows()[3].querySelector("select"), "channel");
+      edit(rows()[3].querySelector(".criteria-values select"), "voice");
+    };
+    editVoice();
+    check(preview().includes('(Date and time > 2026-11-01 01:15:00-04:00 AND Queue = "West" AND Agent = "Lee · brfewster (matched former login)") OR Channel = "Voice"') &&
+      !preview().includes(agentId) && !preview().includes(queueId), "outer-preview");
     form.requestSubmit();
     await wait();
     const groups = JSON.parse(query.get("where"));
-    check(groups?.length === 2 && groups[0][0].op === ">" && groups[0][1].value === queueId &&
-      groups[0][2].value === agentId && groups[1][0].value === "30", "combined-search");
+    check(groups.any?.length === 2 && groups.any[0].all[0].op === ">" && groups.any[0].all[1].value === queueId &&
+      groups.any[0].all[2].value === agentId && groups.any[1].value === "voice", "combined-search");
     check(document.documentElement.scrollWidth <= innerWidth, "combined-width");
     press("Next page");
     await wait();
     check(query.get("cursor") === "second" && query.get("where") === JSON.stringify(groups), "criteria-cursor");
-    press("Remove");
-    check(rows().length === 3 && !root.querySelector("tbody"), "remove");
+    press("Remove group");
+    check(rows().length === 1 && !root.querySelector("tbody") && document.activeElement === root.querySelector(".criteria-mode"), "remove");
     press("Clear conditions");
     check(rows().length === 0 && !button.disabled, "reset");
+    stage("subgroups");
+    press("Add condition");
+    edit(rows()[0].querySelector("input"), "2026-11-01T01:15");
+    edit(rows()[0].querySelector(".criteria-values select"), "2026-11-01T01:15:00-04:00");
+    edit(rows()[0].querySelectorAll("select")[1], ">");
+    press("Add AND condition");
+    edit(rows()[1].querySelector("select"), "queueId");
+    edit(rows()[1].querySelector(".criteria-values select"), queueId);
+    press("Add subgroup");
+    check(button.disabled && document.activeElement === rows()[2].querySelector("select"), "subgroup-focus");
+    edit(rows()[2].querySelector("select"), "agentId");
+    edit(rows()[2].querySelector("input"), "bfewster");
+    press("Find agent");
+    await wait();
+    edit(rows()[2].querySelector(".criteria-values select"), agentId);
+    press("Add OR condition");
+    editVoice();
+    check(preview().includes('AND Queue = "West" AND (Agent = "Lee · brfewster (matched former login)" OR Channel = "Voice")'), "inner-preview");
+    form.requestSubmit();
+    await wait();
+    const inner = JSON.parse(query.get("where"));
+    check(JSON.stringify(inner.all) === JSON.stringify([...groups.any[0].all.slice(0,2), { any:[groups.any[0].all[2], groups.any[1]] }]), "inner-search");
+    const nested = root.querySelector("fieldset fieldset");
+    edit(nested.querySelector(".criteria-mode"), "all");
+    check(!root.querySelector("tbody") && preview().includes('AND Channel = "Voice")'), "changed-join");
+    nested.querySelector(".criteria-row > button").click();
+    nested.querySelector(".criteria-row > button").click();
+    check(button.disabled && preview().includes("(…)"), "empty-subgroup");
+    press("Remove group");
+    check(!button.disabled && rows().length === 2, "explicit-removal");
+    press("Add subgroup");
+    press("Add subgroup");
+    press("Add subgroup");
+    const deepest = root.querySelector("fieldset fieldset fieldset fieldset");
+    check([...deepest.querySelectorAll("button")].find(b => b.textContent === "Add subgroup").disabled &&
+      document.documentElement.scrollWidth <= innerWidth, "depth-limit");
+    press("Clear conditions");
+    press("Add condition");
+    for (let i = 0; i < 12; i++) {
+      if (i) press("Add AND condition");
+      edit(rows()[i].querySelector("select"), "disposition");
+      edit(rows()[i].querySelector("input"), i ? "é".repeat(60) : 'A OR (B) "C" <b>');
+    }
+    check(button.disabled && root.textContent.includes("Shorten") && preview().includes(JSON.stringify('A OR (B) "C" <b>')) &&
+      !root.querySelector(".criteria-preview b"), "size-and-escaping");
+    press("Add AND condition");
+    check(rows().length === 12, "leaf-limit");
+    press("Clear conditions");
     failure = 503;
     await run("agents");
     check(!root.querySelector("tbody") && root.textContent.includes("try again") && !button.disabled, "retry");
@@ -196,5 +282,7 @@ function exercise() {
   });
 }
 
-require("./workspace.browser.cjs")(exercise, "reports.js", "records");
-console.log("Passed reporting, grouped searches, login lookup, drilldowns, paging and DST at 390px");
+const run = require("./workspace.browser.cjs");
+run(exercise, "reports.js", "records");
+run(exercise, "reports.js", "recordsfr", "fr-CA");
+console.log("Passed English and Canadian French reporting, nested searches, login lookup, drilldowns, paging and DST at 390px");

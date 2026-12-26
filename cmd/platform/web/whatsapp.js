@@ -1,17 +1,18 @@
 // DCH-11. No recipient or provider settings enter this browser contract.
 (() => {
+  const tr = globalThis.PoutineUI?.translator("work") || (source => source);
   const attempts = new WeakMap();
   const reasons = {
-    "receive-only": "Replies are disabled for this WhatsApp account.",
-    stopped: "The customer opted out. Replies are blocked.",
-    expired: "The 24-hour reply window closed. Wait for a new customer message.",
-    unconfirmed: "Delivery is unconfirmed. Wait for a verified receipt before sending again.",
-    capacity: "The message store is full. Contact an administrator.",
-    throttled: "Sending is temporarily limited. Availability refreshes automatically.",
+    "receive-only": tr("Replies are disabled for this WhatsApp account."),
+    stopped: tr("The customer opted out. Replies are blocked."),
+    expired: tr("The 24-hour reply window closed. Wait for a new customer message."),
+    unconfirmed: tr("Delivery is unconfirmed. Wait for a verified receipt before sending again."),
+    capacity: tr("The message store is full. Contact an administrator."),
+    throttled: tr("Sending is temporarily limited. Availability refreshes automatically."),
   };
   const labels = {
-    accepted: "Accepted by WhatsApp", sending: "Submitting", unknown: "Delivery unconfirmed",
-    sent: "Sent", delivered: "Delivered", read: "Read", failed: "Failed", conflict: "Conflicting receipts",
+    accepted: tr("Accepted by WhatsApp"), sending: tr("Submitting"), unknown: tr("Delivery unconfirmed"),
+    sent: tr("Sent"), delivered: tr("Delivered"), read: tr("Read"), failed: tr("Failed"), conflict: tr("Conflicting receipts"),
   };
   let current;
 
@@ -34,7 +35,7 @@
     p.text.disabled = !active(p) || !p.allowed || Boolean(pending?.sending);
     p.text.readOnly = Boolean(pending && p.locked);
     p.send.disabled = p.text.disabled || !p.text.value.trim();
-    p.send.textContent = pending ? "Retry same reply" : "Send reply";
+    p.send.textContent = pending ? tr("Retry same reply") : tr("Send reply");
   }
 
   function render(p, view) {
@@ -48,12 +49,12 @@
     }
     p.list.replaceChildren(...view.replies.map(row => {
       const line = document.createElement("li");
-      line.textContent = (labels[row.status] ?? "Unconfirmed") + " · " + row.text;
+      line.textContent = (labels[row.status] ?? tr("Unconfirmed")) + " · " + row.text;
       return line;
     }));
     p.allowed = view.canReply === true && view.reason === "";
-    p.status.textContent = !p.allowed ? reasons[view.reason] || "Replies are unavailable." :
-      p.attempts.has(p.mail.id) ? "No receipt found. Retry only the original reply using the same request." : "";
+    p.status.textContent = !p.allowed ? reasons[view.reason] || tr("Replies are unavailable.") :
+      p.attempts.has(p.mail.id) ? tr("No receipt found. Retry only the original reply using the same request.") : "";
     controls(p);
   }
 
@@ -65,7 +66,7 @@
     attempt.sending = p.locked = true;
     p.allowed = false;
     p.generation++;
-    p.status.textContent = "Submitting reply…";
+    p.status.textContent = tr("Submitting reply…");
     controls(p);
     try {
       const view = await request(p.mail.url + "/replies",
@@ -78,7 +79,7 @@
         p.attempts.delete(p.mail.id);
         p.locked = false;
       }
-      p.status.textContent = "Checking the reply status before allowing another send.";
+      p.status.textContent = tr("Checking the reply status before allowing another send.");
     } finally {
       attempt.sending = false;
       if (active(p)) controls(p);
@@ -94,10 +95,10 @@
     status.className = "hint";
     list.className = "chat-messages";
     list.tabIndex = 0;
-    list.setAttribute("aria-label", "WhatsApp replies");
+    list.setAttribute("aria-label", tr("WhatsApp replies"));
     status.setAttribute("role", "status");
-    status.textContent = "Checking reply availability…";
-    label.textContent = "WhatsApp reply";
+    status.textContent = tr("Checking reply availability…");
+    label.textContent = tr("WhatsApp reply");
     text.maxLength = 4096;
     text.required = true;
     text.rows = 3;
@@ -130,7 +131,7 @@
     } catch {
       if (active(p) && generation === p.generation) {
         clear();
-        find("agent-email-status").textContent = "Could not verify delivery. Replies are paused.";
+        find("agent-email-status").textContent = tr("Could not verify delivery. Replies are paused.");
       }
     } finally {
       p.loading = false;

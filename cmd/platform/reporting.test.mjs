@@ -28,6 +28,7 @@ function workspace() {
     wait: {}, handling: {}, wrapUp: {}, callbackLifecycle: true,
   };
   const app = {
+    appText: source => source,
     reportRequest: 0, session: {role: "reporting", userId, tenantId},
     find, fields, calls, downloads, callbacks, data, button: find("report-export"), status: find("report-status"),
     setRows() {}, resetCallbackLifecycle() {}, refreshCallbackLifecycle(...args) { callbacks.push(args); },

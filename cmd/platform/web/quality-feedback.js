@@ -1,20 +1,21 @@
 // QM-1. Access and available transitions are derived by the service.
 // Closing the panel drops the draft, the feedback and all pending responses.
 window.qualityFeedback = (() => {
+  const tr = globalThis.PoutineUI?.translator("work") || (source => source);
   const labels = {
-    share: "Share with agent", calibrate: "Submit independent score", dispute: "Dispute evaluation",
-    uphold: "Keep score", accept: "Accept dispute", withdraw: "Withdraw dispute",
-    coach: "Assign coaching", acknowledge: "Acknowledge coaching", finish: "Finish coaching"
+    share: tr("Share with agent"), calibrate: tr("Submit independent score"), dispute: tr("Dispute evaluation"),
+    uphold: tr("Keep score"), accept: tr("Accept dispute"), withdraw: tr("Withdraw dispute"),
+    coach: tr("Assign coaching"), acknowledge: tr("Acknowledge coaching"), finish: tr("Finish coaching")
   };
   const notes = {
-    dispute: "Why are you disputing this score?", uphold: "Explain why the score stands",
-    accept: "Explain why the dispute is accepted", coach: "Describe what to practise",
-    finish: "What did you work on?"
+    dispute: tr("Why are you disputing this score?"), uphold: tr("Explain why the score stands"),
+    accept: tr("Explain why the dispute is accepted"), coach: tr("Describe what to practise"),
+    finish: tr("What did you work on?")
   };
   const history = {
-    share: "Shared with agent", dispute: "Disputed", uphold: "Score upheld", accept: "Dispute accepted",
-    withdraw: "Dispute withdrawn", coach: "Coaching assigned", acknowledge: "Coaching acknowledged",
-    finish: "Coaching completed"
+    share: tr("Shared with agent"), dispute: tr("Disputed"), uphold: tr("Score upheld"), accept: tr("Dispute accepted"),
+    withdraw: tr("Dispute withdrawn"), coach: tr("Coaching assigned"), acknowledge: tr("Coaching acknowledged"),
+    finish: tr("Coaching completed")
   };
   let panel;
   const make = (tag, text = "", style = "") => {
@@ -47,13 +48,13 @@ window.qualityFeedback = (() => {
     clear();
     if (document.hidden || session?.role !== (mine ? "agent" : "quality")) return;
     const root = find(mine ? "agent-quality" : "quality-feedback");
-    const title = make("h2", mine ? "My Quality" : "Calibration and feedback");
-    const status = make("p", "Checking access…", "hint");
+    const title = make("h2", mine ? tr("My Quality") : tr("Calibration and feedback"));
+    const status = make("p", tr("Checking access…"), "hint");
     status.setAttribute("role", "status");
     const body = make("div", "", "stack");
     const controls = make("div", "", "actions");
-    if (mine && id) controls.append(button("All my reviews", agent));
-    controls.append(button("Refresh reviews", () => id ? open(id, mine) : agent()));
+    if (mine && id) controls.append(button(tr("All my reviews"), agent));
+    controls.append(button(tr("Refresh reviews"), () => id ? open(id, mine) : agent()));
     root.replaceChildren(title, status, controls, body);
     root.hidden = false;
     panel = { root, status, controls, body, mine, id, account: session };
@@ -68,8 +69,8 @@ window.qualityFeedback = (() => {
       return clear();
     }
     p.body.replaceChildren();
-    p.status.textContent = error.status === 409 ? "This review changed. Refresh reviews to see the latest version." :
-      "Could not confirm the review. Refresh reviews before trying again.";
+    p.status.textContent = error.status === 409 ? tr("This review changed. Refresh reviews to see the latest version.") :
+      tr("Could not confirm the review. Refresh reviews before trying again.");
   }
 
   // Remove actions promptly after a change in permission, assignment or state.
@@ -83,7 +84,7 @@ window.qualityFeedback = (() => {
         const data = await request(p.url, undefined, undefined, 4000);
         if (!current(p) || p.saving || p.view !== generation) return;
         if (p.id && JSON.stringify(data) !== JSON.stringify(generation)) {
-          render(p, data, "Review updated.");
+          render(p, data, tr("Review updated."));
         } else if (!p.id && JSON.stringify(data) !== JSON.stringify(generation)) {
           list(p, data);
         } else monitor(p);
@@ -97,7 +98,7 @@ window.qualityFeedback = (() => {
     if (!current(p)) return;
     p.view = data;
     const items = data.items;
-    p.status.textContent = items.length ? "Your most recent shared chat evaluations, up to 100." : "No chat evaluations shared yet.";
+    p.status.textContent = items.length ? tr("Your most recent shared chat evaluations, up to 100.") : tr("No chat evaluations shared yet.");
     p.body.replaceChildren(...items.map(item => button(historyTime.format(new Date(item.sharedAt)) +
       " · " + history[item.status] + " · " + item.interactionId.slice(-8), () => open(item.interactionId, true))));
     monitor(p);
@@ -124,19 +125,19 @@ window.qualityFeedback = (() => {
     p.view = view;
     p.status.textContent = message;
     const body = p.body;
-    body.replaceChildren(make("p", "Scorecard version " + view.form.number + " · Review revision " + view.revision, "hint"));
+    body.replaceChildren(make("p", tr("Scorecard version ") + view.form.number + tr(" · Review revision ") + view.revision, "hint"));
     const { evaluation, calibration } = view;
     if (evaluation) {
-      body.append(make("strong", evaluation.score + "% · " + evaluation.earned + " of " + evaluation.possible + " points"));
+      body.append(make("strong", evaluation.score + "% · " + evaluation.earned + tr(" of ") + evaluation.possible + tr(" points")));
       const answers = make("ul", "", "quality-answers");
-      for (const q of view.form.questions) answers.append(make("li", q.text + " · " + (evaluation.answers[q.id] ? "Yes" : "No")));
+      for (const q of view.form.questions) answers.append(make("li", q.text + " · " + (evaluation.answers[q.id] ? tr("Yes") : tr("No"))));
       body.append(answers);
     }
     if (calibration) {
-      body.append(make("strong", "Primary " + calibration.primary + "% · Independent " + calibration.independent + "%"));
+      body.append(make("strong", tr("Primary ") + calibration.primary + tr("% · Independent ") + calibration.independent + "%"));
       const changed = view.form.questions.filter(q => calibration.differences.includes(q.id));
-      body.append(make("p", changed.length ? "The reviewers disagreed on " + changed.length +
-        (changed.length === 1 ? " question." : " questions.") : "Both reviewers agreed on every answer."));
+      body.append(make("p", changed.length ? tr("The reviewers disagreed on ") + changed.length +
+        (changed.length === 1 ? tr(" question.") : tr(" questions.")) : tr("Both reviewers agreed on every answer.")));
       for (const q of changed) body.append(make("p", q.text));
     }
     for (const step of view.history ?? []) {
@@ -144,17 +145,17 @@ window.qualityFeedback = (() => {
       if (step.note) body.append(make("p", step.note));
     }
     if (view.blocked) {
-      body.append(make("p", view.blocked === "capacity" ? "Finish an open coaching plan before assigning another." :
-        "The handling agent and primary reviewer must both be active before the review can continue."));
+      body.append(make("p", view.blocked === "capacity" ? tr("Finish an open coaching plan before assigning another.") :
+        tr("The handling agent and primary reviewer must both be active before the review can continue.")));
     } else if (!p.mine && !calibration && !view.actions.length) {
-      body.append(make("p", view.revision === 1 ? "A different Quality reviewer must score this chat before sharing." :
-        "Calibration is complete. Only the two reviewers may view the comparison."));
+      body.append(make("p", view.revision === 1 ? tr("A different Quality reviewer must score this chat before sharing.") :
+        tr("Calibration is complete. Only the two reviewers may view the comparison.")));
     }
     for (const action of view.actions) {
       const form = make("form", "", "form-stack");
       let input;
       if (action === "calibrate") {
-        form.append(make("p", "Score every question independently. The comparison appears after submission."));
+        form.append(make("p", tr("Score every question independently. The comparison appears after submission.")));
         for (const q of view.form.questions) form.append(gradeQuestion(q));
       }
       if (notes[action]) {
@@ -181,12 +182,12 @@ window.qualityFeedback = (() => {
         if (action === "calibrate") cmd.answers = Object.fromEntries([...new FormData(form)].map(([k, v]) => [k, v === "yes"]));
         p.saving = true;
         clearTimeout(p.timer);
-        p.status.textContent = "Saving review…";
+        p.status.textContent = tr("Saving review…");
         for (const control of p.root.querySelectorAll("button,input,textarea")) control.disabled = true;
         try {
           const result = await request(p.url, cmd);
           p.saving = false;
-          render(p, result, "Review saved.");
+          render(p, result, tr("Review saved."));
         } catch (error) {
           p.saving = false;
           fail(p, error);

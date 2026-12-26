@@ -86,6 +86,7 @@ test("a late transcript or rubric never restores evidence after hiding the tab o
     const data = {interactionId:"id", messages:[{text:"private"}], evaluation:{scorecardId:"card",version:1}};
     let resolve, calls = 0;
     const page = {
+      appText: source => source,
       session:{role:"quality"}, quality:{page:"reviews"}, window:{}, document:{hidden:false},
       find, evidencePath:()=>"/chat", scorecardVersionPath:()=>"/rubric",
       request(path) {

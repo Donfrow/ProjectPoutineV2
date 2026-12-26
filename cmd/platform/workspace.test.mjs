@@ -11,9 +11,41 @@ function section(start, end) {
   return source.slice(begin, stop);
 }
 
+test("GUI-3 French labels preserve assignment values, subjects and voice retry state", () => {
+  const labels = JSON.parse(readFileSync(new URL("./web/i18n/app.json", import.meta.url), "utf8"));
+  const fields = {};
+  const ui = {
+    PoutineUI: { translator: scope => {
+      assert.equal(scope, "app");
+      return key => labels[key] ?? key;
+    } },
+    find: id => fields[id] ??= {},
+    Option: class { constructor(text, value) { Object.assign(this, { text, value }); } },
+    showCapacity() {},
+    notice() { fields.notice.textContent = ""; },
+  };
+  runInNewContext(section("const appText =", "const find =") +
+    section("const voiceEndUncertainMessage", "let dispositionChoiceRequired") +
+    section("function voiceHoldFor(", "function browserVoiceMuted(") +
+    section("function showAssignments(", "function renderAgent(data)"), ui);
+  const picker = fields["assignment-picker"] = { options: [], replaceChildren(...items) { this.options = items; } };
+  const work = { id: "fixed-id", subject: "Queues", state: "offered" };
+  ui.showAssignments({ work, assignments: [{ work }], digitalMax: 2 });
+  assert.equal(picker.value, work.id);
+  assert.equal(picker.options[0].text, "1. Offre · Queues");
+  const message = labels["Could not confirm the hold request. Retry the same request."];
+  assert.match(message, /mise en attente/);
+  fields.notice = { textContent: message };
+  ui.voiceHoldAttempt = { uncertain: true };
+  ui.syncVoiceHold({});
+  assert.equal(fields.notice.textContent, "");
+  assert.equal(ui.voiceHoldAttempt, null);
+});
+
 // Evaluate only the new polling code, without booting an authenticated browser.
 function workspace(request) {
   const state = {
+    appText: source => source,
     session: { role: "agent" }, document: { hidden: false }, stateLabels: {}, request,
     Date: { now: Date.now, parse: Date.parse },
     operation: fn => fn(),
@@ -38,7 +70,7 @@ const lease = (generation, ms = 30000) => ({
 });
 
 test("admin intake rejects missing queues, reserved IDs and oversized UTF-8 values", () => {
-  const ui = {TextEncoder};
+  const ui = {TextEncoder, appText: source => source};
   runInNewContext(section("function intakeProblem(", "function updateIntakeControls("),ui);
   assert.match(ui.intakeProblem("", "abc", "test"), /queue/);
   assert.match(ui.intakeProblem("q", " CHAT:123", "test"), /reserved/);
@@ -113,6 +145,7 @@ for (const status of [0, 502, 503, "truncated"]) {
   test("keeps the intake form for an identical retry after " + status, async () => {
     let submit;
     const ui = {
+      appText: source => source,
       session: {role:"admin"},
       bindForm: (_, action) => { submit = action; },
       request: async () => {
@@ -166,6 +199,7 @@ function historyWorkspace(request) {
   const status = {};
   const elements = { "history-table": table, "history-status": status, "history-rows": { replaceChildren() { rows.length = 0; } } };
   const ui = {
+    appText: source => source,
     session: { role: "admin" }, request, rows, table, status,
     find: id => elements[id],
     document: { createElement: () => ({}) },

@@ -347,10 +347,12 @@ async function exercise() {
 
 const read = file => fs.readFileSync(path.join(__dirname,file),"utf8");
 const test = exercise.toString().replace("/* INSERT SHELL */", () => read("admin/shell.js"));
+const app = read("../platform/web/app.js");
 const html = `<!doctype html><style>${read("../platform/web/app.css")}${read("admin/shell.css")}${read("admin/directory.css")}</style>
 <div class="rail" hidden><nav id="navigation"></nav></div>
 <button id="admin-refresh" hidden></button><div id="admin"></div>
-<script>${read("../platform/web/app.js").match(/function agentStationCapacity\(data\) \{[\s\S]*?\n\}/)[0]}
+<script>${app.match(/^const appText = .*$/m)[0]}
+${app.match(/function agentStationCapacity\(data\) \{[\s\S]*?\n\}/)[0]}
 ${read("admin/people.js")}
 ${read("admin/directory.js")}
 ${read("admin/routing.js")}

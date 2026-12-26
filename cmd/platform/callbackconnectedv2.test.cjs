@@ -5,6 +5,7 @@ function setup(){
  let now=Date.parse("2026-12-23T10:00:00Z"),mono=100;
  const date=delta=>new Date(now+delta).toISOString();
  const scope={Date:class extends Date{static now(){return now}},performance:{now:()=>mono},clearTimeout(){},setTimeout(){}};
+ scope.appText=source=>source;
  const segment=source.slice(source.indexOf("function callbackBrowserClock("),source.indexOf("function renderAgentCallback("));
  vm.runInNewContext(segment,scope);
  const a={attemptId:"a",interactionId:"i",requestId:"q",revision:3,deadline:date(30000),hardCutoff:mono+30000,answer:true,active:true,peer:{connectionState:"connected",iceConnectionState:"completed"}};

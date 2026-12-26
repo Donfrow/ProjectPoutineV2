@@ -26,6 +26,7 @@ function workspace(role = "admin") {
   form.elements = { reviewerId: {value:""}, queueId: {value:"queue"} };
   form.submit = {};
   const ctx = vm.createContext({
+    appText: source => source,
     window: {addEventListener() {}}, document: {createElement: () => new Element()},
     busy: false, operatorMode: false, find, session: {role}, agentSnapshot: null,
     voicemailGrants: null, recordingGrants: null, playbackRead: 0, RequestError: Error,

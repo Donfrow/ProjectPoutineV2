@@ -1,6 +1,7 @@
 // GWY-2. A change signal never carries work or grants. Always retrieve the
 // authoritative, current snapshot through the same role and session checks.
 window.workspaceStream = (() => {
+  const tr = globalThis.PoutineUI?.translator("work") || (source => source);
   let owner;
   let retry;
   let backoff = 1000;
@@ -31,13 +32,13 @@ window.workspaceStream = (() => {
     function failed() {
       if (!current()) return;
       stop();
-      status().textContent = "Live updates interrupted. Checking every five seconds and reconnecting.";
+      status().textContent = tr("Live updates interrupted. Checking every five seconds and reconnecting.");
       retryButton().hidden = false;
       retry = setTimeout(connect, backoff + Math.floor(Math.random() * 750));
       backoff = Math.min(30000, 2 * backoff);
       void refresh();
     }
-    status().textContent = "Connecting live updates…";
+    status().textContent = tr("Connecting live updates…");
     try {
       if (location.protocol !== "https:" || typeof WebSocket !== "function") throw Error();
       const path = "/api/" + account.role + "/updates/";
@@ -45,7 +46,7 @@ window.workspaceStream = (() => {
       if (!current()) return;
       if (ticket?.tenantId !== account.tenantId || ticket.userId !== account.userId) {
         welcome(true);
-        notice("The signed-in account changed. Sign in again.", true);
+        notice(tr("The signed-in account changed. Sign in again."), true);
         return;
       }
       if (!/^[A-Za-z0-9_-]{95}$/.test(ticket.ticket)) throw Error();
@@ -62,7 +63,7 @@ window.workspaceStream = (() => {
             signal.revision !== attempt.revision + 1 || (!attempt.revision && signal.type !== "refresh")) return failed();
         clearTimeout(attempt.deadline);
         attempt.deadline = setTimeout(failed, 12000);
-        if (!attempt.revision) status().textContent = "Live updates connected.";
+        if (!attempt.revision) status().textContent = tr("Live updates connected.");
         attempt.revision = signal.revision;
         backoff = 1000;
         if (signal.type === "refresh") void refresh();
@@ -71,7 +72,7 @@ window.workspaceStream = (() => {
       if (!current()) return;
       if (error.status === 401 || error.status === 403) {
         welcome(true);
-        notice("Workspace access ended. Sign in again.", true);
+        notice(tr("Workspace access ended. Sign in again."), true);
       } else failed();
     }
   }

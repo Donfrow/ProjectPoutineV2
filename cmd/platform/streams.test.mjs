@@ -106,6 +106,7 @@ function assignmentView() {
   const find = id => elements[id] ??= {children:[], options:[], replaceChildren(...children) { this.options = children; }};
   const noop = () => {};
   const env = { find, document:{createElement:tag=>({tag})}, Option:class {constructor(text,value){ Object.assign(this, {text,value}); }},
+    appText: source => source,
     session:{role:"agent"}, agentFresh:true, busy:false, agentChat:null, agentSMS:null,
     completionAttempt:null, callLaterAttempt:null, updateCompletionControls:noop, updateCallLaterControls:noop,
     renderAgentCallback:noop };

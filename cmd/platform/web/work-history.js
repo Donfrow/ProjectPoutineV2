@@ -2,13 +2,14 @@
 // Never retain rows across an account, scope or filter change.
 window.workHistory = (() => {
   "use strict";
+  const tr = globalThis.PoutineUI?.translator("work") || (source => source);
 
   const types = {
-    voice: "Voice", callback: "Callback", voicemail: "Voicemail", chat: "Web chat",
-    sms: "SMS", email: "Email", whatsapp: "WhatsApp", customapi: "Custom API", synthetic: "Synthetic"
+    voice: tr("Voice"), callback: tr("Callback"), voicemail: tr("Voicemail"), chat: tr("Web chat"),
+    sms: tr("SMS"), email: tr("Email"), whatsapp: tr("WhatsApp"), customapi: tr("Custom API"), synthetic: tr("Synthetic")
   };
-  const state = value => value === "callback_reserved" ? "Reserved" :
-    stateLabels[value.replace(/^callback_/, "")] || "Unknown";
+  const state = value => value === "callback_reserved" ? tr("Reserved") :
+    stateLabels[value.replace(/^callback_/, "")] || tr("Unknown");
   function make(tag, text = "", cls = "") {
     const node = document.createElement(tag);
     node.className = cls;
@@ -65,7 +66,7 @@ window.workHistory = (() => {
       setRows(name, data.rows, columns, "");
       region.hidden = !data.rows.length;
       if (status.textContent !== message) status.textContent = message;
-      fresh.textContent = "Snapshot at " + historyTime.format(new Date(data.asOf));
+      fresh.textContent = tr("Snapshot at ") + historyTime.format(new Date(data.asOf));
     }
     return { clear, render, region };
   }
@@ -81,18 +82,18 @@ window.workHistory = (() => {
   function livePanel(owner, agentView) {
     const { root, account } = owner;
     const key = agentView ? "agentId" : "queueId";
-    const title = agentView ? "Current assignments" : "Waiting work and offers";
-    const pick = agentView ? "Choose an agent" : "Choose a queue";
+    const title = agentView ? tr("Current assignments") : tr("Waiting work and offers");
+    const pick = agentView ? tr("Choose an agent") : tr("Choose a queue");
     const controls = make("div", "", "report-filters");
-    const target = field(controls, agentView ? "Agent" : "Queue", key, null, []);
-    const filter = agentView ? null : field(controls, "Queue state", "state", null, [
-      ["", "Waiting and offered"], ["pending", "Waiting"], ["offered", "Offered"]
+    const target = field(controls, agentView ? tr("Agent") : tr("Queue"), key, null, []);
+    const filter = agentView ? null : field(controls, tr("Queue state"), "state", null, [
+      ["", tr("Waiting and offered")], ["pending", tr("Waiting")], ["offered", tr("Offered")]
     ]);
-    const refresh = button("Refresh list", () => load(true));
+    const refresh = button(tr("Refresh list"), () => load(true));
     controls.append(refresh);
     root.append(make("h2", title), controls);
     const output = results(root, "live-" + key, title, [
-      "Work reference", agentView ? "Queue" : "Offered to", "Type", "State", "Since queue entry", "Offer expires"
+      tr("Work reference"), agentView ? tr("Queue") : tr("Offered to"), tr("Type"), tr("State"), tr("Since queue entry"), tr("Offer expires")
     ]);
     let version = 0;
     let scope;
@@ -102,20 +103,20 @@ window.workHistory = (() => {
       const read = ++version;
       refresh.disabled = !target.value;
       if (filter) filter.disabled = !target.value;
-      if (!target.value) return output.clear(target.disabled ? "No matching assignments are visible." : pick + " to view work.");
-      if (clear) output.clear("Loading current work…");
+      if (!target.value) return output.clear(target.disabled ? tr("No matching assignments are visible.") : pick + tr(" to view work."));
+      if (clear) output.clear(tr("Loading current work…"));
       const query = new URLSearchParams({ [key]: target.value });
       if (filter?.value) query.set("state", filter.value);
       try {
         const data = await requestJSON("/api/supervisor/work?" + query, { headers: reportHeaders(account), timeout: 4000 });
         if (!ready() || read !== version) return;
-        const total = data.total + (agentView ? " occupied slots in visible queues." : " waiting or offered items matching this view.");
-        output.render(data, data.truncated ? total + " Showing the oldest " + data.rows.length + "." : total, item => {
+        const total = data.total + (agentView ? tr(" occupied slots in visible queues.") : tr(" waiting or offered items matching this view."));
+        output.render(data, data.truncated ? total + tr(" Showing the oldest ") + data.rows.length + "." : total, item => {
           const age = Date.parse(data.asOf) - Date.parse(item.enqueuedAt);
           return [
             item.taskId, agentView ? item.queue : item.agent || "—",
-            item.kind === "standard" ? "Standard" : types[item.kind] || "Unknown",
-            state(item.state), age >= 0 ? duration(age / 1000) : "Unknown",
+            item.kind === "standard" ? tr("Standard") : types[item.kind] || tr("Unknown"),
+            state(item.state), age >= 0 ? duration(age / 1000) : tr("Unknown"),
             item.offerExpiresAt ? historyTime.format(new Date(item.offerExpiresAt)) : "—"
           ];
         });
@@ -123,8 +124,8 @@ window.workHistory = (() => {
         if (!ready() || read !== version) return;
         if (error.status === 401) return welcome(true);
         output.clear(error.status === 404 || error.status === 403
-          ? "Access has changed. Refresh the live queues."
-          : "Current work is unavailable. Refresh the list to retry.");
+          ? tr("Access has changed. Refresh the live queues.")
+          : tr("Current work is unavailable. Refresh the list to retry."));
       }
     }
     target.addEventListener("change", () => load(true));
@@ -172,15 +173,15 @@ window.workHistory = (() => {
 
   function inspect(leg) {
     const detail = make("details");
-    detail.append(make("summary", "Details"));
+    detail.append(make("summary", tr("Details")));
     const temporal = [
-      ["Queued", leg.enqueuedAt], ["Picked up", leg.acceptedAt],
-      ["Confirmed wrap-up", leg.wrapAt], ["Completed or transferred", leg.endedAt]
+      [tr("Queued"), leg.enqueuedAt], [tr("Picked up"), leg.acceptedAt],
+      [tr("Confirmed wrap-up"), leg.wrapAt], [tr("Completed or transferred"), leg.endedAt]
     ];
     for (const [label, time] of temporal) {
-      detail.append(make("p", label + " · " + (time ? historyTime.format(new Date(time)) : "Unavailable")));
+      detail.append(make("p", label + " · " + (time ? historyTime.format(new Date(time)) : tr("Unavailable"))));
     }
-    detail.append(make("p", "Work reference · " + leg.taskId));
+    detail.append(make("p", tr("Work reference · ") + leg.taskId));
     return detail;
   }
 
@@ -188,28 +189,28 @@ window.workHistory = (() => {
     reset();
     if (account !== session || account?.role !== "agent") return;
     const root = find("agent-history");
-    const title = "My handled work";
+    const title = tr("My handled work");
     const form = make("form", "", "report-filters");
     form.autocomplete = "off";
-    const preset = field(form, "Pickup dates", "period", null, [
-      ["1", "Today"], ["yesterday", "Yesterday"], ["7", "Last 7 days"], ["30", "Last 30 days"], ["custom", "Custom"]
+    const preset = field(form, tr("Pickup dates"), "period", null, [
+      ["1", tr("Today")], ["yesterday", tr("Yesterday")], ["7", tr("Last 7 days")], ["30", tr("Last 30 days")], ["custom", tr("Custom")]
     ]);
-    const from = field(form, "From", "from", "date");
-    const through = field(form, "Through", "through", "date");
-    const channel = field(form, "Task type", "channel", null, [["", "All types"], ...Object.entries(types)]);
-    const queue = field(form, "Queue name contains", "queue", "search");
-    const disposition = field(form, "Disposition contains", "disposition", "search");
-    const run = make("button", "Search history");
+    const from = field(form, tr("From"), "from", "date");
+    const through = field(form, tr("Through"), "through", "date");
+    const channel = field(form, tr("Task type"), "channel", null, [["", tr("All types")], ...Object.entries(types)]);
+    const queue = field(form, tr("Queue name contains"), "queue", "search");
+    const disposition = field(form, tr("Disposition contains"), "disposition", "search");
+    const run = make("button", tr("Search history"));
     run.type = "submit";
     form.append(run);
     const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
     root.replaceChildren(make("h2", title), make("p",
-      "Your pickups, including transferred calls. Choose up to 31 days in " + zone + ".", "hint"), form);
+      tr("Your pickups, including transferred calls. Choose up to 31 days in ") + zone + ".", "hint"), form);
     root.hidden = false;
-    const output = results(root, "handled-rows", title, ["Picked up", "Queue", "Task type", "State", "Disposition", "Timeline"]);
+    const output = results(root, "handled-rows", title, [tr("Picked up"), tr("Queue"), tr("Task type"), tr("State"), tr("Disposition"), tr("Timeline")]);
     const pages = make("div", "", "actions");
-    const newer = button("Newer", () => search(offset - 1));
-    const older = button("Older", () => search(offset + 1));
+    const newer = button(tr("Newer"), () => search(offset - 1));
+    const older = button(tr("Older"), () => search(offset + 1));
     pages.append(newer, older);
     root.append(pages);
     const day = 86400000;
@@ -231,7 +232,7 @@ window.workHistory = (() => {
       pages.hidden = true;
       const span = through.valueAsNumber - from.valueAsNumber;
       run.disabled = !(span >= 0 && span <= 30 * day) || through.value >= "9999-12-31";
-      output.clear(run.disabled ? "Choose a valid date range of 1 to 31 days." : "Search to load your work.");
+      output.clear(run.disabled ? tr("Choose a valid date range of 1 to 31 days.") : tr("Search to load your work."));
     }
     personal = { root, account, invalidate };
     applyPreset();
@@ -258,7 +259,7 @@ window.workHistory = (() => {
       if (cursors[index]) query.set("cursor", cursors[index]);
       run.disabled = true;
       pages.hidden = true;
-      output.clear("Loading your work…");
+      output.clear(tr("Loading your work…"));
       try {
         const data = await requestJSON("/api/agent/history?" + query, { headers: reportHeaders(account), timeout: 4000 });
         if (!current()) return;
@@ -268,16 +269,16 @@ window.workHistory = (() => {
         newer.disabled = offset === 0;
         older.disabled = !data.nextCursor;
         pages.hidden = newer.disabled && older.disabled;
-        output.render(data, data.rows.length ? "Page " + (offset + 1) + " · Newest pickups first." : "No matching work.", leg => [
-          historyTime.format(new Date(leg.acceptedAt)), leg.queue, types[leg.channel] || "Unknown", state(leg.state),
-          leg.receipt ? leg.disposition || "None selected" : "Unavailable", inspect(leg)
+        output.render(data, data.rows.length ? tr("Page ") + (offset + 1) + tr(" · Newest pickups first.") : tr("No matching work."), leg => [
+          historyTime.format(new Date(leg.acceptedAt)), leg.queue, types[leg.channel] || tr("Unknown"), state(leg.state),
+          leg.receipt ? leg.disposition || tr("None selected") : tr("Unavailable"), inspect(leg)
         ]);
         if (data.rows.length) output.region.focus();
       } catch (error) {
         if (!current()) return;
         if (error.status === 401) return welcome(true);
-        output.clear(error.status === 422 ? "Check the dates and filters, then search again." :
-          "Could not load your work. Search again to retry.");
+        output.clear(error.status === 422 ? tr("Check the dates and filters, then search again.") :
+          tr("Could not load your work. Search again to retry."));
       } finally {
         if (current()) run.disabled = false;
       }

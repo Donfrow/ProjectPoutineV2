@@ -1,59 +1,62 @@
 "use strict";
 
+// GUI-3. Only translate authored labels at their definitions. API values and tenant text stay intact.
+const appText = globalThis.PoutineUI?.translator("app") || (source => source);
+
 const find = (id) => document.getElementById(id);
 const operatorMode = location.hostname === "127.0.0.1";
 const pages = ["welcome", "system", "system-users", "system-password", "admin", "agent", "supervisor", "reporting", "quality"];
 const adminSections = {
-  agents: ["Agents", "Set up the people who handle interactions."],
-  queues: ["Queues", "Create queues and assign the agents who serve them."],
-  callbacks: ["Callbacks", "Choose why and when agents can schedule another attempt. Refresh discards unsaved edits."],
-  interactions: ["Interactions", "Queue synthetic interactions and review their current state."],
-  "local-sms": ["Local SMS", "Map signed local SMS fixtures to a queue."],
-  dispositions: ["Dispositions", "Create optional completion codes for tenant agents."],
-  operations: ["Operations", "Manage Supervisor, Reporting and Quality accounts and queue access."],
-  workflows: ["Workflows", "Author, preview and publish a local workflow revision."],
-  history: ["History", "Review the latest 50 events. “Task received” confirms intake. Queue wait starts at “Interaction queued”. New events may take a moment to appear."],
+  agents: [appText("Agents"), appText("Set up the people who handle interactions.")],
+  queues: [appText("Queues"), appText("Create queues and assign the agents who serve them.")],
+  callbacks: [appText("Callbacks"), appText("Choose why and when agents can schedule another attempt. Refresh discards unsaved edits.")],
+  interactions: [appText("Interactions"), appText("Queue synthetic interactions and review their current state.")],
+  "local-sms": [appText("Local SMS"), appText("Map signed local SMS fixtures to a queue.")],
+  dispositions: [appText("Dispositions"), appText("Create optional completion codes for tenant agents.")],
+  operations: [appText("Operations"), appText("Manage Supervisor, Reporting and Quality accounts and queue access.")],
+  workflows: [appText("Workflows"), appText("Author, preview and publish a local workflow revision.")],
+  history: [appText("History"), appText("Review the latest 50 events. “Task received” confirms intake. Queue wait starts at “Interaction queued”. New events may take a moment to appear.")],
 };
 const stateLabels = {
-  pending: "Waiting",
-  offered: "Offered",
-  connecting: "Connecting",
-  active: "In progress",
-  wrap_up: "Wrap-up",
-  completed: "Completed",
-  abandoned: "Abandoned",
-  voice_timed_out: "Call timed out",
-  interrupted: "Call interrupted or unclassified",
-  transferred: "Transferred",
+  pending: appText("Waiting"),
+  offered: appText("Offered"),
+  connecting: appText("Connecting"),
+  active: appText("In progress"),
+  wrap_up: appText("Wrap-up"),
+  completed: appText("Completed"),
+  abandoned: appText("Abandoned"),
+  voice_timed_out: appText("Call timed out"),
+  interrupted: appText("Call interrupted or unclassified"),
+  transferred: appText("Transferred"),
 };
 const eventLabels = new Map([
-  ["task.received", "Task received"],
-  ["interaction.enqueued", "Interaction queued"],
-  ["offer.created", "Offer made"],
-  ["offer.accepted", "Offer accepted"],
-  ["offer.declined", "Offer declined"],
-  ["offer.expired", "Offer expired"],
-  ["interaction.wrap_up", "Wrap-up started"],
-  ["interaction.completed", "Interaction completed"],
-  ["interaction.abandoned", "Interaction abandoned"],
-  ["interaction.voice_timed_out", "Voice call timed out"],
-  ["interaction.interrupted", "Voice observation interrupted"],
-  ["interaction.voice_end_unknown", "Voice call ended with an unclassified cause"],
-  ["interaction.voice_connect_requested", "Agent requested a voice connection"],
-  ["interaction.voice_bridged", "Voice call connected"],
-  ["interaction.voice_connect_failed", "Voice connection failed"],
-  ["interaction.voice_wrap_unconfirmed", "Voice wrap-up started after loss of call status"],
-  ["interaction.voice_end_requested", "Agent requested to end the call"],
-  ["interaction.voice_transferred", "Call transferred to another queue"],
-  ["interaction.voice_transfer_arrived", "Transferred call entered the queue"],
+  ["task.received", appText("Task received")],
+  ["interaction.enqueued", appText("Interaction queued")],
+  ["offer.created", appText("Offer made")],
+  ["offer.accepted", appText("Offer accepted")],
+  ["offer.declined", appText("Offer declined")],
+  ["offer.expired", appText("Offer expired")],
+  ["interaction.wrap_up", appText("Wrap-up started")],
+  ["interaction.completed", appText("Interaction completed")],
+  ["interaction.abandoned", appText("Interaction abandoned")],
+  ["interaction.voice_timed_out", appText("Voice call timed out")],
+  ["interaction.interrupted", appText("Voice observation interrupted")],
+  ["interaction.voice_end_unknown", appText("Voice call ended with an unclassified cause")],
+  ["interaction.voice_connect_requested", appText("Agent requested a voice connection")],
+  ["interaction.voice_bridged", appText("Voice call connected")],
+  ["interaction.voice_connect_failed", appText("Voice connection failed")],
+  ["interaction.voice_wrap_unconfirmed", appText("Voice wrap-up started after loss of call status")],
+  ["interaction.voice_end_requested", appText("Agent requested to end the call")],
+  ["interaction.voice_transferred", appText("Call transferred to another queue")],
+  ["interaction.voice_transfer_arrived", appText("Transferred call entered the queue")],
 ]);
-const historyTime = new Intl.DateTimeFormat(undefined, {
+const historyTime = new Intl.DateTimeFormat(globalThis.PoutineUI?.locale, {
   year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit", timeZoneName: "short",
 });
-const utcTime = new Intl.DateTimeFormat(undefined, {
+const utcTime = new Intl.DateTimeFormat(globalThis.PoutineUI?.locale, {
   year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit", timeZone: "UTC", timeZoneName: "short",
 });
-const roleLabels = { admin: "Admin", agent: "Agent", supervisor: "Supervisor", reporting: "Reporting", quality: "Quality" };
+const roleLabels = { admin: appText("Admin"), agent: appText("Agent"), supervisor: appText("Supervisor"), reporting: appText("Reporting"), quality: appText("Quality") };
 // A bookmark narrows which authenticated session this page may display.
 // Tenant identity and role always come from the session response.
 function readTenantBookmark(search) {
@@ -100,8 +103,8 @@ let agentPollQueued = false;
 let browserVoice = null;
 let browserVoiceIssue = null;
 let browserRecovery = null;
-const voiceEndUncertainMessage = "Could not confirm the end call request. Retry the same request.";
-const voiceHoldUncertainMessage = "Could not confirm the hold request. Retry the same request.";
+const voiceEndUncertainMessage = appText("Could not confirm the end call request. Retry the same request.");
+const voiceHoldUncertainMessage = appText("Could not confirm the hold request. Retry the same request.");
 const voiceHoldStates = new Set(["active", "holding", "held", "resuming"]);
 let dispositionChoiceRequired = false;
 let dispositionDirectory = { codes: [], groups: [], queues: [] };
@@ -154,7 +157,7 @@ async function request(path, body, token, timeout, method) {
   let headers;
   if (path === "/api/admin/setup" || path === "/api/admin/setup/preview") {
     if (session?.role !== "admin" || !session.tenantId || !session.userId) {
-      throw new RequestError(401, "Sign in as a tenant administrator again.");
+      throw new RequestError(401, appText("Sign in as a tenant administrator again."));
     }
     headers = reportHeaders(session);
   }
@@ -177,12 +180,12 @@ async function requestJSON(path, { body, token, timeout = 10000, method = "POST"
       signal: AbortSignal.timeout(timeout),
     });
   } catch {
-    throw new RequestError(0, "Could not reach the workspace. Try again.");
+    throw new RequestError(0, appText("Could not reach the workspace. Try again."));
   }
   if (response.status === 204) return null;
   const data = await response.json().catch(() => null);
   if (!response.ok) {
-    const message = typeof data?.error === "string" ? data.error : "The request could not be completed.";
+    const message = typeof data?.error === "string" ? (globalThis.PoutineUI?.error?.(data.error) ?? data.error) : appText("The request could not be completed.");
     throw new RequestError(response.status, message, data?.issues);
   }
   return data;
@@ -315,7 +318,7 @@ function welcome(moveFocus = false) {
   find("operations-queue-options").replaceChildren();
   find("operations-user-form").reset();
   find("operations-scope-form").reset();
-  find("operations-scope-status").textContent = "Choose a supervisor to review queue access.";
+  find("operations-scope-status").textContent = appText("Choose a supervisor to review queue access.");
   supervisorRequest += 1;
   globalThis.workHistory?.reset();
   clearSupervisor("");
@@ -335,33 +338,39 @@ function welcome(moveFocus = false) {
   find("sms-binding-form").reset();
   find("sms-binding-rows").replaceChildren();
   clearSMSSigningKey();
-  for (const select of find("admin").querySelectorAll("select")) select.replaceChildren();
-  find("tenant-label").textContent = "Local environment";
+  // Clear tenant-specific choices. The four authored lists are also used
+  // after a sign-in on this document and have no remote loader.
+  for (const select of find("admin").querySelectorAll("select")) {
+    if (select.hasAttribute("data-fixed-options")) select.selectedIndex = 0;
+    else select.replaceChildren();
+  }
+  find("tenant-label").textContent = appText("Local environment");
   find("account-label").textContent = "";
-  find("workspace-name").textContent = operatorMode ? "System Admin" : "Tenant workspace";
-  find("welcome-title").textContent = operatorMode ? "System Admin sign-in" : "Sign in to your workspace";
+  find("workspace-name").textContent = operatorMode ? appText("System Admin") : appText("Tenant workspace");
+  find("welcome-title").textContent = operatorMode ? appText("System Admin sign-in") : appText("Sign in to your workspace");
   find("welcome-copy").textContent = operatorMode
-    ? "Enter your System Admin username and password."
-    : "Enter your tenant sign-in name and account credentials.";
+    ? appText("Enter your System Admin username and password.")
+    : appText("Enter your tenant sign-in name and account credentials.");
   find("operator-login").hidden = !operatorMode;
   find("tenant-login").hidden = operatorMode;
   if (tenantBookmark) {
     const login = find("tenant-login");
     if (tenantBookmark.invalid) {
       login.hidden = true;
-      find("welcome-title").textContent = "Invalid workspace link";
-      find("welcome-copy").textContent = "Check the tenant name and workspace in the link. ";
+      find("welcome-title").textContent = appText("Invalid workspace link");
+      find("welcome-copy").textContent = appText("Check the tenant name and workspace in the link. ");
     } else {
       const input = login.elements.tenant;
       input.defaultValue = input.value = tenantBookmark.tenant;
       input.readOnly = true;
-      const label = tenantBookmark.role ? roleLabels[tenantBookmark.role] + " workspace" : "workspace";
-      find("welcome-title").textContent = "Sign in to the " + label;
-      find("welcome-copy").textContent = "Use your account for " + tenantBookmark.tenant + ". ";
+      find("welcome-title").textContent = tenantBookmark.role
+        ? appText("Sign in to the {role} workspace").replace("{role}", roleLabels[tenantBookmark.role])
+        : appText("Sign in to the workspace");
+      find("welcome-copy").textContent = appText("Use your account for ") + tenantBookmark.tenant + ". ";
     }
     const general = document.createElement("a");
     general.href = "/";
-    general.textContent = "Open general sign-in";
+    general.textContent = appText("Open general sign-in");
     find("welcome-copy").append(general);
   }
   navigation([]);
@@ -384,9 +393,9 @@ async function operation(action, control) {
   } catch (error) {
     if (error.status === 401 && (session || operatorAccount)) {
       welcome(true);
-      notice("Your access has ended. Sign in again.", true);
+      notice(appText("Your access has ended. Sign in again."), true);
     } else {
-      notice(error instanceof RequestError ? error.message : "The workspace could not complete the request.", true);
+      notice(error instanceof RequestError ? error.message : appText("The workspace could not complete the request."), true);
     }
   } finally {
     busy = false;
@@ -445,7 +454,7 @@ function setRows(id, records, columns, emptyText) {
 function fillSelect(select, records, label, empty) {
   const selected = select.value;
   select.replaceChildren();
-  const placeholder = new Option(records.length ? "Choose " + empty : "No options available", "");
+  const placeholder = new Option(records.length ? appText("Choose ") + empty : appText("No options available"), "");
   placeholder.disabled = true;
   select.append(placeholder);
   for (const record of records) select.append(new Option(label(record), record.id));
@@ -453,7 +462,7 @@ function fillSelect(select, records, label, empty) {
 }
 
 function tenantRows(data) {
-  setRows("tenant-rows", data?.tenants ?? [], (tenant) => [tenant.name, tenant.slug], "No tenants have been created.");
+  setRows("tenant-rows", data?.tenants ?? [], (tenant) => [tenant.name, tenant.slug], appText("No tenants have been created."));
 }
 
 async function refreshOperator() {
@@ -463,21 +472,21 @@ async function refreshOperator() {
 async function refreshSystemUsers() {
   const { users } = await request("/api/system/users");
   setRows("system-user-rows", users ?? [], (user) => [
-    user.username, user.mustChange ? "Change required" : "Set",
-  ], "No admin users found.");
+    user.username, user.mustChange ? appText("Change required") : appText("Set"),
+  ], appText("No admin users found."));
 }
 
 async function systemSection(page, moveFocus = true) {
   const required = operatorAccount.mustChange;
   if (required) page = "system-password";
-  const sections = [["system", "Tenants"], ["system-users", "Admin users"], ["system-password", "Change password"]];
+  const sections = [["system", appText("Tenants")], ["system-users", appText("Admin users")], ["system-password", appText("Change password")]];
   navigation(required ? [] : sections.map(([id, label]) => [
     id, label, id === page ? null : () => void operation(() => systemSection(id)),
   ]));
   for (const id of ["provision", "system-create-user", "system-change-password"]) find(id).reset();
   find("system-password-help").textContent = required
-    ? "Enter your temporary password as the current password, then choose a new one to continue."
-    : "Choose a new password for your System Admin account.";
+    ? appText("Enter your temporary password as the current password, then choose a new one to continue.")
+    : appText("Choose a new password for your System Admin account.");
   show(page, moveFocus);
   if (page === "system") await refreshOperator();
   if (page === "system-users") await refreshSystemUsers();
@@ -485,9 +494,9 @@ async function systemSection(page, moveFocus = true) {
 
 async function openSystem(account, moveFocus) {
   operatorAccount = account;
-  find("tenant-label").textContent = "Provider console";
+  find("tenant-label").textContent = appText("Provider console");
   find("account-label").textContent = account.username;
-  find("workspace-name").textContent = "System Admin";
+  find("workspace-name").textContent = appText("System Admin");
   await systemSection("system", moveFocus);
 }
 
@@ -508,14 +517,14 @@ function adminSection(section, moveFocus = false) {
 }
 
 function intakeProblem(queueId, externalId, subject) {
-  if (!queueId) return "Choose a queue first.";
-  if (!externalId.trim() || !subject.trim()) return "Enter an external ID and subject.";
+  if (!queueId) return appText("Choose a queue first.");
+  if (!externalId.trim() || !subject.trim()) return appText("Enter an external ID and subject.");
   if (/^(chat|sms|voice|voicemail|callback|mailbox|whatsapp|customapi|campaign):/i.test(externalId.trim())) {
-    return "Use an external ID without a reserved channel prefix.";
+    return appText("Use an external ID without a reserved channel prefix.");
   }
   const encoder = new TextEncoder();
   if (encoder.encode(externalId.trim()).length > 120 || encoder.encode(subject.trim()).length > 200) {
-    return "Use at most 120 bytes for the external ID and 200 bytes for the subject.";
+    return appText("Use at most 120 bytes for the external ID and 200 bytes for the subject.");
   }
   return "";
 }
@@ -532,12 +541,12 @@ function agentStationCapacity(data) {
   const used = data?.stationCount;
   const limit = data?.stationLimit;
   if (!Number.isSafeInteger(used) || !Number.isSafeInteger(limit) || used < 0 || limit < 0) {
-    return {available:false, message:"Refresh to check station capacity before creating an agent."};
+    return {available:false, message:appText("Refresh to check station capacity before creating an agent.")};
   }
-  const message = used + " of " + limit + " agent stations in use. ";
+  const message = used + appText(" of ") + limit + appText(" agent stations in use. ");
   return {available: used < limit, message: message + (used < limit
-    ? "Creating an agent reserves a station. Phone registration is separate."
-    : "Ask System Admin to raise the limit or remove an unused agent account first.")};
+    ? appText("Creating an agent reserves a station. Phone registration is separate.")
+    : appText("Ask System Admin to raise the limit or remove an unused agent account first."))};
 }
 
 let stationCapacity = agentStationCapacity(null);
@@ -548,24 +557,24 @@ function updateStationCapacity(data) {
 }
 
 function agentRemoval(agent, enabled) {
-  if (!enabled) return "Active";
+  if (!enabled) return appText("Active");
   const action = document.createElement("button");
   action.type = "button";
   action.className = "secondary";
-  action.textContent = "Remove agent";
-  action.setAttribute("aria-label", "Remove agent " + agent.email);
+  action.textContent = appText("Remove agent");
+  action.setAttribute("aria-label", appText("Remove agent ") + agent.email);
   action.disabled = !agent.removable;
   if (action.disabled) {
     const reason = document.createElement("span");
-    reason.append(action, " Finish assigned work and quality follow-ups, reconcile pending calls and ask the operator to drain any transfer route for this agent.");
+    reason.append(action, appText(" Finish assigned work and quality follow-ups, reconcile pending calls and ask the operator to drain any transfer route for this agent."));
     return reason;
   }
   action.addEventListener("click", () => {
-    if (!window.confirm("Remove " + agent.email + "? This ends access and releases their station. History and the email reservation are retained.")) return;
+    if (!window.confirm(appText("Remove ") + agent.email + appText("? This ends access and releases their station. History and the email reservation are retained."))) return;
     void operation(async () => {
       await request("/api/admin/workspaces/" + agent.id + "/remove", {workspace:"agent"});
       await refreshAdmin();
-      notice("Agent removed and station released.");
+      notice(appText("Agent removed and station released."));
     }, action);
   });
   return action;
@@ -573,7 +582,7 @@ function agentRemoval(agent, enabled) {
 
 function renderAdmin(data) {
   find("intake-backlog").textContent = data?.waitingIntake > 0
-    ? data.waitingIntake + " awaiting queue admission. Oldest receipt " + data.oldestIntakeId + ". Refresh to check progress."
+    ? data.waitingIntake + appText(" awaiting queue admission. Oldest receipt ") + data.oldestIntakeId + appText(". Refresh to check progress.")
     : "";
   const agents = data?.agents ?? [];
   const queues = data?.queues ?? [];
@@ -581,23 +590,23 @@ function renderAdmin(data) {
   const queueNames = new Map(queues.map((queue) => [queue.id, queue.name]));
   const agentName = (agent) => agent.displayName || agent.email;
   updateStationCapacity(data);
-  setRows("agent-rows", agents, (agent) => [agentName(agent), agent.email, agent.stationId || "Unavailable",
-    agentRemoval(agent, data.lifecycleEnabled)], "No agents have been created.");
-  setRows("queue-rows", queues, (queue) => [queue.name], "No queues have been created.");
+  setRows("agent-rows", agents, (agent) => [agentName(agent), agent.email, agent.stationId || appText("Unavailable"),
+    agentRemoval(agent, data.lifecycleEnabled)], appText("No agents have been created."));
+  setRows("queue-rows", queues, (queue) => [queue.name], appText("No queues have been created."));
   setRows("interaction-rows", interactions, (interaction) => {
     const state = document.createElement("span");
     state.className = "state";
     state.dataset.tone = interaction.voiceEndPending ? "amber" : stateTone(interaction.state);
-    state.textContent = interaction.voiceEndPending ? "Ending" : stateLabels[interaction.state] || interaction.state;
+    state.textContent = interaction.voiceEndPending ? appText("Ending") : stateLabels[interaction.state] || interaction.state;
     const disposition = interaction.disposition;
     const code = disposition ? disposition.label + " · " + disposition.id : "—";
-    return [interaction.subject, queueNames.get(interaction.queueId) || "Unavailable", state, code];
-  }, "No interactions have been queued.");
-  fillSelect(find("assign-agent").elements.queueId, queues, (queue) => queue.name, "a queue");
-  fillSelect(find("assign-agent").elements.agentId, agents, (agent) => agentName(agent) + " · " + agent.email, "an agent");
-  fillSelect(find("create-interaction").elements.queueId, queues, (queue) => queue.name, "a queue");
+    return [interaction.subject, queueNames.get(interaction.queueId) || appText("Unavailable"), state, code];
+  }, appText("No interactions have been queued."));
+  fillSelect(find("assign-agent").elements.queueId, queues, (queue) => queue.name, appText("a queue"));
+  fillSelect(find("assign-agent").elements.agentId, agents, (agent) => agentName(agent) + " · " + agent.email, appText("an agent"));
+  fillSelect(find("create-interaction").elements.queueId, queues, (queue) => queue.name, appText("a queue"));
   updateIntakeControls();
-  fillSelect(find("create-chat-invite").elements.queueId, queues, (queue) => queue.name, "a queue");
+  fillSelect(find("create-chat-invite").elements.queueId, queues, (queue) => queue.name, appText("a queue"));
 }
 
 let adminRead = 0;
@@ -611,28 +620,28 @@ async function refreshAdmin() {
 async function trackReceipt(account, receipt, row) {
   const current = () => account === session && account?.role === "admin" && row.isConnected;
   if (!current()) return;
-  const label = "Receipt " + receipt.id;
+  const label = appText("Receipt ") + receipt.id;
   let delay = 2000;
   try {
     if (!document.hidden) {
       const result = await request("/api/admin/intake/" + encodeURIComponent(receipt.id));
       if (!current()) return;
-      if (result?.id !== receipt.id || !result.state) throw new Error("Invalid receipt");
+      if (result?.id !== receipt.id || !result.state) throw new Error(appText("Invalid receipt"));
       if (result.state !== "received") {
-        row.textContent = label + " queued. Latest state: " + (stateLabels[result.state] || result.state) + ".";
+        row.textContent = label + appText(" queued. Latest state: ") + (stateLabels[result.state] || result.state) + ".";
         await refreshAdmin();
         return;
       }
-      row.textContent = label + " received. Waiting for the queue.";
+      row.textContent = label + appText(" received. Waiting for the queue.");
     }
   } catch (error) {
     if (!current()) return;
     if ([401, 403, 404].includes(error.status)) {
-      row.textContent = label + " could not be verified. Check your access.";
+      row.textContent = label + appText(" could not be verified. Check your access.");
       return;
     }
     delay = 5000;
-    row.textContent = label + " received. Retrying status check.";
+    row.textContent = label + appText(" received. Retrying status check.");
   }
   setTimeout(() => void trackReceipt(account, receipt, row), delay);
 }
@@ -644,7 +653,7 @@ function resetHistory() {
   const table = find("history-table");
   table.hidden = true;
   table.removeAttribute("aria-busy");
-  find("history-status").textContent = "Refresh to load history.";
+  find("history-status").textContent = appText("Refresh to load history.");
 }
 
 async function refreshHistory() {
@@ -654,7 +663,7 @@ async function refreshHistory() {
   const current = () => read === historyRead && account === session && account.role === "admin";
   const status = find("history-status");
   const table = find("history-table");
-  status.textContent = "Loading routing history.";
+  status.textContent = appText("Loading routing history.");
   table.setAttribute("aria-busy", "true");
   try {
     const data = await request("/api/admin/history");
@@ -667,19 +676,19 @@ async function refreshHistory() {
       const time = document.createElement("time");
       time.dateTime = event.occurredAt;
       time.textContent = historyTime.format(timestamp);
-      const label = event.kind === "interaction.callback_platform_fault_deferred" ? "Warning: callback deferred after a platform fault" : event.callbackReason ? "Call Later · " + event.callbackReason + (event.hasNote ? " · Note added" : "") :
-        callbackHistoryLabels.get(event.kind) || eventLabels.get(event.kind) || "Routing event";
-      return [event.variablesFailed ? label + " (Error saving callback variables)" : label, interaction, event.revision, time];
-    }, "No routing events have arrived yet.");
+      const label = event.kind === "interaction.callback_platform_fault_deferred" ? appText("Warning: callback deferred after a platform fault") : event.callbackReason ? appText("Call Later · ") + event.callbackReason + (event.hasNote ? appText(" · Note added") : "") :
+        callbackHistoryLabels.get(event.kind) || eventLabels.get(event.kind) || appText("Routing event");
+      return [event.variablesFailed ? label + appText(" (Error saving callback variables)") : label, interaction, event.revision, time];
+    }, appText("No routing events have arrived yet."));
     table.hidden = events.length === 0;
     status.textContent = events.length === 0
-      ? "No routing events have arrived yet."
-      : events.length + (events.length === 1 ? " event shown." : " events shown.") + " Times use your local time zone.";
+      ? appText("No routing events have arrived yet.")
+      : events.length + (events.length === 1 ? appText(" event shown.") : appText(" events shown.")) + appText(" Times use your local time zone.");
   } catch (error) {
     if (!current()) return;
     status.textContent = table.hidden
-      ? "Could not load routing history. Refresh to try again."
-      : "Displayed events may be stale. Refresh to try again.";
+      ? appText("Could not load routing history. Refresh to try again.")
+      : appText("Displayed events may be stale. Refresh to try again.");
     throw error;
   } finally {
     if (current()) table.removeAttribute("aria-busy");
@@ -697,11 +706,11 @@ const bookingsPath = "/api/admin/callback-bookings";
 function resetBookings(queues = []) {
   bookingGeneration++;
   bookingList.replaceChildren();
-  bookingQueue.replaceChildren(new Option("Select a queue", ""), ...queues.map(q => new Option(q.name, q.id)));
+  bookingQueue.replaceChildren(new Option(appText("Select a queue"), ""), ...queues.map(q => new Option(q.name, q.id)));
   bookingQueue.disabled = queues.length === 0;
   bookingRefresh.disabled = true;
   bookingNext.hidden = true;
-  bookingStatus.textContent = queues.length ? "" : "No queues available.";
+  bookingStatus.textContent = queues.length ? "" : appText("No queues available.");
 }
 async function readBookings(after = "") {
   const generation = ++bookingGeneration;
@@ -713,11 +722,11 @@ async function readBookings(after = "") {
   bookingRefresh.disabled = !queueId;
   if (!queueId || account?.role !== "admin") return;
   const current = () => session === account && generation === bookingGeneration && bookingQueue.value === queueId;
-  bookingStatus.textContent = "Loading bookings…";
+  bookingStatus.textContent = appText("Loading bookings…");
   try {
     const page = await request(bookingsPath + "?queueId=" + encodeURIComponent(queueId) + (after ? "&after=" + encodeURIComponent(after) : ""));
     if (!current()) return;
-    const labels = {scheduled: "Scheduled", due: "Due", admitted: "Admitted", cancelled: "Cancelled"};
+    const labels = {scheduled: appText("Scheduled"), due: appText("Due"), admitted: appText("Admitted"), cancelled: appText("Cancelled")};
     for (const item of page.items) {
       const row = document.createElement("li");
       row.className = "form-stack";
@@ -730,32 +739,32 @@ async function readBookings(after = "") {
       const button = document.createElement("button");
       button.type = "button";
       button.className = "secondary";
-      button.textContent = "Cancel booking";
-      button.setAttribute("aria-label", "Cancel booking " + heading);
+      button.textContent = appText("Cancel booking");
+      button.setAttribute("aria-label", appText("Cancel booking ") + heading);
       row.append(button);
       button.onclick = async () => {
-        if (!current() || !window.confirm("Cancel the booking for " + heading + "? This cannot be undone.")) return;
+        if (!current() || !window.confirm(appText("Cancel the booking for ") + heading + appText("? This cannot be undone."))) return;
         button.disabled = true;
-        bookingStatus.textContent = "Cancelling booking…";
+        bookingStatus.textContent = appText("Cancelling booking…");
         try {
           await request(bookingsPath + "/cancel", {queueId, requestId: item.requestId, bookedFor: item.bookedFor});
           if (!current()) return;
-          label.textContent = heading + " · Cancelled";
+          label.textContent = heading + appText(" · Cancelled");
           button.remove();
-          bookingStatus.textContent = "Booking cancelled for " + heading + ".";
+          bookingStatus.textContent = appText("Booking cancelled for ") + heading + ".";
         } catch (error) {
           if (!current()) return;
-          bookingStatus.textContent = error.status === 409 ? "This booking changed or became due. Refresh bookings." : "Cancellation unconfirmed. Refresh bookings to check its status.";
+          bookingStatus.textContent = error.status === 409 ? appText("This booking changed or became due. Refresh bookings.") : appText("Cancellation unconfirmed. Refresh bookings to check its status.");
         }
         bookingStatus.focus();
       };
     }
-    bookingStatus.textContent = page.items.length ? "Showing " + page.items.length + " bookings in UTC." : "No bookings in this queue.";
+    bookingStatus.textContent = page.items.length ? appText("Showing ") + page.items.length + appText(" bookings in UTC.") : appText("No bookings in this queue.");
     bookingNext.hidden = !page.more;
     bookingNext.onclick = () => readBookings(page.items.at(-1).requestId);
     if (after) bookingStatus.focus();
   } catch {
-    if (current()) bookingStatus.textContent = "Could not load bookings. Refresh to try again.";
+    if (current()) bookingStatus.textContent = appText("Could not load bookings. Refresh to try again.");
   }
 }
 bookingQueue.onchange = () => readBookings();
@@ -785,7 +794,7 @@ function renderCallbackPolicy(policy, directory) {
   editor.replaceChildren();
   callbackDraft = { policy, directory };
   find("callback-policy-fields").disabled = false;
-  find("callback-policy-status").textContent = "Revision " + policy.revision + ". Queue and agent permissions must both allow a choice.";
+  find("callback-policy-status").textContent = appText("Revision ") + policy.revision + appText(". Queue and agent permissions must both allow a choice.");
   function element(tag, parent, text, className) {
     const node = document.createElement(tag);
     if (text) node.textContent = text;
@@ -820,7 +829,7 @@ function renderCallbackPolicy(policy, directory) {
       rows.replaceChildren();
       if (!parent.parentElement.open) return;
       const active = choices.filter(item => !item.deleted);
-      if (!active.length) rows.textContent = "None configured.";
+      if (!active.length) rows.textContent = appText("None configured.");
       const move = (from, to) => {
         ids.splice(to, 0, ...ids.splice(from, 1));
         draw();
@@ -833,15 +842,15 @@ function renderCallbackPolicy(policy, directory) {
         if (!item) continue;
         const row = element("div", rows, "", "actions");
         const index = ids.indexOf(id);
-        check(row, item.name || "Unnamed", index >= 0, on => {
+        check(row, item.name || appText("Unnamed"), index >= 0, on => {
           if (on) ids.push(id);
           else ids.splice(index, 1);
           draw();
           rows.children[on ? ids.length - 1 : index]?.querySelector("input")?.focus();
         });
         if (index < 0) continue;
-        if (index > 0) button(row, "Up", () => move(index, index - 1));
-        if (index + 1 < ids.length) button(row, "Down", () => move(index, index + 1));
+        if (index > 0) button(row, appText("Up"), () => move(index, index - 1));
+        if (index + 1 < ids.length) button(row, appText("Down"), () => move(index, index + 1));
         row.draggable = true;
         row.ondragstart = event => { dragged = index; event.dataTransfer.setData("text/plain", id); };
         row.ondragend = () => { dragged = null; };
@@ -859,26 +868,26 @@ function renderCallbackPolicy(policy, directory) {
   policy.reasons ||= [];
   policy.lists ||= [];
   policy.queues ||= [];
-  function registry(items, label, list) {
-    element("h3", editor, label + "s");
+  function registry(items, list) {
+    element("h3", editor, list ? appText("Reason lists") : appText("Reasons"));
     const entries = element("div", editor, "", "stack");
     function add(item, fresh) {
       if (item.deleted) return;
-      const panel = section(entries, item.name || "New " + label.toLowerCase());
-      const name = element("input", element("label", panel, label + " name"));
+      const panel = section(entries, item.name || (list ? appText("New reason list") : appText("New reason")));
+      const name = element("input", element("label", panel, list ? appText("Reason list name") : appText("Reason name")));
       name.maxLength = 100;
       name.required = true;
       name.value = item.name;
       name.oninput = () => {
         item.name = name.value.trim();
-        panel.previousElementSibling.textContent = item.name || "Unnamed";
+        panel.previousElementSibling.textContent = item.name || appText("Unnamed");
         for (const group of ordered) if (group.choices === items) group.draw();
       };
-      const tags = element("input", element("label", panel, "Tags (comma separated)"));
+      const tags = element("input", element("label", panel, appText("Tags (comma separated)")));
       tags.value = (item.tags || []).join(", ");
       tags.oninput = () => { item.tags = tags.value.split(",").map(s => s.trim()).filter(Boolean); };
-      if (list) membership(panel, "Reasons in order", policy.reasons, item.reasonIds ||= []);
-      button(panel, "Retire " + label.toLowerCase(), () => {
+      if (list) membership(panel, appText("Reasons in order"), policy.reasons, item.reasonIds ||= []);
+      button(panel, list ? appText("Retire reason list") : appText("Retire reason"), () => {
         if (fresh) items.splice(items.indexOf(item), 1);
         else item.deleted = true;
         for (const group of ordered) if (group.choices === items) {
@@ -894,18 +903,18 @@ function renderCallbackPolicy(policy, directory) {
       }
     }
     items.forEach(item => add(item, false));
-    button(editor, "Add " + label.toLowerCase(), () => {
+    button(editor, list ? appText("Add reason list") : appText("Add reason"), () => {
       const item = { id: crypto.randomUUID(), name: "", tags: [], deleted: false };
       items.push(item);
       add(item, true);
     });
   }
-  registry(policy.reasons, "Reason", false);
-  registry(policy.lists, "Reason list", true);
-  element("h3", editor, "Queue choices");
-  element("p", editor, "List reasons appear before direct reasons. Drag selected rows or use Up and Down to set their order.", "hint");
-  const grants = [["allowFreeText","freeTextAgents","Other reason"], ["allowNote","noteAgents","Callback note"],
-    ["allowCustomTime","customTimeAgents","Choose time"]];
+  registry(policy.reasons, false);
+  registry(policy.lists, true);
+  element("h3", editor, appText("Queue choices"));
+  element("p", editor, appText("List reasons appear before direct reasons. Drag selected rows or use Up and Down to set their order."), "hint");
+  const grants = [["allowFreeText","freeTextAgents",appText("Other reason")], ["allowNote","noteAgents",appText("Callback note")],
+    ["allowCustomTime","customTimeAgents",appText("Choose time")]];
   for (const queue of directory.queues || []) {
     const panel = section(editor, queue.name);
     let config = policy.queues.find(row => row.queueId === queue.id);
@@ -913,11 +922,11 @@ function renderCallbackPolicy(policy, directory) {
       config = { queueId: queue.id, allowFreeText: false, allowNote: false, allowCustomTime: false };
       policy.queues.push(config);
     }
-    membership(panel, "Reason lists", policy.lists, config.listIds ||= []);
-    membership(panel, "Direct reasons", policy.reasons, config.reasonIds ||= []);
+    membership(panel, appText("Reason lists"), policy.lists, config.listIds ||= []);
+    membership(panel, appText("Direct reasons"), policy.reasons, config.reasonIds ||= []);
     for (const [key,,label] of grants) check(panel, label, config[key], on => { config[key] = on; });
   }
-  element("h3", editor, "Agent permissions");
+  element("h3", editor, appText("Agent permissions"));
   for (const agent of directory.agents || []) {
     const panel = section(editor, agent.displayName || agent.email);
     for (const [,key,label] of grants) {
@@ -937,11 +946,11 @@ bindForm("callback-policy-form", async () => {
     const saved = await request(callbackPolicyPath, draft.policy, undefined, 10000, "PUT");
     if (draft !== callbackDraft) return;
     renderCallbackPolicy(saved, draft.directory);
-    notice("Callback policy saved.");
+    notice(appText("Callback policy saved."));
   } catch (error) {
     if (draft === callbackDraft) {
       find("callback-policy-fields").disabled = false;
-      if (error.status === 409) find("callback-policy-status").textContent = "Policy changed. Refresh before reapplying your edits.";
+      if (error.status === 409) find("callback-policy-status").textContent = appText("Policy changed. Refresh before reapplying your edits.");
     }
     throw error;
   }
@@ -963,34 +972,34 @@ function resetAlertRules() {
 async function refreshAlertRules(directory) {
   const account = session;
   resetAlertRules();
-  alertStatus.textContent = "Loading alert rules.";
+  alertStatus.textContent = appText("Loading alert rules.");
   try {
     const data = await request(alertRulePath);
     if (account !== session) return;
     if (!data.bindings?.length) {
-      alertStatus.textContent = "No callback-enabled voice bindings are available.";
+      alertStatus.textContent = appText("No callback-enabled voice bindings are available.");
       return;
     }
     const library = await request(workflowPath);
     if (account !== session) return;
     const choices = (library.workflows || []).filter(w => w.channel === "digital" && w.role === "callbackAlert" && w.active > 0);
     if (!choices.length) {
-      alertStatus.textContent = "Publish a digital callback alert in Workflows to configure rules.";
+      alertStatus.textContent = appText("Publish a digital callback alert in Workflows to configure rules.");
       return;
     }
     const queues = new Map((directory.queues || []).map(q => [q.id, q.name]));
     const f = alertForm.elements;
-    f.trigger.replaceChildren(new Option("Queue position", "position"), new Option("Estimated wait (minutes)", "estimated_wait"));
+    f.trigger.replaceChildren(new Option(appText("Queue position"), "position"), new Option(appText("Estimated wait (minutes)"), "estimated_wait"));
     for (const row of data.bindings) f.binding.append(new Option((queues.get(row.queue) || row.queue) + " · " + row.binding, row.binding));
-    fillSelect(f.workflowId, choices, w => w.name + " · revision " + w.active, "a workflow");
+    fillSelect(f.workflowId, choices, w => w.name + appText(" · revision ") + w.active, appText("a workflow"));
     alertLibrary = { rules: data.rules || [], choices };
     alertFields.hidden = alertFields.disabled = false;
-    alertStatus.textContent = "Changing the binding or trigger discards unsaved rule edits.";
+    alertStatus.textContent = appText("Changing the binding or trigger discards unsaved rule edits.");
     selectAlertRule();
   } catch (error) {
     if (error.status === 401) throw error;
     if (account === session) alertStatus.textContent = error.status === 404 ?
-      "Alert rules are unavailable on this installation." : "Unable to load alert rules. Refresh to retry.";
+      appText("Alert rules are unavailable on this installation.") : appText("Unable to load alert rules. Refresh to retry.");
   }
 }
 function currentAlertRule() {
@@ -1012,15 +1021,16 @@ function addWeeklyInterval(interval = { day: 1, start: "09:00", end: "17:00" }) 
   const row = document.createElement("fieldset");
   row.className = "form-stack";
   const day = document.createElement("select");
-  for (const [index, name] of ["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"].entries())
+  for (const [index, name] of [appText("Monday"),appText("Tuesday"),appText("Wednesday"),appText("Thursday"),appText("Friday"),appText("Saturday"),appText("Sunday")].entries())
     day.append(new Option(name, String(index + 1)));
   day.value = String(interval.day);
-  for (const [text, field] of [["Day",day],["Opens",document.createElement("input")],["Closes",document.createElement("input")]]) {
+  const opens = document.createElement("input");
+  for (const [text, field] of [[appText("Day"), day], [appText("Opens"), opens], [appText("Closes"), document.createElement("input")]]) {
     const label = document.createElement("label");
     if (field !== day) {
-      field.value = text === "Opens" ? interval.start : interval.end;
-      field.pattern = text === "Opens" ? "([01][0-9]|2[0-3]):[0-5][0-9]" : "(([01][0-9]|2[0-3]):[0-5][0-9]|24:00)";
-      field.title = "Enter a time in HH:MM format";
+      field.value = field === opens ? interval.start : interval.end;
+      field.pattern = field === opens ? "([01][0-9]|2[0-3]):[0-5][0-9]" : "(([01][0-9]|2[0-3]):[0-5][0-9]|24:00)";
+      field.title = appText("Enter a time in HH:MM format");
       field.required = true;
     }
     label.append(text, field);
@@ -1031,11 +1041,11 @@ function addWeeklyInterval(interval = { day: 1, start: "09:00", end: "17:00" }) 
   overnight.checked = Boolean(interval.overnight);
   const label = document.createElement("label");
   label.className = "queue-option";
-  label.append(overnight, "Closes the next day");
+  label.append(overnight, appText("Closes the next day"));
   row.append(label);
   const remove = document.createElement("button");
   remove.type = "button";
-  remove.textContent = "Remove interval";
+  remove.textContent = appText("Remove interval");
   remove.onclick = () => {
     row.remove();
     find("callback-weekly-add").disabled = false;
@@ -1078,7 +1088,7 @@ function selectAlertRule() {
     f[key].value = rule ? new Date(date.getTime()-date.getTimezoneOffset()*60000).toISOString().slice(0,-1) : "";
   }
   find("callback-alert-version").textContent = rule ?
-    "Version " + rule.version + " · Pinned revision " + rule.revision + " · Incomplete runs " + (rule.incomplete ?? 0) : "New rule";
+    appText("Version ") + rule.version + appText(" · Pinned revision ") + rule.revision + appText(" · Incomplete runs ") + (rule.incomplete ?? 0) : appText("New rule");
 }
 alertForm.elements.binding.onchange = alertForm.elements.trigger.onchange = selectAlertRule;
 bindForm("callback-alert-form", async data => {
@@ -1089,7 +1099,7 @@ bindForm("callback-alert-form", async data => {
     const holidays = [...new Set(data.weeklyHolidays.split(/[,\n]/).map(s => s.trim()).filter(Boolean))];
     if (holidays.length > 366 || holidays.some(s => !/^\d{4}-\d{2}-\d{2}$/.test(s) ||
         !Number.isFinite(Date.parse(s)) || new Date(s).toISOString().slice(0,10) !== s)) {
-      notice("Enter up to 366 valid closed dates in YYYY-MM-DD format.", true);
+      notice(appText("Enter up to 366 valid closed dates in YYYY-MM-DD format."), true);
       return;
     }
     weekly = { zone: data.weeklyZone.trim(), holidays, intervals: Array.from(weeklyList.children, row => {
@@ -1101,14 +1111,14 @@ bindForm("callback-alert-form", async data => {
     if (!spans.length || spans.some(([start,end], i) => start >= end || end-start > 1440 ||
         (weekly.intervals[i].overnight && end-start === 1440) ||
         spans.slice(i+1).some(([b,c]) => [-10080,0,10080].some(offset => start < c+offset && end > b+offset)))) {
-      notice("Add at least one interval without overlap. For overnight hours, select Closes the next day and use an earlier closing time.", true);
+      notice(appText("Add at least one interval without overlap. For overnight hours, select Closes the next day and use an earlier closing time."), true);
       return;
     }
   }
   const workflow = alertLibrary.choices.find(w => w.id === data.workflowId);
   const opens = new Date(data.opens), closes = new Date(data.closes);
   if (!workflow || !(opens.getTime()+Number(data.minutesBeforeClose)*60000 < closes.getTime())) {
-    notice("Choose a published workflow and a closing time after the opening time and margin.", true);
+    notice(appText("Choose a published workflow and a closing time after the opening time and margin."), true);
     return;
   }
   const library = alertLibrary;
@@ -1126,9 +1136,9 @@ bindForm("callback-alert-form", async data => {
     if (previous) Object.assign(previous,saved);
     else library.rules.push(saved);
     selectAlertRule();
-    notice("Callback alert rule saved.");
+    notice(appText("Callback alert rule saved."));
   } catch (error) {
-    if (error.status === 409) alertStatus.textContent = "Rule or binding changed. Refresh before reapplying edits.";
+    if (error.status === 409) alertStatus.textContent = appText("Rule or binding changed. Refresh before reapplying edits.");
     throw error;
   } finally {
     if (library === alertLibrary) alertFields.disabled = false;
@@ -1154,18 +1164,18 @@ async function refreshDispositions() {
   ]);
   dispositionDirectory = { codes: catalog.dispositions ?? [], groups: groups.groups ?? [], queues: routing.queues ?? [] };
   const { codes, groups: items, queues } = dispositionDirectory;
-  setRows("disposition-rows", codes, (item) => [item.id, item.label], "No disposition codes have been created.");
+  setRows("disposition-rows", codes, (item) => [item.id, item.label], appText("No disposition codes have been created."));
   const labels = new Map(codes.map((item) => [item.id, item.label]));
   setRows("disposition-group-rows", items, (item) => [
     item.name, item.memberIds.map((id) => labels.get(id) || id).join(", "),
-  ], "No disposition groups have been created.");
+  ], appText("No disposition groups have been created."));
   const groupForm = find("disposition-group-form");
   const checked = new Set(new FormData(groupForm).getAll("memberId"));
   setDispositionChecks("disposition-member-options", codes, "memberId", checked, (code) => code.label + " · " + code.id);
-  find("disposition-member-status").textContent = codes.length ? "" : "Create a code before creating a group.";
+  find("disposition-member-status").textContent = codes.length ? "" : appText("Create a code before creating a group.");
   updateDispositionMemberControls();
   const pick = find("disposition-queue-form").elements.queueId;
-  fillSelect(pick, queues, (queue) => queue.name, "a queue");
+  fillSelect(pick, queues, (queue) => queue.name, appText("a queue"));
   if (dispositionAssignment && pick.value !== dispositionAssignment.queueId) resetDispositionAssignment();
   renderDispositionAssignment();
   if (adminPage === "dispositions" && pick.value && !dispositionAssignment) void loadDispositionAssignment();
@@ -1206,7 +1216,7 @@ function resetDispositionGroups() {
 function resetDispositionAssignment() {
   dispositionAssignmentRead += 1;
   dispositionAssignment = null;
-  find("disposition-queue-status").textContent = "Choose a queue to review its disposition groups.";
+  find("disposition-queue-status").textContent = appText("Choose a queue to review its disposition groups.");
   find("disposition-queue-group-options").replaceChildren();
   updateDispositionAssignmentControls();
 }
@@ -1220,10 +1230,10 @@ function renderDispositionAssignment() {
   setDispositionChecks("disposition-queue-group-options", groups, "groupId", draft, (group) => group.name);
   const status = find("disposition-queue-status");
   status.textContent = dispositionAssignment.message || (dispositionAssignment.conflict
-    ? "Queue groups changed. Reload them before saving. Your selections are still visible."
+    ? appText("Queue groups changed. Reload them before saving. Your selections are still visible.")
     : dispositionAssignment.incomplete
-      ? "Refresh the group catalog before changing this queue."
-      : groupIds.length ? "Current queue policy loaded." : "No groups are assigned. The queue offers all codes.");
+      ? appText("Refresh the group catalog before changing this queue.")
+      : groupIds.length ? appText("Current queue policy loaded.") : appText("No groups are assigned. The queue offers all codes."));
   updateDispositionAssignmentControls();
 }
 
@@ -1244,7 +1254,7 @@ function dispositionAssignmentPath(id) {
 
 function assignmentGroupIds(data) {
   if (!Array.isArray(data?.groupIds) || data.groupIds.some((id) => typeof id !== "string")) {
-    throw new RequestError(0, "Could not confirm the queue's group configuration.");
+    throw new RequestError(0, appText("Could not confirm the queue's group configuration."));
   }
   return [...data.groupIds];
 }
@@ -1256,7 +1266,7 @@ async function loadDispositionAssignment() {
   const receivedBy = session;
   const sequence = dispositionAssignmentRead;
   const status = find("disposition-queue-status");
-  status.textContent = "Loading queue groups.";
+  status.textContent = appText("Loading queue groups.");
   try {
     const data = await request(dispositionAssignmentPath(id));
     if (sequence !== dispositionAssignmentRead || session !== receivedBy || adminPage !== "dispositions") return;
@@ -1267,9 +1277,9 @@ async function loadDispositionAssignment() {
     if (sequence !== dispositionAssignmentRead || session !== receivedBy || adminPage !== "dispositions") return;
     if (error.status === 401) {
       welcome(true);
-      notice("Your access has ended. Sign in again.", true);
+      notice(appText("Your access has ended. Sign in again."), true);
     } else {
-      status.textContent = "Could not load queue groups. Reload to try again.";
+      status.textContent = appText("Could not load queue groups. Reload to try again.");
     }
   }
 }
@@ -1283,10 +1293,10 @@ function clearSMSSigningKey() {
 function renderSMSBindings() {
   const queueNames = new Map(smsQueues.map((queue) => [queue.id, queue.name]));
   setRows("sms-binding-rows", smsBindings, (binding) => [
-    binding.account, binding.destination, queueNames.get(binding.queueId) || "Unavailable",
-    binding.allowReplies ? "Enabled" : "Disabled",
-  ], "No local SMS bindings have been created.");
-  fillSelect(find("sms-binding-form").elements.queueId, smsQueues, (queue) => queue.name, "a queue");
+    binding.account, binding.destination, queueNames.get(binding.queueId) || appText("Unavailable"),
+    binding.allowReplies ? appText("Enabled") : appText("Disabled"),
+  ], appText("No local SMS bindings have been created."));
+  fillSelect(find("sms-binding-form").elements.queueId, smsQueues, (queue) => queue.name, appText("a queue"));
 }
 
 async function refreshSMS() {
@@ -1301,18 +1311,18 @@ function renderOperations(data) {
   const people = data.people ?? [];
   const name = (person) => person.displayName || person.email;
   setRows("operations-people", people, (person) => [name(person), person.email, roleLabels[person.role] || person.role],
-    "No Supervisor or Reporting accounts have been created.");
+    appText("No Supervisor or Reporting accounts have been created."));
   const select = find("operations-scope-form").elements.supervisorId;
-  fillSelect(select, people.filter((person) => person.role === "supervisor"), name, "a supervisor");
+  fillSelect(select, people.filter((person) => person.role === "supervisor"), name, appText("a supervisor"));
   renderOperationsScope();
   const grant = find("admin-voicemail-grants");
   setPlaybackGrants(null);
-  fillSelect(grant.elements.queueId, data.queues ?? [], (queue) => queue.name, "a queue");
+  fillSelect(grant.elements.queueId, data.queues ?? [], (queue) => queue.name, appText("a queue"));
   const media = find("media-grants").elements;
-  fillSelect(media.queue, data.queues ?? [], (q) => q.name, "a queue");
+  fillSelect(media.queue, data.queues ?? [], (q) => q.name, appText("a queue"));
   media.mode.onchange = () => {
     const role = media.mode.value === "survey" ? "quality" : "supervisor";
-    fillSelect(media.user, people.filter(p => p.role === role), name, role === "quality" ? "a reviewer" : "a supervisor");
+    fillSelect(media.user, people.filter(p => p.role === role), name, role === "quality" ? appText("a reviewer") : appText("a supervisor"));
     find("media-grants-status").textContent = "";
   };
   media.mode.onchange();
@@ -1327,11 +1337,11 @@ function renderOperationsScope() {
   form.querySelector("button[type=submit]").disabled = !supervisorId;
   queueOptions.replaceChildren();
   if (!supervisorId) {
-    status.textContent = "Choose a supervisor to review queue access.";
+    status.textContent = appText("Choose a supervisor to review queue access.");
     return;
   }
   const queues = operations?.queues ?? [];
-  status.textContent = queues.length ? "" : "No queues are available.";
+  status.textContent = queues.length ? "" : appText("No queues are available.");
   const selected = new Set(operations?.scopes?.find((scope) => scope.supervisorId === supervisorId)?.queueIds ?? []);
   for (const queue of queues) {
     const option = document.createElement("label");
@@ -1357,15 +1367,15 @@ async function refreshOperations() {
   try {
     const state = await request("/api/admin/connectors");
     if (session !== viewer || read !== playbackRead) return;
-    for (const [key, label] of [["mail","Email"], ["whatsapp","WhatsApp intake"], ["customApi","Custom API intake"]]) {
+    for (const [key, label] of [["mail",appText("Email")], ["whatsapp",appText("WhatsApp intake")], ["customApi",appText("Custom API intake")]]) {
       const row = document.createElement("li");
-      row.textContent = label + " — " + (state[key] || "unavailable");
+      row.textContent = label + " — " + (state[key] || appText("unavailable"));
       list.append(row);
     }
   } catch (error) {
     if (error.status === 401) throw error;
     if (viewer !== session || read !== playbackRead) return;
-    list.textContent = "Channel status is unavailable. Refresh to try again.";
+    list.textContent = appText("Channel status is unavailable. Refresh to try again.");
   }
   try {
     const snapshot = await loadPlaybackGrants(viewer, read);
@@ -1386,10 +1396,10 @@ function setPlaybackGrants(snapshot) {
   // Deactivated reviewers disappear from the roster. Preserve only the
   // references an Admin still needs to remove their residual permissions.
   for (const { reviewerId } of [...(voicemailGrants ?? []), ...(recordingGrants ?? [])]) {
-    if (!names.has(reviewerId)) names.set(reviewerId, "Unavailable reviewer · " + reviewerId);
+    if (!names.has(reviewerId)) names.set(reviewerId, appText("Unavailable reviewer · ") + reviewerId);
   }
   fillSelect(find("admin-voicemail-grants").elements.reviewerId,
-    Array.from(names, ([id, label]) => ({id, label})), p => p.label, "a reviewer");
+    Array.from(names, ([id, label]) => ({id, label})), p => p.label, appText("a reviewer"));
 }
 
 // Build the whole view off screen. An incomplete or superseded response
@@ -1399,7 +1409,7 @@ async function loadPlaybackGrants(account, read) {
   const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
   const valid = id => uuid.test(id) && id !== "00000000-0000-0000-0000-000000000000";
   const all = {grants:[], recordingGrants:[]};
-  const invalid = () => new RequestError(0, "Playback access is incomplete. Refresh and try again.");
+  const invalid = () => new RequestError(0, appText("Playback access is incomplete. Refresh and try again."));
   let cursor = "";
   while (true) {
     const page = await request(path + (cursor ? "?cursor=" + cursor : ""));
@@ -1435,9 +1445,9 @@ function playbackSelection(grants) {
   const active = operations?.people?.some(p => p.id === reviewerId && p.role === "quality");
   const granted = selected && grants.some(g => g.reviewerId === reviewerId && g.queueId === queueId);
   const canEdit = selected && (granted || !!active);
-  const reason = !available && operations ? "Playback access is unavailable. Refresh to try again."
-    : !selected ? "Choose a reviewer and a queue."
-    : !active ? "This reviewer is unavailable. You can only revoke existing access."
+  const reason = !available && operations ? appText("Playback access is unavailable. Refresh to try again.")
+    : !selected ? appText("Choose a reviewer and a queue.")
+    : !active ? appText("This reviewer is unavailable. You can only revoke existing access.")
     : "";
   return { reviewerId, queueId, granted, canEdit, reason };
 }
@@ -1447,10 +1457,10 @@ function updateVoicemailGrantControls() {
   const { granted, canEdit, reason } = playbackSelection(voicemailGrants);
   const button = form.querySelector("button[type=submit]");
   button.disabled = busy || !canEdit;
-  button.textContent = granted ? "Revoke access" : "Grant access";
+  button.textContent = granted ? appText("Revoke access") : appText("Grant access");
   find("admin-voicemail-grants-status").textContent = reason ||
-    (granted ? "This reviewer can access completed voicemail in the selected queue."
-    : "This reviewer has no voicemail access in the selected queue.");
+    (granted ? appText("This reviewer can access completed voicemail in the selected queue.")
+    : appText("This reviewer has no voicemail access in the selected queue."));
   window.renderRecordingGrants?.(playbackSelection(recordingGrants));
 }
 
@@ -1469,9 +1479,9 @@ async function changePlaybackAccess(recording, allow) {
     setPlaybackGrants(snapshot);
     const updated = recording ? recordingGrants : voicemailGrants;
     if (!updated || updated.some(g => g.reviewerId === reviewerId && g.queueId === queueId) !== allow) {
-      throw new RequestError(0, "Could not confirm playback access. Refresh and check the selected reviewer.");
+      throw new RequestError(0, appText("Could not confirm playback access. Refresh and check the selected reviewer."));
     }
-    notice((recording ? "Call playback" : "Voicemail review access") + (allow ? " granted." : " revoked."));
+    notice((recording ? appText("Call playback") : appText("Voicemail review access")) + (allow ? appText(" granted.") : appText(" revoked.")));
   } catch (error) {
     if (session !== account || playbackRead !== read) return;
     setPlaybackGrants(null);
@@ -1480,11 +1490,11 @@ async function changePlaybackAccess(recording, allow) {
 }
 
 function duration(value) {
-  if (typeof value !== "number" || !Number.isFinite(value)) return "Unavailable";
+  if (typeof value !== "number" || !Number.isFinite(value)) return appText("Unavailable");
   const total = Math.max(0, Math.round(value * 10) / 10);
   const minutes = Math.floor(total / 60);
   const seconds = Math.round((total - minutes * 60) * 10) / 10;
-  return (minutes ? minutes + " min " : "") + seconds + " sec";
+  return (minutes ? minutes + appText(" min ") : "") + seconds + appText(" sec");
 }
 
 function clearCallbackLifecycleMetrics(panel, message = "") {
@@ -1533,14 +1543,14 @@ function renderCallbackLifecycle(panel, data, range) {
   if (typeof data?.queue?.name !== "string" || !data.queue.name || typeof data.asOf !== "string" ||
       !Number.isFinite(asOf.getTime()) || from.getTime() !== Date.parse(range.from) || to.getTime() !== Date.parse(range.to) ||
       Object.values(values).some(value => !Number.isSafeInteger(value) || value < 0)) {
-    throw new RequestError(0, "Callback activity is unavailable.");
+    throw new RequestError(0, appText("Callback activity is unavailable."));
   }
-  const count = new Intl.NumberFormat();
+  const count = new Intl.NumberFormat(globalThis.PoutineUI?.locale);
   for (const [field, value] of Object.entries(values)) {
     panel.querySelector(`[data-callback-value="${field}"]`).textContent = count.format(value);
   }
-  panel.querySelector("[data-callback-window]").textContent = utcTime.format(from) + " inclusive to " + utcTime.format(to) + " exclusive";
-  panel.querySelector("[data-callback-freshness]").textContent = "Snapshot at " + utcTime.format(asOf) + ". Recent events may still be reaching History.";
+  panel.querySelector("[data-callback-window]").textContent = utcTime.format(from) + appText(" inclusive to ") + utcTime.format(to) + appText(" exclusive");
+  panel.querySelector("[data-callback-freshness]").textContent = appText("Snapshot at ") + utcTime.format(asOf) + appText(". Recent events may still be reaching History.");
   panel.querySelector("[data-callback-status]").textContent = "";
   panel.querySelector("[data-callback-metrics]").hidden = false;
 }
@@ -1548,12 +1558,12 @@ function renderCallbackLifecycle(panel, data, range) {
 function callbackLifecycleUnavailable(role, panel, error) {
   if (error.status === 401) {
     welcome(true);
-    notice("Your access has ended. Sign in again.", true);
+    notice(appText("Your access has ended. Sign in again."), true);
     return;
   }
   const unavailable = error.status === 403 || error.status === 404;
-  clearCallbackLifecycleMetrics(panel, unavailable ? "This queue is no longer available." :
-    error.status === 422 ? "Too much callback activity. Try a shorter period." : "Callback activity is unavailable. Refresh to try again.");
+  clearCallbackLifecycleMetrics(panel, unavailable ? appText("This queue is no longer available.") :
+    error.status === 422 ? appText("Too much callback activity. Try a shorter period.") : appText("Callback activity is unavailable. Refresh to try again."));
   if (unavailable) {
     const select = find(`${role}-callback-queue`);
     select.options[select.selectedIndex]?.remove();
@@ -1585,28 +1595,28 @@ async function refreshCallbackLifecycle(role, enabled, range) {
   const select = find(`${role}-callback-queue`);
   state.range = range;
   panel.hidden = false;
-  if (select.disabled) panel.querySelector("[data-callback-status]").textContent = "Loading queues.";
+  if (select.disabled) panel.querySelector("[data-callback-status]").textContent = appText("Loading queues.");
   try {
     const { queues } = await requestJSON(`/api/${role}/callback-queues`, { timeout: 4000, headers: reportHeaders(account) }) ?? {};
     if (!currentCallbackLifecycleRead(role, account, requested)) return;
     if (!Array.isArray(queues) || queues.some(queue => typeof queue?.id !== "string" || !queue.id || typeof queue.name !== "string" || !queue.name)) {
-      throw new RequestError(0, "Could not load callback queues.");
+      throw new RequestError(0, appText("Could not load callback queues."));
     }
     const selected = select.value;
     const hadQueues = select.options.length > 1;
     const previous = Array.from(select.options).slice(1);
     if (previous.length !== queues.length || !select.options.length || queues.some((queue, index) =>
       queue.id !== previous[index]?.value || queue.name !== previous[index]?.textContent)) {
-      fillSelect(select, queues, queue => queue.name, "a queue");
+      fillSelect(select, queues, queue => queue.name, appText("a queue"));
     }
     if (!selected && !hadQueues && queues.length === 1) select.value = queues[0].id;
     select.disabled = queues.length === 0;
     if (!select.value) {
-      clearCallbackLifecycleMetrics(panel, selected ? "This queue is no longer available." :
-        queues.length ? "Choose a queue to view callbacks." : "No callback queues are available.");
+      clearCallbackLifecycleMetrics(panel, selected ? appText("This queue is no longer available.") :
+        queues.length ? appText("Choose a queue to view callbacks.") : appText("No callback queues are available."));
       return;
     }
-    if (select.value !== selected) clearCallbackLifecycleMetrics(panel, "Loading callbacks.");
+    if (select.value !== selected) clearCallbackLifecycleMetrics(panel, appText("Loading callbacks."));
     await loadCallbackLifecycleQueue(role, account, requested, range, select.value);
   } catch (error) {
     if (!currentCallbackLifecycleRead(role, account, requested)) return;
@@ -1633,7 +1643,7 @@ function clearSupervisor(message) {
 function renderSupervisor(data) {
   const queues = data?.queues ?? [];
   if (queues.length === 0) {
-    clearSupervisor("You have no queues assigned.");
+    clearSupervisor(appText("You have no queues assigned."));
     return;
   }
   const queueNames = new Map(queues.map((queue) => [queue.id, queue.name]));
@@ -1643,17 +1653,17 @@ function renderSupervisor(data) {
     queue.pending ? duration(queue.oldestWaitSeconds) : "—",
     queue.transferArrivals24h ?? "—", queue.transferOuts24h ?? "—",
     queue.voicemailWaiting ?? "—", queue.voicemailHandling ?? "—",
-  ], "You have no queues assigned.");
+  ], appText("You have no queues assigned."));
   setRows("supervisor-agents", agents, (agent) => {
     const state = document.createElement("span");
     state.className = "state";
     state.dataset.tone = agent.available ? "green" : "default";
-    state.textContent = agent.available ? "Available" : "Unavailable";
+    state.textContent = agent.available ? appText("Available") : appText("Unavailable");
     return [agent.displayName, state, agent.occupied ?? "—", agent.digitalMax ?? "—",
       agent.queueIds.filter((id) => queueNames.has(id)).map((id) => queueNames.get(id)).join(", ")];
-  }, "No agents are assigned to these queues.");
+  }, appText("No agents are assigned to these queues."));
   find("supervisor-status").textContent = "";
-  find("supervisor-freshness").textContent = "Snapshot at " + historyTime.format(new Date(data.asOf));
+  find("supervisor-freshness").textContent = appText("Snapshot at ") + historyTime.format(new Date(data.asOf));
   find("supervisor-freshness").hidden = false;
   find("supervisor-data").hidden = false;
   globalThis.workHistory?.supervisor(session, data);
@@ -1679,15 +1689,15 @@ async function refreshMonitor(account, generation, agents) {
   find("monitor-choices").replaceChildren(...choices.map(({agent, attempt, mode}) => {
     const button = document.createElement("button");
     button.type = "button";
-    button.textContent = ({listen:"Listen", coach:"Coach", barge:"Barge"})[mode] + " · " +
-      (agents.find(person => person.id === agent)?.displayName ?? "Assigned Agent");
+    button.textContent = ({listen:appText("Listen"), coach:appText("Coach"), barge:appText("Barge")})[mode] + " · " +
+      (agents.find(person => person.id === agent)?.displayName ?? appText("Assigned Agent"));
     button.onclick = () => operation(async () => {
       const code = crypto.randomUUID().replaceAll("-", "");
       await request("/api/supervisor/media", { attempt, mode, code });
       if (session !== account) return;
       find("monitor-choices").replaceChildren();
       find("monitor-panel").hidden = false;
-      find("monitor-message").textContent = "Enter this code at your local SIP station within 8 seconds. " + code;
+      find("monitor-message").textContent = appText("Enter this code at your local SIP station within 8 seconds. ") + code;
       stop.hidden = false;
       stop.onclick = () => operation(async () => {
         await request("/api/supervisor/media", { attempt, mode:"stop" });
@@ -1706,12 +1716,12 @@ async function workspaceSnapshot(account, path, timeout) {
   const voiceId = new URLSearchParams(path.split("?")[1]).get("voiceId");
   const target = voiceId ? { voiceId } : {};
   const minted = await request(base + "ticket", target, undefined, 2000);
-  if (account !== session || document.hidden) throw new RequestError(0, "Refresh to load current data.");
+  if (account !== session || document.hidden) throw new RequestError(0, appText("Refresh to load current data."));
   if (!/^[A-Za-z0-9_-]{43}$/.test(minted?.ticket ?? "")) {
-    throw new RequestError(503, "Workspace updates are unavailable. Refresh to try again.");
+    throw new RequestError(503, appText("Workspace updates are unavailable. Refresh to try again."));
   }
   if (minted.tenantId !== account.tenantId || minted.userId !== account.userId) {
-    throw new RequestError(401, "Your account changed. Sign in again.");
+    throw new RequestError(401, appText("Your account changed. Sign in again."));
   }
   return request(base + "redeem", { ...target, ticket: minted.ticket }, undefined, timeout);
 }
@@ -1735,7 +1745,7 @@ async function refreshSupervisor() {
     }
   } catch (error) {
     if (supervisorRequest !== requested || account !== session) return;
-    clearSupervisor("Queue activity is unavailable. Retrying automatically. You can also refresh now.");
+    clearSupervisor(appText("Queue activity is unavailable. Retrying automatically. You can also refresh now."));
     throw error;
   }
 }
@@ -1748,7 +1758,7 @@ async function pollSupervisor() {
   } catch (error) {
     if (error.status === 401) {
       welcome(true);
-      notice("Your access has ended. Sign in again.", true);
+      notice(appText("Your access has ended. Sign in again."), true);
     }
   } finally {
     supervisorPolling = false;
@@ -1765,7 +1775,7 @@ function invalidateReport() {
   find("report-export").disabled = true;
   find("report-data").hidden = true;
   resetCallbackLifecycle("reporting", true);
-  find("report-status").textContent = "Run the report to apply these dates and time zone.";
+  find("report-status").textContent = appText("Run the report to apply these dates and time zone.");
 }
 
 function resetReport() {
@@ -1790,21 +1800,21 @@ function resetReport() {
 }
 
 function renderReport(data, filters) {
-  const formatter = new Intl.NumberFormat();
+  const formatter = new Intl.NumberFormat(globalThis.PoutineUI?.locale);
   find("report-daily").hidden = !data.daily?.length;
   find("report-daily-zone").textContent = data.zone || "";
   setRows("report-daily-rows", data.daily || [], day => [
     day.date, formatter.format(day.entered), formatter.format(day.acceptedLegs),
     formatter.format(day.completed), formatter.format(day.abandoned)
-  ], "No daily breakdown available.");
+  ], appText("No daily breakdown available."));
   const reviews = data.reviews;
-  find("report-legs").textContent = "Accepted legs " + (data.acceptedLegs ?? "unavailable") +
-    " · Metric version " + (data.metricVersion ?? "unavailable") +
-    (reviews ? " · Reviewed segments by end time " + reviews.segments + " · Submitted evaluations " +
-      reviews.submitted + " · Mean score " + (reviews.average == null ? "unavailable" : formatter.format(reviews.average) + "%") : " · Review data unavailable");
+  find("report-legs").textContent = appText("Accepted legs ") + (data.acceptedLegs ?? appText("unavailable")) +
+    appText(" · Metric version ") + (data.metricVersion ?? appText("unavailable")) +
+    (reviews ? appText(" · Reviewed segments by end time ") + reviews.segments + appText(" · Submitted evaluations ") +
+      reviews.submitted + appText(" · Mean score ") + (reviews.average == null ? appText("unavailable") : formatter.format(reviews.average) + "%") : appText(" · Review data unavailable"));
   find("report-entered").textContent = formatter.format(data.entered);
   find("report-completed").textContent = formatter.format(data.completed);
-  find("report-abandoned").textContent = Number.isFinite(data.abandoned) ? formatter.format(data.abandoned) : "Unavailable";
+  find("report-abandoned").textContent = Number.isFinite(data.abandoned) ? formatter.format(data.abandoned) : appText("Unavailable");
   find("report-voice-timeout").textContent = formatter.format(data.voiceTimedOut);
   find("report-voice-interrupted").textContent = formatter.format(data.voiceInterrupted);
   for (const [id, value] of [
@@ -1816,27 +1826,27 @@ function renderReport(data, filters) {
     ["report-voicemail-accepted", data.voicemailAccepted],
     ["report-voicemail-completed", data.voicemailCompleted],
   ]) {
-    find(id).textContent = Number.isFinite(value) ? formatter.format(value) : "Unavailable";
+    find(id).textContent = Number.isFinite(value) ? formatter.format(value) : appText("Unavailable");
   }
   const hours = (Date.parse(data.to) - Date.parse(data.from)) / 3600000;
-  find("report-window").textContent = filters.from + " inclusive to " + filters.to + " exclusive in " +
-    filters.zone + " (" + formatter.format(hours) + " elapsed hours). " +
-    utcTime.format(new Date(data.from)) + " to " + utcTime.format(new Date(data.to)) + ".";
+  find("report-window").textContent = filters.from + appText(" inclusive to ") + filters.to + appText(" exclusive in ") +
+    filters.zone + " (" + formatter.format(hours) + appText(" elapsed hours). ") +
+    utcTime.format(new Date(data.from)) + appText(" to ") + utcTime.format(new Date(data.to)) + ".";
   setRows("report-duration-rows", [
-    ["Queue wait to pickup", data.wait],
-    ["Elapsed handling", data.handling],
-    ["Wrap-up", data.wrapUp],
-  ], ([name, metric]) => [name, duration(metric.averageSeconds), formatter.format(metric.measured)], "No duration data is available.");
+    [appText("Queue wait to pickup"), data.wait],
+    [appText("Elapsed handling"), data.handling],
+    [appText("Wrap-up"), data.wrapUp],
+  ], ([name, metric]) => [name, duration(metric.averageSeconds), formatter.format(metric.measured)], appText("No duration data is available."));
   const measure = (metric) => duration(metric.averageSeconds) + " (" + formatter.format(metric.measured) + ")";
   setRows("report-queue-rows", data.queues ?? [], (queue) => [
     queue.name, formatter.format(queue.visits), formatter.format(queue.transferArrivals), formatter.format(queue.transferOuts),
     formatter.format(queue.pickups), measure(queue.wait), measure(queue.handling), measure(queue.wrapUp),
-  ], "No queue activity in this window.");
+  ], appText("No queue activity in this window."));
   find("report-queues-limit").hidden = !data.queuesTruncated;
   const latest = data.latestReceivedAt
-    ? " Latest event received " + utcTime.format(new Date(data.latestReceivedAt)) + "."
-    : " No routing events have reached reporting.";
-  find("report-freshness").textContent = "Report run " + utcTime.format(new Date(data.asOf)) + "." + latest;
+    ? appText(" Latest event received ") + utcTime.format(new Date(data.latestReceivedAt)) + "."
+    : appText(" No routing events have reached reporting.");
+  find("report-freshness").textContent = appText("Report run ") + utcTime.format(new Date(data.asOf)) + "." + latest;
   find("report-data").hidden = false;
   globalThis.reportExplorer?.open(session, filters, data.queues ?? []);
 }
@@ -1857,7 +1867,7 @@ async function runReport() {
   const id = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
   if (account?.role !== "reporting" || ![account.tenantId, account.userId].every(value => typeof value === "string" && id.test(value))) {
     welcome(true);
-    notice("Could not verify the reporting account. Sign in again.", true);
+    notice(appText("Could not verify the reporting account. Sign in again."), true);
     return;
   }
   // Another tab can replace the shared cookie without changing this workspace.
@@ -1868,10 +1878,10 @@ async function runReport() {
   const days = (Date.parse(filters.to) - Date.parse(filters.from)) / dayMillis;
   const status = find("report-status");
   if (!Number.isInteger(days) || days < 1 || days > 31) {
-    status.textContent = "Choose an end date after the start date and a range of no more than 31 days.";
+    status.textContent = appText("Choose an end date after the start date and a range of no more than 31 days.");
     return;
   }
-  status.textContent = "Loading report.";
+  status.textContent = appText("Loading report.");
   try {
     // Even UTC uses the civil-date API so empty days appear in the table and CSV.
     const data = await requestJSON("/api/reporting?" + new URLSearchParams(filters), {
@@ -1879,17 +1889,17 @@ async function runReport() {
     });
     if (requested !== reportRequest || !sameAccount() || !appliedFilters(filters)) return;
     renderReport(data, filters);
-    status.textContent = "Report loaded.";
+    status.textContent = appText("Report loaded.");
     if (data.queuesTruncated) {
-      status.textContent += " CSV unavailable. Choose a shorter range with activity in at most 200 queues.";
+      status.textContent += appText(" CSV unavailable. Choose a shorter range with activity in at most 200 queues.");
     } else if (data.zone !== filters.zone || !data.daily?.length) {
-      status.textContent += " Daily data is unavailable. Run the report again before downloading.";
+      status.textContent += appText(" Daily data is unavailable. Run the report again before downloading.");
     } else {
       displayedReport = { sameAccount, filters, tenantId, userId };
       find("report-export").disabled = false;
     }
     if (data?.callbackLifecycle === true && Date.parse(data.to) - Date.parse(data.from) > 31 * dayMillis) {
-      status.textContent += " For callback details, choose a shorter range of up to 744 elapsed hours.";
+      status.textContent += appText(" For callback details, choose a shorter range of up to 744 elapsed hours.");
       return;
     }
     await refreshCallbackLifecycle("reporting", data?.callbackLifecycle === true, { from: data.from, to: data.to });
@@ -1897,14 +1907,14 @@ async function runReport() {
     if (requested !== reportRequest || !sameAccount()) return;
     if (error.status === 401 || error.status === 403) {
       welcome(true);
-      notice("Reporting access has ended. Sign in again.", true);
+      notice(appText("Reporting access has ended. Sign in again."), true);
       return;
     }
     if (error.status === 422) {
-      status.textContent = "Check the dates and use a time zone such as UTC or America/New_York.";
+      status.textContent = appText("Check the dates and use a time zone such as UTC or America/New_York.");
       return;
     }
-    status.textContent = "The report could not load. Run the report to try again.";
+    status.textContent = appText("The report could not load. Run the report to try again.");
     throw error;
   }
 }
@@ -1918,21 +1928,21 @@ async function downloadReport() {
   const current = () => report === displayedReport && report.sameAccount() && appliedFilters(filters);
   if (!current()) return invalidateReport();
   button.disabled = true;
-  status.textContent = "Preparing a fresh CSV for the displayed dates.";
+  status.textContent = appText("Preparing a fresh CSV for the displayed dates.");
   try {
     const ticket = await request("/api/reporting/exports", {
       ...filters, daily: true, tenantId, userId,
     });
     if (!current()) return;
     if (!/^[A-Z2-7]{26}$/.test(ticket?.id ?? "")) throw new Error();
-    status.textContent = "Downloading the CSV. This one-use link expires in one minute.";
+    status.textContent = appText("Downloading the CSV. This one-use link expires in one minute.");
     const response = await fetch("/api/reporting/exports/" + ticket.id, {
       cache: "no-store", credentials: "same-origin", redirect: "error", signal: AbortSignal.timeout(10000),
     });
     if (!current()) return;
     if (response.status !== 200 || response.headers.get("content-type") !== "text/csv; charset=utf-8" ||
         response.headers.get("content-disposition") !== 'attachment; filename="queue-report.csv"') {
-      throw new RequestError(response.status, "CSV unavailable.");
+      throw new RequestError(response.status, appText("CSV unavailable."));
     }
     const blob = await response.blob();
     if (!current()) return;
@@ -1942,21 +1952,21 @@ async function downloadReport() {
     link.download = "queue-report.csv";
     setTimeout(() => URL.revokeObjectURL(link.href), 30000);
     link.click();
-    status.textContent = "CSV download started. The file shows the new snapshot time.";
+    status.textContent = appText("CSV download started. The file shows the new snapshot time.");
   } catch (error) {
     if (!current()) return;
     if (error.status === 401 || error.status === 403) {
       welcome(true);
-      notice("Reporting access has ended. Sign in again.", true);
+      notice(appText("Reporting access has ended. Sign in again."), true);
     } else if (error.status === 422) {
       displayedReport = null;
-      status.textContent = "CSV too large or incomplete. Run the report for a shorter range.";
+      status.textContent = appText("CSV too large or incomplete. Run the report for a shorter range.");
     } else if (error.status === 404) {
-      status.textContent = "The download expired or was replaced. Request a fresh CSV.";
+      status.textContent = appText("The download expired or was replaced. Request a fresh CSV.");
     } else if (error.status === 429) {
-      status.textContent = "Too many exports are in progress. Wait a minute and request a fresh CSV.";
+      status.textContent = appText("Too many exports are in progress. Wait a minute and request a fresh CSV.");
     } else {
-      status.textContent = "Download could not be confirmed. Check your downloads before requesting a fresh CSV.";
+      status.textContent = appText("Download could not be confirmed. Check your downloads before requesting a fresh CSV.");
     }
   } finally {
     if (current()) button.disabled = false;
@@ -1966,9 +1976,9 @@ async function downloadReport() {
 const qualityPath = "/api/quality";
 const questionLimit = 50;
 const qualityPages = {
-  reviews: ["Chat reviews", "Review completed web chats and record an evaluation."],
-  voicemails: ["Voicemail reviews", "Listen to completed recordings from the queues you can review."],
-  scorecards: ["Scorecards", "Create weighted scorecards and review their saved versions."],
+  reviews: [appText("Chat reviews"), appText("Review completed web chats and record an evaluation.")],
+  voicemails: [appText("Voicemail reviews"), appText("Listen to completed recordings from the queues you can review.")],
+  scorecards: [appText("Scorecards"), appText("Create weighted scorecards and review their saved versions.")],
 };
 
 function resetQuality() {
@@ -2034,22 +2044,26 @@ function updateQualityControls() {
   const editorQuestions = [...find("quality-edit-questions").children];
   find("quality-add-question").disabled = busy || editorQuestions.length >= questionLimit;
   for (const [index, row] of editorQuestions.entries()) {
-    row.querySelector("legend").textContent = "Question " + (index + 1);
+    row.querySelector("legend").textContent = appText("Question ") + (index + 1);
     row.querySelector("button").disabled = busy || editorQuestions.length === 1;
   }
 }
 
 function showCompletedChats(data) {
   const surveys = data.surveys ?? [];
-  find("survey-status").textContent = data.surveyUnavailable ? "Survey results unavailable." :
-    surveys.length ? "Open reviews first, up to 50 calls." : "No survey results available.";
+  find("survey-status").textContent = data.surveyUnavailable ? appText("Survey results unavailable.") :
+    surveys.length ? appText("Open reviews first, up to 50 calls.") : appText("No survey results available.");
   find("survey-results").replaceChildren(...surveys.map(row => {
     const li = document.createElement("li");
-    li.textContent = row.outcome + " · " + historyTime.format(new Date(row.at)) + " · " + row.interaction;
+    const outcomes = {
+      "Needs review": appText("Needs review"), Reviewed: appText("Reviewed"), Resolved: appText("Resolved"),
+      abandoned: appText("Abandoned"), timeout: appText("Timed out"), failed: appText("Failed"),
+    };
+    li.textContent = (outcomes[row.outcome] ?? row.outcome) + " · " + historyTime.format(new Date(row.at)) + " · " + row.interaction;
     if (row.outcome === "Needs review") {
       const button = document.createElement("button");
       button.type = "button";
-      button.textContent = "Mark reviewed";
+      button.textContent = appText("Mark reviewed");
       button.onclick = () => operation(async () => {
         await request("/api/quality/survey-review", { id: row.interaction });
         await refreshQuality();
@@ -2062,9 +2076,9 @@ function showCompletedChats(data) {
   const select = find("quality-evidence-form").elements.interactionId;
   fillSelect(select, quality.items.map((item) => ({ ...item, id: item.interactionId })), (item) => {
     const date = historyTime.format(new Date(item.completedAt));
-    return (item.openDispute ? "Open dispute · " : "") + date + " · " + item.interactionId + (item.graded ? " · Evaluated" : "");
-  }, "a completed chat");
-  find("quality-review-status").textContent = quality.items.length ? "" : "No completed chats are available.";
+    return (item.openDispute ? appText("Open dispute · ") : "") + date + " · " + item.interactionId + (item.graded ? appText(" · Evaluated") : "");
+  }, appText("a completed chat"));
+  find("quality-review-status").textContent = quality.items.length ? "" : appText("No completed chats are available.");
   if (quality.evidence && !quality.items.some((item) => item.interactionId === quality.evidence.interactionId)) clearQualityEvidence();
 }
 
@@ -2072,13 +2086,13 @@ function showQualityCards(data) {
   quality.cards = data.scorecards ?? [];
   const library = find("quality-library-form").elements.scorecardId;
   const rubric = find("quality-rubric-form").elements.scorecardId;
-  fillSelect(library, quality.cards, (card) => card.name + " · version " + card.head, "a scorecard");
+  fillSelect(library, quality.cards, (card) => card.name + appText(" · version ") + card.head, appText("a scorecard"));
   if (quality.card && quality.cards.some((card) => card.id === quality.card.id)) library.value = quality.card.id;
-  fillSelect(rubric, quality.cards, (card) => card.name, "a scorecard");
-  find("quality-library-status").textContent = quality.cards.length ? "" : "No scorecards have been created.";
+  fillSelect(rubric, quality.cards, (card) => card.name, appText("a scorecard"));
+  find("quality-library-status").textContent = quality.cards.length ? "" : appText("No scorecards have been created.");
   find("quality-rubric-status").textContent = quality.cards.length
-    ? "Choose the scorecard version to use for this evaluation."
-    : "Create a scorecard before submitting an evaluation.";
+    ? appText("Choose the scorecard version to use for this evaluation.")
+    : appText("Create a scorecard before submitting an evaluation.");
 }
 
 async function refreshQuality() {
@@ -2089,18 +2103,18 @@ async function refreshQuality() {
   }
   try {
     if (page === "reviews") {
-      find("quality-review-status").textContent = "Loading completed chats.";
+      find("quality-review-status").textContent = appText("Loading completed chats.");
       const [reviews, cards] = await Promise.all([request(qualityPath), request(qualityPath + "/scorecards")]);
       showCompletedChats(reviews);
       showQualityCards(cards);
     } else {
-      find("quality-library-status").textContent = "Loading scorecards.";
+      find("quality-library-status").textContent = appText("Loading scorecards.");
       showQualityCards(await request(qualityPath + "/scorecards"));
     }
   } catch (error) {
     clearQualityEvidence();
     find(page === "reviews" ? "quality-review-status" : "quality-library-status").textContent =
-      "Could not load this workspace. Refresh to try again.";
+      appText("Could not load this workspace. Refresh to try again.");
     throw error;
   }
 }
@@ -2141,7 +2155,7 @@ async function refreshQualityVoicemails(background = false) {
   const currentRead = () => reading === qualityVoicemailRead && session === account &&
     quality?.page === "voicemails" && !document.hidden;
   const status = find("quality-voicemail-status");
-  if (!background) status.textContent = "Loading completed voicemails.";
+  if (!background) status.textContent = appText("Loading completed voicemails.");
   try {
     const data = await request("/api/quality/voicemails", undefined, undefined, 2500);
     if (!currentRead()) return;
@@ -2154,19 +2168,19 @@ async function refreshQualityVoicemails(background = false) {
     });
     qualityVoicemails = items;
     if (!sameItems) fillSelect(find("quality-voicemail-form").elements.interactionId, items, (item) =>
-      historyTime.format(new Date(item.recordedAt)) + " · " + (item.queueName || item.queueId) + " · " + item.id, "a completed voicemail");
+      historyTime.format(new Date(item.recordedAt)) + " · " + (item.queueName || item.queueId) + " · " + item.id, appText("a completed voicemail"));
     if (qualityVoicemailReview && !items.some((item) => item.id === qualityVoicemailReview.id &&
         item.expiresAt === qualityVoicemailReview.expiresAt && item.queueId === qualityVoicemailReview.queueId)) {
       clearQualityVoicemailReview();
     }
-    const message = items.length ? "" : "No completed voicemails are available.";
+    const message = items.length ? "" : appText("No completed voicemails are available.");
     if (status.textContent !== message) status.textContent = message;
     updateQualityControls();
   } catch (error) {
     if (!currentRead()) return;
     resetQualityVoicemails();
     updateQualityControls();
-    status.textContent = "Voicemail access could not be confirmed. Refresh to try again.";
+    status.textContent = appText("Voicemail access could not be confirmed. Refresh to try again.");
     if (!background || error.status === 401) throw error;
   }
 }
@@ -2179,7 +2193,7 @@ async function pollQualityVoicemails() {
   } catch (error) {
     if (error.status === 401) {
       welcome(true);
-      notice("Your access has ended. Sign in again.", true);
+      notice(appText("Your access has ended. Sign in again."), true);
     }
   } finally {
     qualityVoicemailPolling = false;
@@ -2201,7 +2215,7 @@ function openQualityVoicemail(id) {
       review.timer = setTimeout(expireReview, Math.min(remaining, 2147483647));
     } else {
       clearQualityVoicemailReview();
-      find("quality-voicemail-status").textContent = "This recording has expired.";
+      find("quality-voicemail-status").textContent = appText("This recording has expired.");
       void pollQualityVoicemails();
     }
   }
@@ -2209,8 +2223,8 @@ function openQualityVoicemail(id) {
   if (qualityVoicemailReview !== review) return;
   const audio = find("quality-voicemail-audio");
   audio.src = "/api/quality/voicemail/" + encodeURIComponent(id) + "/audio";
-  find("quality-voicemail-meta").textContent = "Recorded " + historyTime.format(new Date(item.recordedAt)) +
-    " · Expires " + historyTime.format(new Date(item.expiresAt));
+  find("quality-voicemail-meta").textContent = appText("Recorded ") + historyTime.format(new Date(item.recordedAt)) +
+    appText(" · Expires ") + historyTime.format(new Date(item.expiresAt));
   find("quality-voicemail-evidence").hidden = false;
   audio.focus();
 }
@@ -2226,7 +2240,7 @@ function newQualityQuestion(question) {
   text.required = true;
   text.maxLength = 240;
   text.value = question?.text || "";
-  textLabel.append("Question text", text);
+  textLabel.append(appText("Question text"), text);
   const weightLabel = document.createElement("label");
   const weight = document.createElement("input");
   weight.name = "questionWeight";
@@ -2236,11 +2250,11 @@ function newQualityQuestion(question) {
   weight.step = "1";
   weight.required = true;
   weight.value = question?.weight ?? 1;
-  weightLabel.append("Point weight", weight);
+  weightLabel.append(appText("Point weight"), weight);
   const remove = document.createElement("button");
   remove.className = "secondary";
   remove.type = "button";
-  remove.textContent = "Remove question";
+  remove.textContent = appText("Remove question");
   remove.addEventListener("click", () => {
     const other = row.nextElementSibling || row.previousElementSibling;
     row.remove();
@@ -2255,8 +2269,8 @@ function editScorecard(card, focus = false) {
   quality.card = card;
   const form = find("quality-editor-form");
   form.elements.name.value = card?.name || "";
-  find("quality-editor-title").textContent = card ? "Edit scorecard" : "New scorecard";
-  find("quality-save-card").textContent = card ? "Save new version" : "Create scorecard";
+  find("quality-editor-title").textContent = card ? appText("Edit scorecard") : appText("New scorecard");
+  find("quality-save-card").textContent = card ? appText("Save new version") : appText("Create scorecard");
   find("quality-edit-questions").replaceChildren(...(card?.revision?.questions ?? [null]).map(newQualityQuestion));
   const versionForm = find("quality-version-form");
   versionForm.hidden = !card;
@@ -2278,14 +2292,14 @@ function evidencePath(id) {
 
 function showQualityEvaluation(result, version) {
   const card = quality.cards.find((item) => item.id === result.scorecardId);
-  const score = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(result.score);
+  const score = new Intl.NumberFormat(globalThis.PoutineUI?.locale, { maximumFractionDigits: 2 }).format(result.score);
   find("quality-score").textContent = score + "%";
-  find("quality-score-details").textContent = result.earned + " of " + result.possible + " points · " +
-    (card?.name || "Scorecard") + " · version " + result.version;
-  find("quality-result-status").textContent = "Submitted " + historyTime.format(new Date(result.createdAt)) + ".";
+  find("quality-score-details").textContent = result.earned + appText(" of ") + result.possible + appText(" points · ") +
+    (card?.name || appText("Scorecard")) + appText(" · version ") + result.version;
+  find("quality-result-status").textContent = appText("Submitted ") + historyTime.format(new Date(result.createdAt)) + ".";
   find("quality-result-answers").replaceChildren(...(version?.questions ?? []).map((question) => {
     const line = document.createElement("li");
-    line.textContent = question.text + " · " + (result.answers[question.id] ? "Yes" : "No");
+    line.textContent = question.text + " · " + (result.answers[question.id] ? appText("Yes") : appText("No"));
     return line;
   }));
   find("quality-grading").hidden = true;
@@ -2299,11 +2313,11 @@ async function openQualityEvidence(interactionId) {
   const read = quality.evidenceRequest = {};
   const current = () => session === account && !document.hidden && quality?.evidenceRequest === read &&
     quality.page === "reviews" && find("quality-evidence-form").elements.interactionId.value === interactionId;
-  find("quality-review-status").textContent = "Loading transcript.";
+  find("quality-review-status").textContent = appText("Loading transcript.");
   try {
     const data = await request(evidencePath(interactionId));
     if (!current()) return;
-    if (data.interactionId !== interactionId) throw new RequestError(0, "Transcript unavailable.");
+    if (data.interactionId !== interactionId) throw new RequestError(0, appText("Transcript unavailable."));
     const evaluation = data.evaluation;
     const version = evaluation ? await request(scorecardVersionPath(evaluation.scorecardId, evaluation.version)) : null;
     if (!current()) return;
@@ -2318,7 +2332,7 @@ async function openQualityEvidence(interactionId) {
       find("quality-rubric-form").reset();
       selectQualityRubric();
     }
-    find("quality-review-status").textContent = data.reviewUnavailable ? "The handling agent must be active before evaluation." : "";
+    find("quality-review-status").textContent = data.reviewUnavailable ? appText("The handling agent must be active before evaluation.") : "";
     find("quality-evidence").hidden = false;
     if (data.calibrationRequired) find("quality-grading").hidden = true;
     if (evaluation || data.calibrationRequired) void window.qualityFeedback?.review(data.interactionId);
@@ -2326,7 +2340,7 @@ async function openQualityEvidence(interactionId) {
   } catch (error) {
     if (!current()) return;
     clearQualityEvidence();
-    find("quality-review-status").textContent = "Could not open the selected transcript.";
+    find("quality-review-status").textContent = appText("Could not open the selected transcript.");
     throw error;
   }
 }
@@ -2349,10 +2363,10 @@ function gradeQuestion(question) {
   const field = document.createElement("fieldset");
   field.className = "quality-question";
   const legend = document.createElement("legend");
-  legend.textContent = question.text + " · " + question.weight + (question.weight === 1 ? " point" : " points");
+  legend.textContent = question.text + " · " + question.weight + (question.weight === 1 ? appText(" point") : appText(" points"));
   const options = document.createElement("div");
   options.className = "actions";
-  for (const [value, text] of [["yes", "Yes"], ["no", "No"]]) {
+  for (const [value, text] of [["yes", appText("Yes")], ["no", appText("No")]]) {
     const label = document.createElement("label");
     label.className = "queue-option";
     const radio = document.createElement("input");
@@ -2369,14 +2383,14 @@ function gradeQuestion(question) {
 
 const workflowPath = "/api/admin/workflows";
 const contextLabel = (context) => context.split("/").map((value) => ({
-  voice: "Voice",
-  digital: "Digital",
-  standard: "Standard",
-  inQueue: "In queue",
-  callbackAlert: "Callback alert",
-  postInteraction: "Post-interaction",
-  survey: "Survey",
-  button: "Button",
+  voice: appText("Voice"),
+  digital: appText("Digital"),
+  standard: appText("Standard"),
+  inQueue: appText("In queue"),
+  callbackAlert: appText("Callback alert"),
+  postInteraction: appText("Post-interaction"),
+  survey: appText("Survey"),
+  button: appText("Button"),
 }[value] ?? value)).join(" · ");
 
 function resetWorkflow() {
@@ -2401,8 +2415,8 @@ function resetWorkflow() {
   find("workflow-variables").value = "{}";
   find("workflow-revision-graph").textContent = "";
   find("workflow-revision-detail").hidden = true;
-  find("workflow-list-status").textContent = "Refresh to load workflows.";
-  find("workflow-catalog-status").textContent = "Refresh to load the node catalog.";
+  find("workflow-list-status").textContent = appText("Refresh to load workflows.");
+  find("workflow-catalog-status").textContent = appText("Refresh to load the node catalog.");
   clearWorkflowResult();
   updateWorkflowControls();
 }
@@ -2418,12 +2432,12 @@ function updateWorkflowControls() {
   find("workflow-save").disabled = busy || !dirty;
   const standardVoice = workflow?.channel === "voice" && workflow.role === "standard";
   const alert = workflow?.channel === "digital" && workflow.role === "callbackAlert";
-  find("workflow-preview").textContent = alert ? "Validate alert" : "Preview";
-  find("workflow-publish").textContent = alert ? "Publish callback alert" : "Publish local revision";
+  find("workflow-preview").textContent = alert ? appText("Validate alert") : appText("Preview");
+  find("workflow-publish").textContent = alert ? appText("Publish callback alert") : appText("Publish local revision");
   const canPublish = !busy && workflow && !dirty && workflow.head !== workflow.active;
   find("workflow-publish").disabled = !canPublish || workflowHasVoiceEffects(savedGraphText) !== false;
   const voicePublish = find("workflow-publish-voice");
-  voicePublish.textContent = workflowHasBooking(savedGraphText) ? "Publish booked callbacks" : "Publish voice revision";
+  voicePublish.textContent = workflowHasBooking(savedGraphText) ? appText("Publish booked callbacks") : appText("Publish voice revision");
   voicePublish.hidden = !standardVoice;
   voicePublish.disabled = !standardVoice || !canPublish;
   const run = find("workflow-run-form");
@@ -2432,14 +2446,14 @@ function updateWorkflowControls() {
   run.elements.variables.readOnly = busy || Boolean(pending) || !runnable;
   const runButton = run.querySelector("button[type=submit]");
   runButton.disabled = busy || !runnable;
-  runButton.textContent = pending ? "Retry same run" : "Run published revision";
+  runButton.textContent = pending ? appText("Retry same run") : appText("Run published revision");
   const pinned = pending?.expectedActive ?? workflow?.active;
-  find("workflow-run-pin").textContent = alert ? "Set scheduleId on Start to the hours schedule UUID. Only a matching enabled callback rule can run this alert." :
-    !pinned ? "Publish a local revision to run it." :
-    runnable ? "Synthetic runs use published revision " + pinned + "." :
-    activeWorkflowSynthetic === false ? "Published revision " + pinned + " requires live voice execution." :
-    activeWorkflowSynthetic === "unavailable" ? "Could not check the published revision. Reload the saved draft to try again." :
-    "Checking the published revision.";
+  find("workflow-run-pin").textContent = alert ? appText("Set scheduleId on Start to the hours schedule UUID. Only a matching enabled callback rule can run this alert.") :
+    !pinned ? appText("Publish a local revision to run it.") :
+    runnable ? appText("Synthetic runs use published revision ") + pinned + "." :
+    activeWorkflowSynthetic === false ? appText("Published revision ") + pinned + appText(" requires live voice execution.") :
+    activeWorkflowSynthetic === "unavailable" ? appText("Could not check the published revision. Reload the saved draft to try again.") :
+    appText("Checking the published revision.");
   for (const id of ["open-workflow", "create-workflow", "open-workflow-revision"]) {
     const form = find(id);
     form.querySelector("button[type=submit]").disabled = busy || form.querySelector("select").options.length < 2;
@@ -2448,18 +2462,18 @@ function updateWorkflowControls() {
 
 function renderWorkflowMenu(records) {
   const select = find("open-workflow").elements.id;
-  fillSelect(select, records, (record) => record.name + " · " + contextLabel(record.channel + "/" + record.role), "a workflow");
+  fillSelect(select, records, (record) => record.name + " · " + contextLabel(record.channel + "/" + record.role), appText("a workflow"));
   if (workflow && records.some((entry) => entry.id === workflow.id)) select.value = workflow.id;
-  find("workflow-list-status").textContent = records.length > 0 ? "" : "No workflows have been saved.";
+  find("workflow-list-status").textContent = records.length > 0 ? "" : appText("No workflows have been saved.");
 }
 
 function renderCatalog(catalog) {
   workflowCatalog = catalog;
   const contexts = catalog.contexts.map((context) => ({ id: context }));
-  fillSelect(find("create-workflow").elements.context, contexts, (entry) => contextLabel(entry.id), "a workflow context");
+  fillSelect(find("create-workflow").elements.context, contexts, (entry) => contextLabel(entry.id), appText("a workflow context"));
   const filter = find("workflow-catalog-context");
   const previous = filter.value;
-  filter.replaceChildren(new Option("All workflow contexts", ""));
+  filter.replaceChildren(new Option(appText("All workflow contexts"), ""));
   for (const context of catalog.contexts) filter.append(new Option(contextLabel(context), context));
   if (catalog.contexts.includes(previous)) filter.value = previous;
   find("workflow-catalog-context-label").hidden = false;
@@ -2488,38 +2502,38 @@ function showCatalogContext() {
   const entries = workflowCatalog.nodes.filter((node) => !context || node.contexts.includes(context));
   find("workflow-node-list").replaceChildren(...entries.map((node) => {
     const rules = [];
-    if (node.requiredExits) rules.push("Required exits " + node.requiredExits.join(", "));
-    if (node.optionalExits) rules.push("Optional exits " + node.optionalExits.join(", "));
-    if (node.dynamicExit) rules.push("Named exits use " + node.dynamicExit + ":…");
-    if (node.terminal) rules.push("Terminal outcome");
-    if (node.kind === "schedule" && node.previewAvailable) rules.push("Preview supports weekly hours with an explicit check-at instant");
+    if (node.requiredExits) rules.push(appText("Required exits ") + node.requiredExits.join(", "));
+    if (node.optionalExits) rules.push(appText("Optional exits ") + node.optionalExits.join(", "));
+    if (node.dynamicExit) rules.push(appText("Named exits use ") + node.dynamicExit + ":…");
+    if (node.terminal) rules.push(appText("Terminal outcome"));
+    if (node.kind === "schedule" && node.previewAvailable) rules.push(appText("Preview supports weekly hours with an explicit check-at instant"));
     if (node.kind === "enqueue" && node.previewAvailable && (!context || context === "voice/standard")) {
-      rules.push("Standard voice preview plans Enqueue with a fixed queueId");
+      rules.push(appText("Standard voice preview plans Enqueue with a fixed queueId"));
     }
     if (!context) rules.push(node.contexts.map(contextLabel).join(", "));
     return listEntry(node.name, node.kind, rules.join(". "));
   }));
-  find("workflow-catalog-status").textContent = entries.length + " workflow nodes.";
+  find("workflow-catalog-status").textContent = entries.length + appText(" workflow nodes.");
   const showTreatment = !context || context.split("/")[0] === workflowCatalog.basicTreatmentChannel;
   find("workflow-treatment").hidden = !showTreatment;
   find("workflow-treatment-list").replaceChildren(...workflowCatalog.basicTreatment.map((step) => {
     let rules = "";
-    if (step.menuOutcomes) rules = "Outcomes " + step.menuOutcomes.join(", ");
-    if (step.targetNeeded) rules = "Connect to another treatment step.";
+    if (step.menuOutcomes) rules = appText("Outcomes ") + step.menuOutcomes.join(", ");
+    if (step.targetNeeded) rules = appText("Connect to another treatment step.");
     return listEntry(step.name, step.kind, rules);
   }));
 }
 
 async function refreshWorkflows() {
-  find("workflow-list-status").textContent = "Loading workflows.";
-  find("workflow-catalog-status").textContent = "Loading the node catalog.";
+  find("workflow-list-status").textContent = appText("Loading workflows.");
+  find("workflow-catalog-status").textContent = appText("Loading the node catalog.");
   try {
     const [library, catalog] = await Promise.all([request(workflowPath), request(workflowPath + "/catalog")]);
     renderWorkflowMenu(library?.workflows ?? []);
     renderCatalog(catalog);
   } catch (error) {
-    find("workflow-list-status").textContent = "Could not refresh workflows. Refresh to try again.";
-    find("workflow-catalog-status").textContent = "Could not refresh the node catalog.";
+    find("workflow-list-status").textContent = appText("Could not refresh workflows. Refresh to try again.");
+    find("workflow-catalog-status").textContent = appText("Could not refresh the node catalog.");
     throw error;
   }
 }
@@ -2529,7 +2543,7 @@ function selectedWorkflowPath() {
 }
 
 function workflowRevisionTitle(revision) {
-  return "Revision " + revision.number;
+  return appText("Revision ") + revision.number;
 }
 
 function workflowHasBooking(graphText) {
@@ -2577,8 +2591,8 @@ function displayWorkflow(data, focus = false) {
   }
   find("workflow-voice-runs").hidden = context !== "voice/standard";
   find("workflow-context").textContent = contextLabel(context);
-  find("workflow-revisions").textContent = "Draft " + data.head + " · " +
-    (data.active ? "Published revision " + data.active : "No published revision");
+  find("workflow-revisions").textContent = appText("Draft ") + data.head + " · " +
+    (data.active ? appText("Published revision ") + data.active : appText("No published revision"));
   find("workflow-editor-status").textContent = "";
   find("workflow-graph").value = savedGraphText;
   if (changed) {
@@ -2590,13 +2604,13 @@ function displayWorkflow(data, focus = false) {
     const pending = pendingWorkflowRuns.get(data.id);
     if (pending) {
       find("workflow-run-form").elements.variables.value = pending.input;
-      find("workflow-run-status").textContent = "A previous run may have been saved. Retry the same run to confirm.";
+      find("workflow-run-status").textContent = appText("A previous run may have been saved. Retry the same run to confirm.");
     }
     void refreshWorkflowRuns().catch(() => {});
   }
   const revisions = data.revisions ?? [data.revision];
   const records = revisions.map((revision) => ({ ...revision, id: String(revision.number) }));
-  fillSelect(find("open-workflow-revision").elements.revision, records, workflowRevisionTitle, "a revision");
+  fillSelect(find("open-workflow-revision").elements.revision, records, workflowRevisionTitle, appText("a revision"));
   if (workflowCatalog?.contexts.includes(context)) {
     find("workflow-catalog-context").value = context;
     showCatalogContext();
@@ -2607,11 +2621,11 @@ function displayWorkflow(data, focus = false) {
 }
 
 const workflowRunLabels = new Map([
-  ["enqueue_planned", "Enqueue planned"],
-  ["completed", "Completed"],
-  ["evaluation_error", "Evaluation error"],
-  ["runtime_required", "Live execution required"],
-  ["step_limit", "Step limit reached"],
+  ["enqueue_planned", appText("Enqueue planned")],
+  ["completed", appText("Completed")],
+  ["evaluation_error", appText("Evaluation error")],
+  ["runtime_required", appText("Live execution required")],
+  ["step_limit", appText("Step limit reached")],
 ]);
 
 function resetWorkflowRunPanel() {
@@ -2636,12 +2650,12 @@ function workflowTraceLines(trace) {
 }
 
 function showWorkflowRun(run, focus = false) {
-  const state = workflowRunLabels.get(run.status) || "Finished";
+  const state = workflowRunLabels.get(run.status) || appText("Finished");
   const time = historyTime.format(new Date(run.createdAt));
   find("workflow-run-result").hidden = false;
-  const destination = run.enqueueQueueId ? " · Queue " + run.enqueueQueueId : "";
-  find("workflow-run-result-meta").textContent = state + destination + " · revision " + run.revision + " · " + time;
-  find("workflow-run-result-digest").textContent = "Graph digest " + run.digest;
+  const destination = run.enqueueQueueId ? appText(" · Queue ") + run.enqueueQueueId : "";
+  find("workflow-run-result-meta").textContent = state + destination + appText(" · revision ") + run.revision + " · " + time;
+  find("workflow-run-result-digest").textContent = appText("Graph digest ") + run.digest;
   find("workflow-run-trace").replaceChildren(...workflowTraceLines(run.trace));
   if (focus) find("workflow-run-result-title").focus();
 }
@@ -2653,52 +2667,52 @@ function renderWorkflowRuns(runs) {
     const button = document.createElement("button");
     button.type = "button";
     button.className = "secondary";
-    button.textContent = "View trace";
-    button.setAttribute("aria-label", "View trace for revision " + run.revision + ", run at " + time);
+    button.textContent = appText("View trace");
+    button.setAttribute("aria-label", appText("View trace for revision ") + run.revision + appText(", run at ") + time);
     button.addEventListener("click", () => showWorkflowRun(run, true));
-    return [time, run.revision, workflowRunLabels.get(run.status) || "Finished", button];
-  }, "No runs have been saved.");
+    return [time, run.revision, workflowRunLabels.get(run.status) || appText("Finished"), button];
+  }, appText("No runs have been saved."));
   find("workflow-run-history").hidden = runs.length === 0;
   find("workflow-run-history-status").textContent = runs.length === 0
-    ? "No runs have been saved."
-    : "Showing " + runs.length + (runs.length === 1 ? " recent run." : " recent runs.");
+    ? appText("No runs have been saved.")
+    : appText("Showing ") + runs.length + (runs.length === 1 ? appText(" recent run.") : appText(" recent runs."));
 }
 
 async function refreshWorkflowRuns() {
   if (!workflow) return;
   const id = workflow.id;
   const requested = ++workflowRunRead;
-  find("workflow-run-history-status").textContent = "Loading run history.";
+  find("workflow-run-history-status").textContent = appText("Loading run history.");
   try {
     const data = await request(selectedWorkflowPath() + "/runs");
     if (workflow?.id === id && workflowRunRead === requested) renderWorkflowRuns(data.runs ?? []);
   } catch (error) {
     if (workflow?.id !== id || workflowRunRead !== requested) return;
-    find("workflow-run-history-status").textContent = "Could not load run history. Refresh runs to try again.";
+    find("workflow-run-history-status").textContent = appText("Could not load run history. Refresh runs to try again.");
     find("workflow-run-history").hidden = true;
     throw error;
   }
 }
 
 const workflowVoiceLabels = new Map([
-  ["running", "Waiting for switch"],
-  ["enqueued", "Enqueued"],
-  ["voicemail_ready", "Voicemail queued"],
-  ["callback_queued", "Callback queued"],
-  ["declined", "Declined"],
-  ["disconnected", "Disconnected"],
-  ["disconnect_requested", "Disconnect requested"],
-  ["effect_pending", "Waiting for switch"],
-  ["voice_effect_pending", "Waiting for switch"],
-  ["interrupted", "Interrupted"],
-  ["expired", "Expired"],
-  ["queue_unavailable", "Queue unavailable"],
-  ["evaluation_error", "Evaluation error"],
+  ["running", appText("Waiting for switch")],
+  ["enqueued", appText("Enqueued")],
+  ["voicemail_ready", appText("Voicemail queued")],
+  ["callback_queued", appText("Callback queued")],
+  ["declined", appText("Declined")],
+  ["disconnected", appText("Disconnected")],
+  ["disconnect_requested", appText("Disconnect requested")],
+  ["effect_pending", appText("Waiting for switch")],
+  ["voice_effect_pending", appText("Waiting for switch")],
+  ["interrupted", appText("Interrupted")],
+  ["expired", appText("Expired")],
+  ["queue_unavailable", appText("Queue unavailable")],
+  ["evaluation_error", appText("Evaluation error")],
 ]);
 
 function resetWorkflowVoiceRuns() {
   workflowVoiceRunRead += 1;
-  find("workflow-voice-run-history-status").textContent = "Refresh to load pinned call runs.";
+  find("workflow-voice-run-history-status").textContent = appText("Refresh to load pinned call runs.");
   find("workflow-voice-run-history").hidden = true;
   find("workflow-voice-run-rows").replaceChildren();
   find("workflow-voice-run-result").hidden = true;
@@ -2712,7 +2726,7 @@ async function refreshWorkflowVoiceRuns() {
   const id = workflow.id;
   const requested = ++workflowVoiceRunRead;
   const status = find("workflow-voice-run-history-status");
-  status.textContent = "Loading live voice runs.";
+  status.textContent = appText("Loading live voice runs.");
   try {
     const data = await request(selectedWorkflowPath() + "/voice-runs");
     if (workflow?.id !== id || requested !== workflowVoiceRunRead) return;
@@ -2720,28 +2734,28 @@ async function refreshWorkflowVoiceRuns() {
     find("workflow-voice-run-result").hidden = true;
     setRows("workflow-voice-run-rows", runs, (run) => {
       const time = historyTime.format(new Date(run.createdAt));
-      const outcome = workflowVoiceLabels.get(run.status) || "Outcome recorded";
+      const outcome = workflowVoiceLabels.get(run.status) || appText("Outcome recorded");
       const button = document.createElement("button");
       button.type = "button";
       button.className = "secondary";
-      button.textContent = "View trace";
-      button.setAttribute("aria-label", "View live voice trace for revision " + run.revision + ", started at " + time);
+      button.textContent = appText("View trace");
+      button.setAttribute("aria-label", appText("View live voice trace for revision ") + run.revision + appText(", started at ") + time);
       button.addEventListener("click", () => {
         if (workflow?.id !== id || requested !== workflowVoiceRunRead) return;
         find("workflow-voice-run-result").hidden = false;
-        find("workflow-voice-run-result-meta").textContent = outcome + " · revision " + run.revision + " · call " + run.callId;
-        find("workflow-voice-run-result-digest").textContent = "Graph digest " + run.digest;
+        find("workflow-voice-run-result-meta").textContent = outcome + appText(" · revision ") + run.revision + appText(" · call ") + run.callId;
+        find("workflow-voice-run-result-digest").textContent = appText("Graph digest ") + run.digest;
         find("workflow-voice-run-trace").replaceChildren(...workflowTraceLines(run.trace));
         find("workflow-voice-run-result-title").focus();
       });
       return [time, run.revision, outcome, button];
-    }, "No live voice runs have been saved.");
+    }, appText("No live voice runs have been saved."));
     find("workflow-voice-run-history").hidden = !runs.length;
-    status.textContent = runs.length ? "Showing " + runs.length + " recent voice " + (runs.length === 1 ? "run." : "runs.") :
-      "No live voice runs have been saved.";
+    status.textContent = runs.length ? appText("Showing ") + runs.length + (runs.length === 1 ? appText(" recent voice run.") : appText(" recent voice runs.")) :
+      appText("No live voice runs have been saved.");
   } catch (error) {
     if (workflow?.id !== id || requested !== workflowVoiceRunRead) return;
-    status.textContent = "Could not load live voice runs. Refresh to try again.";
+    status.textContent = appText("Could not load live voice runs. Refresh to try again.");
     find("workflow-voice-run-history").hidden = true;
     find("workflow-voice-run-result").hidden = true;
     throw error;
@@ -2754,7 +2768,7 @@ async function submitWorkflowRun(input) {
   let pending = pendingWorkflowRuns.get(id);
   if (!pending) {
     if (!workflow.active || activeWorkflowSynthetic !== true) return;
-    parseObject(input, "Run variables");
+    parseObject(input, appText("Run variables"));
     pending = {
       input,
       requestId: crypto.randomUUID(),
@@ -2764,14 +2778,14 @@ async function submitWorkflowRun(input) {
   }
   const { requestId, expectedActive } = pending;
   const status = find("workflow-run-status");
-  status.textContent = "Running published revision " + expectedActive + ".";
+  status.textContent = appText("Running published revision ") + expectedActive + ".";
   try {
     const run = await workflowRequest(selectedWorkflowPath() + "/runs", { requestId, expectedActive }, { variables: pending.input });
     pendingWorkflowRuns.delete(id);
     if (workflow?.id !== id) return;
     find("workflow-run-form").elements.variables.value = "{}";
     showWorkflowRun(run);
-    status.textContent = (workflowRunLabels.get(run.status) || "Finished") + ". Run saved.";
+    status.textContent = (workflowRunLabels.get(run.status) || appText("Finished")) + appText(". Run saved.");
     const recent = [run, ...workflowRuns.filter((item) => item.requestId !== run.requestId)];
     recent.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt) || a.requestId.localeCompare(b.requestId));
     renderWorkflowRuns(recent.slice(0, 50));
@@ -2781,10 +2795,10 @@ async function submitWorkflowRun(input) {
     if (!uncertain) pendingWorkflowRuns.delete(id);
     if (workflow?.id === id) {
       status.textContent = uncertain
-        ? "The run may have been saved. Retry the same run to confirm."
+        ? appText("The run may have been saved. Retry the same run to confirm.")
         : error.status === 409
-          ? "The run was refused. Reload the saved draft to check the published revision. Your variables are still in the form."
-          : "The run could not be saved. Review the variables and try again.";
+          ? appText("The run was refused. Reload the saved draft to check the published revision. Your variables are still in the form.")
+          : appText("The run could not be saved. Review the variables and try again.");
     }
     throw error;
   }
@@ -2810,7 +2824,7 @@ function showWorkflowResult(message, issues, trace) {
   find("workflow-result-status").textContent = message;
   find("workflow-issues").replaceChildren(...resultLines(issues, (issue) => {
     const location = issue.nodeId ? issue.nodeId + " · " : "";
-    return location + (issue.message || "Review this workflow setting.");
+    return location + (issue.message || appText("Review this workflow setting."));
   }));
   find("workflow-trace").replaceChildren(...resultLines(trace, (visit) => {
     const kind = workflowCatalog?.nodes.find((node) => node.kind === visit.kind)?.name || visit.kind;
@@ -2823,17 +2837,17 @@ function parseObject(text, description) {
   try {
     data = JSON.parse(text);
   } catch {
-    throw new RequestError(422, description + " must contain valid JSON.");
+    throw new RequestError(422, description + appText(" must contain valid JSON."));
   }
   if (!data || typeof data !== "object" || Array.isArray(data)) {
-    throw new RequestError(422, description + " must be a JSON object.");
+    throw new RequestError(422, description + appText(" must be a JSON object."));
   }
   return data;
 }
 
 function graphInput() {
   const text = find("workflow-graph").value;
-  parseObject(text, "Workflow graph");
+  parseObject(text, appText("Workflow graph"));
   return text;
 }
 
@@ -2869,9 +2883,9 @@ async function workflowAction(action) {
     await action();
   } catch (error) {
     if (error.status === 409) {
-      find("workflow-editor-status").textContent = "Your text is preserved. Copy it before reloading the saved draft.";
+      find("workflow-editor-status").textContent = appText("Your text is preserved. Copy it before reloading the saved draft.");
     }
-    if (error.issues?.length) showWorkflowResult("Review these workflow issues.", error.issues);
+    if (error.issues?.length) showWorkflowResult(appText("Review these workflow issues."), error.issues);
     throw error;
   }
 }
@@ -2925,10 +2939,10 @@ function renderAgentDispositions(work, choices) {
     }
     picker.dataset.scope = scope;
     picker.dataset.options = key;
-    picker.replaceChildren(new Option("No disposition", ""));
+    picker.replaceChildren(new Option(appText("No disposition"), ""));
     for (const item of list) picker.append(new Option(item.label + " · " + item.id, item.id));
     if (dispositionChoiceRequired) {
-      const prompt = new Option("Choose a disposition or No disposition", dispositionChoicePlaceholder);
+      const prompt = new Option(appText("Choose a disposition or No disposition"), dispositionChoicePlaceholder);
       prompt.disabled = true;
       picker.prepend(prompt);
     }
@@ -2937,7 +2951,7 @@ function renderAgentDispositions(work, choices) {
   find("work-disposition-field").hidden = list.length === 0 && !dispositionChoiceRequired;
   const notice = find("work-disposition-notice");
   notice.hidden = !dispositionChoiceRequired;
-  const message = dispositionChoiceRequired ? "The selected code is no longer allowed. Choose another code or No disposition." : "";
+  const message = dispositionChoiceRequired ? appText("The selected code is no longer allowed. Choose another code or No disposition.") : "";
   if (notice.textContent !== message) notice.textContent = message;
 }
 
@@ -2946,8 +2960,8 @@ function updateCompletionControls() {
   const status = find("work-completion-status");
   panel.hidden = !completionAttempt;
   const message = !completionAttempt ? "" : completionAttempt.uncertain
-    ? "Completion may have been saved. Retry to confirm the original choice."
-    : "Completing interaction.";
+    ? appText("Completion may have been saved. Retry to confirm the original choice.")
+    : appText("Completing interaction.");
   if (status.textContent !== message) status.textContent = message;
   find("work-completion-retry").disabled = busy || !completionAttempt?.uncertain;
 }
@@ -2963,10 +2977,10 @@ function updateCallLaterControls() {
   const status = find("work-call-later-status");
   panel.hidden = !callLaterAttempt;
   const message = !callLaterAttempt ? "" : callLaterAttempt.pending && !callLaterAttempt.uncertain
-    ? "Waiting for both sides to disconnect before rescheduling."
+    ? appText("Waiting for both sides to disconnect before rescheduling.")
     : callLaterAttempt.uncertain
-    ? "Call Later may have been saved. Retry to confirm the original request."
-    : "Scheduling the callback.";
+    ? appText("Call Later may have been saved. Retry to confirm the original request.")
+    : appText("Scheduling the callback.");
   if (status.textContent !== message) status.textContent = message;
   find("work-call-later-retry").disabled = busy || !callLaterAttempt?.uncertain;
 }
@@ -3038,7 +3052,7 @@ function syncBrowserMute(work) {
     browserMute = null;
   }
   const status = find("work-voice-mic-status");
-  const message = browserVoiceMuted(work) ? "Microphone muted." : "";
+  const message = browserVoiceMuted(work) ? appText("Microphone muted.") : "";
   if (status.textContent !== message) status.textContent = message;
 }
 
@@ -3078,8 +3092,8 @@ function syncVoiceTransfer(data, previousWork) {
   if (voiceTransferAttempt && work && (work.id !== voiceTransferAttempt.id || work.state !== "active" ||
       work.revision !== voiceTransferAttempt.payload.revision || work.voiceEndPending)) voiceTransferAttempt = null;
   const status = find("work-voice-transfer-result");
-  const message = voiceTransfer?.state === "transferred" ? "Transferred to " + voiceTransfer.queueName + "." :
-    voiceTransfer?.state === "interrupted" ? "The transfer could not be completed." : "";
+  const message = voiceTransfer?.state === "transferred" ? appText("Transferred to ") + voiceTransfer.queueName + "." :
+    voiceTransfer?.state === "interrupted" ? appText("The transfer could not be completed.") : "";
   if (status.textContent !== message) status.textContent = message;
 }
 
@@ -3177,7 +3191,7 @@ function armCallbackBrowserMediaExpiry(attempt) {
   clearTimeout(attempt.mediaExpiry);
   const remaining = callbackBrowserMediaRemaining(attempt);
   if (!(remaining > 0)) {
-    closeCallbackBrowserMedia(attempt, "The callback audio authorization ended.");
+    closeCallbackBrowserMedia(attempt, appText("The callback audio authorization ended."));
     return;
   }
   attempt.mediaExpiry = setTimeout(() => {
@@ -3190,20 +3204,20 @@ function applyCallbackBrowserMediaLease(attempt, result) {
     const readiness = callbackBrowserClock(result.readyUntil);
     if (!attempt.answer || !Number.isFinite(readiness) || readiness > callbackBrowserClock(attempt.deadline) ||
         (attempt.readyUntil && attempt.readyUntil !== result.readyUntil)) {
-      throw new Error("The callback audio readiness changed.");
+      throw new Error(appText("The callback audio readiness changed."));
     }
     if (!attempt.readyUntil) {
       const readyRemaining = readiness / 1000 - Date.now();
-      if (readyRemaining <= 0) throw new Error("The callback audio readiness expired.");
+      if (readyRemaining <= 0) throw new Error(appText("The callback audio readiness expired."));
       attempt.readyUntil = result.readyUntil;
       attempt.readyCutoff = Math.min(attempt.hardCutoff, performance.now() + readyRemaining);
     }
   } else if (attempt.readyUntil) {
-    throw new Error("The callback audio readiness is no longer authorized.");
+    throw new Error(appText("The callback audio readiness is no longer authorized."));
   }
   if (attempt.connectedLeaseId) {
     if (result.connected !== true || result.connectedLeaseId !== attempt.connectedLeaseId || result.connectedUntil !== attempt.connectedUntil) {
-      throw new Error("The callback audio connection is no longer authorized.");
+      throw new Error(appText("The callback audio connection is no longer authorized."));
     }
   } else if (result.connectedLeaseId !== undefined || result.connectedUntil !== undefined) {
     const until = callbackBrowserClock(result.connectedUntil);
@@ -3213,7 +3227,7 @@ function applyCallbackBrowserMediaLease(attempt, result) {
         typeof result.connectedLeaseId !== "string" || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(result.connectedLeaseId) ||
         result.connectedLeaseId === "00000000-0000-0000-0000-000000000000" || callbackBrowserMediaRemaining(attempt) <= 0 ||
         !(until > callbackBrowserClock(attempt.readyUntil) && until <= callbackBrowserClock(attempt.deadline) + extension * 1000)) {
-      throw new Error("The callback audio connection changed.");
+      throw new Error(appText("The callback audio connection changed."));
     }
     attempt.connectedLeaseId = result.connectedLeaseId;
     attempt.connectedUntil = result.connectedUntil;
@@ -3250,33 +3264,33 @@ function renderAgentCallback() {
   find("work-empty").hidden = Boolean(current || agentSnapshot?.work);
   reserve.hidden = !current || retryingCancel || (!retryingReserve && (!offer || reserved || occupied));
   cancel.hidden = !current || (!reserved && !retryingCancel);
-  reserve.textContent = retryingReserve ? "Retry reservation" : "Reserve callback";
+  reserve.textContent = retryingReserve ? appText("Retry reservation") : appText("Reserve callback");
   reserve.disabled = busy || !agentFresh || (!retryingReserve && !(Date.parse(offer?.offerExpiresAt) > Date.now()));
-  cancel.textContent = retryingCancel ? "Retry cancellation" : "Cancel reservation";
+  cancel.textContent = retryingCancel ? appText("Retry cancellation") : appText("Cancel reservation");
   cancel.disabled = busy || !agentFresh;
   connect.hidden = !current || !browser || Boolean(browser.requestId);
   connect.disabled = busy || !agentFresh || Boolean(callbackBrowserAttempt?.inFlight);
-  connect.textContent = callbackBrowserAttempt?.payload ? "Retry connection" : "Connect";
+  connect.textContent = callbackBrowserAttempt?.payload ? appText("Retry connection") : appText("Connect");
   const physicalEnd = connected && callbackReservation.browser?.endSupported && callbackBrowserAttempt?.active;
   const ending = callbackBrowserAttempt?.endRequested;
   end.hidden = !physicalEnd;
   end.disabled = busy || !agentFresh || Boolean(ending || callbackBrowserAttempt?.endInFlight || callLaterAttempt);
-  end.textContent = callbackBrowserAttempt?.endRequest && !ending ? "Retry End" : "End call";
-  const message = connected ? (ending ? "Ending the callback." : "Callback connected.") : retryingCancel ? "Check the outcome by retrying the same cancellation." :
-    retryingReserve ? "Check the outcome by retrying the same reservation." :
-      browser?.requestId ? "Connection requested." :
-        callbackBrowserAttempt?.inFlight ? "Preparing the connection request." :
-          callbackBrowserAttempt?.payload ? "Retry to confirm the connection request." :
-            reserved ? "Your callback reservation is held." : occupied ? "A callback reservation is held." :
-        offer ? "Reserve this callback to hold it for your session." :
-        { cancelled: "Callback reservation cancelled.", expired: "Callback reservation expired.", withdrawn: "Callback reservation withdrawn." }[callbackReservation?.state] ?? "";
+  end.textContent = callbackBrowserAttempt?.endRequest && !ending ? appText("Retry End") : appText("End call");
+  const message = connected ? (ending ? appText("Ending the callback.") : appText("Callback connected.")) : retryingCancel ? appText("Check the outcome by retrying the same cancellation.") :
+    retryingReserve ? appText("Check the outcome by retrying the same reservation.") :
+      browser?.requestId ? appText("Connection requested.") :
+        callbackBrowserAttempt?.inFlight ? appText("Preparing the connection request.") :
+          callbackBrowserAttempt?.payload ? appText("Retry to confirm the connection request.") :
+            reserved ? appText("Your callback reservation is held.") : occupied ? appText("A callback reservation is held.") :
+        offer ? appText("Reserve this callback to hold it for your session.") :
+        { cancelled: appText("Callback reservation cancelled."), expired: appText("Callback reservation expired."), withdrawn: appText("Callback reservation withdrawn.") }[callbackReservation?.state] ?? "";
   const status = find("agent-callback-status");
   if (status.textContent !== message) status.textContent = message;
   const cutoff = Date.parse(connected ? callbackBrowserAttempt?.connectedUntil : reserved ? callbackReservation.deadline : offer?.offerExpiresAt);
   const deadline = find("agent-callback-deadline");
   deadline.hidden = !current || !Number.isFinite(cutoff);
-  if (!deadline.hidden) deadline.textContent = (connected ? "Call ends by " : reserved ? "Reservation expires at " : "Offer expires at ") +
-    new Intl.DateTimeFormat(undefined, { timeStyle: "medium" }).format(cutoff);
+  if (!deadline.hidden) deadline.textContent = (connected ? appText("Call ends by ") : reserved ? appText("Reservation expires at ") : appText("Offer expires at ")) +
+    new Intl.DateTimeFormat(globalThis.PoutineUI?.locale, { timeStyle: "medium" }).format(cutoff);
   if ((focus === reserve && reserve.hidden) || (focus === cancel && cancel.hidden) || (focus === connect && connect.hidden) || (focus === end && end.hidden)) {
     ((!reserve.hidden && !reserve.disabled && reserve) || (!connect.hidden && !connect.disabled && connect) ||
       (!cancel.hidden && !cancel.disabled && cancel) || find("work-title")).focus();
@@ -3300,11 +3314,11 @@ async function endPhysicalCallback() {
       receipt.revision === attempt.endRequest.pickupRevision;
     const replayed = receipt?.outcome === "replayed" && Object.keys(receipt).length === 1;
     if (!stored && !replayed) {
-      throw new RequestError(0, "Could not confirm the End request.");
+      throw new RequestError(0, appText("Could not confirm the End request."));
     }
     attempt.endRequested = true;
   } catch (error) {
-    if (callbackBrowserAttempt === attempt) notice(error.message || "Could not confirm the End request.", true);
+    if (callbackBrowserAttempt === attempt) notice(error.message || appText("Could not confirm the End request."), true);
   } finally {
     attempt.endInFlight = false;
     if (callbackBrowserAttempt === attempt) renderAgentCallback();
@@ -3354,13 +3368,13 @@ async function runAssignedTool(action) {
     if (banner) state.expiry = setTimeout(() => {
       if (state === assignedTools) find("assigned-banner").hidden = true;
     }, Math.max(0, Date.parse(banner.Expires) - Date.now()));
-    find("assigned-notice").textContent = { save: "Reference saved.", clear: "Reference cleared.", read: "", remind: "Reminder shown." }[action];
+    find("assigned-notice").textContent = { save: appText("Reference saved."), clear: appText("Reference cleared."), read: "", remind: appText("Reminder shown.") }[action];
     controls.forEach(control => control.disabled = false);
   } catch {
     if (state !== assignedTools) return;
     field.value = "";
     find("assigned-banner").textContent = "";
-    find("assigned-notice").textContent = "Interaction unavailable. Reload to check the assignment.";
+    find("assigned-notice").textContent = appText("Interaction unavailable. Reload to check the assignment.");
     panel.querySelector('[data-tool="read"]').disabled = false;
   } finally {
     state.busy = false;
@@ -3378,7 +3392,7 @@ let renewingLease = null;
 function losePresence() {
   agentLease = null;
   presenceLost = true;
-  find("availability-status").textContent = "Presence ended. Refreshing before you can set available.";
+  find("availability-status").textContent = appText("Presence ended. Refreshing before you can set available.");
   find("availability-status").dataset.tone = "amber";
   markAgentStale();
   void pollAgent(true);
@@ -3412,12 +3426,12 @@ async function renewPresence() {
     if (session !== account || agentLease?.generation !== lease.generation) return;
     if (next?.generation !== lease.generation || !(Date.parse(next.expiresAt) > Date.now())) return losePresence();
     if (Date.parse(next.expiresAt) > Date.parse(agentLease.expiresAt)) agentLease = next;
-    find("availability-status").textContent = "Available";
+    find("availability-status").textContent = appText("Available");
     find("availability-status").dataset.tone = "green";
   } catch (error) {
     if (session !== account || agentLease?.generation !== lease.generation) return;
     if ([401, 403, 409].includes(error.status) || Date.parse(agentLease.expiresAt) <= Date.now()) return losePresence();
-    find("availability-status").textContent = "Reconnecting to presence";
+    find("availability-status").textContent = appText("Reconnecting to presence");
     find("availability-status").dataset.tone = "amber";
   } finally {
     if (renewingLease === lease) renewingLease = null;
@@ -3438,7 +3452,7 @@ function selectedAssignment(data, preferred) {
 function digitalCapacity(data) {
   const limits = data?.channelLimits, used = data?.channelOccupied;
   if (limits === undefined && used === undefined) return null;
-  const unavailable = {blocked:true, note:"Channel limits unavailable. Refresh to check your capacity."};
+  const unavailable = {blocked:true, note:appText("Channel limits unavailable. Refresh to check your capacity.")};
   if (typeof validChannelLimits !== "function" || !validChannelLimits(limits) || !used || Object.keys(used).length !== digitalChannels.length ||
       !Number.isInteger(data.digitalMax) || data.digitalMax < 1 || data.digitalMax > 4 ||
       !digitalChannels.every(([key]) => Number.isInteger(used[key]) && used[key] >= 0)) return unavailable;
@@ -3447,15 +3461,15 @@ function digitalCapacity(data) {
   const ready = digitalChannels.filter(([key]) => limits[key].ready);
   let note = "";
   if (data.work?.channel || data.callbackReserved || data.callbackOffer) {
-    note = "Finish the current interaction before taking digital work.";
+    note = appText("Finish the current interaction before taking digital work.");
   } else if (!ready.length) {
-    note = "All digital channels are paused. Ask your administrator to resume one.";
+    note = appText("All digital channels are paused. Ask your administrator to resume one.");
   } else if (count >= data.digitalMax) {
-    note = "The shared limit has been reached. Finish work to free a slot.";
+    note = appText("The shared limit has been reached. Finish work to free a slot.");
   } else if (!ready.some(([key]) => used[key] < limits[key].max)) {
-    note = "Ready channels are full. Finish work on one of them to free a slot.";
+    note = appText("Ready channels are full. Finish work on one of them to free a slot.");
   }
-  return {blocked:Boolean(note), note:note || "Offers and wrap-up count toward both limits.", count};
+  return {blocked:Boolean(note), note:note || appText("Offers and wrap-up count toward both limits."), count};
 }
 
 function showCapacity(data) {
@@ -3468,12 +3482,12 @@ function showCapacity(data) {
     list.replaceChildren();
     return;
   }
-  total.textContent = status.count + " of " + data.digitalMax + " assigned across all queues";
+  total.textContent = status.count + appText(" of ") + data.digitalMax + appText(" assigned across all queues");
   list.replaceChildren(...digitalChannels.map(([key, label]) => {
     const row = document.createElement("li");
     const limit = data.channelLimits[key];
-    row.textContent = label + " · " + data.channelOccupied[key] + " of " + limit.max +
-      (limit.ready ? " · Ready" : " · Paused");
+    row.textContent = label + " · " + data.channelOccupied[key] + appText(" of ") + limit.max +
+      (limit.ready ? appText(" · Ready") : appText(" · Paused"));
     row.className = limit.ready ? "" : "paused";
     return row;
   }));
@@ -3490,7 +3504,7 @@ function showAssignments(data) {
     return;
   }
   const labels = items.map(({work}, index) => {
-    const state = { active: "Active", offered: "Offer", wrap_up: "Wrap-up" }[work.state] ?? work.state;
+    const state = { active: appText("Active"), offered: appText("Offer"), wrap_up: appText("Wrap-up") }[work.state] ?? work.state;
     return (index + 1) + ". " + state + " · " + work.subject;
   });
   if (picker.options.length !== items.length || items.some(({work}, i) =>
@@ -3499,9 +3513,9 @@ function showAssignments(data) {
   }
   picker.value = data.work.id;
   const offers = items.filter(({work}) => work.state === "offered").length;
-  const limit = items.length > data.digitalMax ? " Finish current work before taking more." : "";
-  find("assignment-count").textContent = items.length + " assigned · Digital limit " + data.digitalMax +
-    (offers ? " · " + offers + " awaiting a response." : "") + limit;
+  const limit = items.length > data.digitalMax ? appText(" Finish current work before taking more.") : "";
+  find("assignment-count").textContent = items.length + appText(" assigned · Digital limit ") + data.digitalMax +
+    (offers ? " · " + offers + appText(" awaiting a response.") : "") + limit;
   find("assignment-next").hidden = items.length >= data.digitalMax;
 }
 
@@ -3520,7 +3534,7 @@ function renderSelectedAgent(data, preferred) {
       Number.isSafeInteger(options.attemptNumber) && options.attemptNumber >= 1 && Number.isSafeInteger(options.maxAttempts) &&
       options.maxAttempts <= 100 && options.attemptNumber < options.maxAttempts ? options.delayMinutes : null;
     data = { ...data, work: { id: physicalWrap.interactionId, queueId: physicalWrap.queueId,
-      subject: "Callback", state: "wrap_up", channel: "callback", revision: physicalWrap.revision,
+      subject: appText("Callback"), state: "wrap_up", channel: "callback", revision: physicalWrap.revision,
       callbackAttemptId: physicalWrap.attemptId, callLaterDelay, callLater: options }, dispositions: physicalWrap.dispositions };
   }
   const previousWork = agentSnapshot?.work;
@@ -3547,20 +3561,20 @@ function renderSelectedAgent(data, preferred) {
   syncBrowserMute(data.work);
   scheduleVoiceStatusPoll();
   const availability = find("availability-status");
-  availability.textContent = data.presenceInUse ? "Available in another session. Set unavailable there or wait for it to disconnect."
-    : presenceLost ? "Presence ended. Set available to receive offers." : data.available ? "Available" : "Unavailable";
+  availability.textContent = data.presenceInUse ? appText("Available in another session. Set unavailable there or wait for it to disconnect.")
+    : presenceLost ? appText("Presence ended. Set available to receive offers.") : data.available ? appText("Available") : appText("Unavailable");
   availability.dataset.tone = data.available ? "green" : "default";
-  find("toggle-availability").textContent = data.available ? "Set unavailable" : "Set available";
-  const now = new Intl.DateTimeFormat(undefined, { timeStyle: "medium" }).format(new Date());
-  find("agent-freshness").textContent = "Updated at " + now;
+  find("toggle-availability").textContent = data.available ? appText("Set unavailable") : appText("Set available");
+  const now = new Intl.DateTimeFormat(globalThis.PoutineUI?.locale, { timeStyle: "medium" }).format(new Date());
+  find("agent-freshness").textContent = appText("Updated at ") + now;
   const work = data.work;
   find("work-state").hidden = !work;
   find("work-detail").hidden = !work;
   find("work-empty").hidden = Boolean(work);
-  if (!work) find("work-empty").textContent = "There is no assigned interaction.";
+  if (!work) find("work-empty").textContent = appText("There is no assigned interaction.");
   renderAgentVoice(work, previousWork);
   if (work) {
-    find("work-subject").textContent = work.channel === "voice" && work.state === "offered" ? "Local voice offer" : work.subject;
+    find("work-subject").textContent = work.channel === "voice" && work.state === "offered" ? appText("Local voice offer") : work.subject;
     renderAgentWorkState(work);
   }
   renderAgentDispositions(work, data.dispositions ?? []);
@@ -3587,14 +3601,14 @@ function renderAgentWorkState(work) {
   const badge = find("work-state");
   const transferring = voiceTransferPending(work);
   const holdState = voiceHoldFor(work)?.state;
-  if (transferring) badge.textContent = "Transferring";
-  else if (work.voiceEndPending) badge.textContent = "Ending";
-  else if (holdState === "holding") badge.textContent = "Holding";
-  else if (holdState === "held") badge.textContent = "Held";
-  else if (holdState === "resuming") badge.textContent = "Resuming";
-  else if (reconnecting) badge.textContent = "Reconnecting audio";
-  else if (browserCall && !audible) badge.textContent = "Audio disconnected";
-  else if (work.channel === "voice" && work.state === "active") badge.textContent = "Connected";
+  if (transferring) badge.textContent = appText("Transferring");
+  else if (work.voiceEndPending) badge.textContent = appText("Ending");
+  else if (holdState === "holding") badge.textContent = appText("Holding");
+  else if (holdState === "held") badge.textContent = appText("Held");
+  else if (holdState === "resuming") badge.textContent = appText("Resuming");
+  else if (reconnecting) badge.textContent = appText("Reconnecting audio");
+  else if (browserCall && !audible) badge.textContent = appText("Audio disconnected");
+  else if (work.channel === "voice" && work.state === "active") badge.textContent = appText("Connected");
   else badge.textContent = stateLabels[work.state] || work.state;
   badge.dataset.tone = transferring || work.voiceEndPending || (holdState && holdState !== "active") ||
     (browserCall && !audible) ? "amber" : stateTone(work.state);
@@ -3602,18 +3616,18 @@ function renderAgentWorkState(work) {
   let expiry, label;
   if (work.state === "offered") {
     expiry = work.offerExpiresAt || work.expiresAt;
-    label = "Offer expires at ";
+    label = appText("Offer expires at ");
   } else if (work.state === "connecting" && !voiceConnectingExpired(work)) {
     expiry = voiceConnectingDeadline(work);
-    label = "Connect by ";
+    label = appText("Connect by ");
   } else if (browserCall && !audible && !work.voiceEndPending && !voiceEndAttempt && !voiceHoldBlocksRecovery(work)) {
     expiry = browserVoice?.setupDeadline || browserRecovery?.deadline;
-    label = "Reconnect by ";
+    label = appText("Reconnect by ");
   }
   const date = Date.parse(expiry);
   const deadline = find("work-deadline");
   deadline.hidden = !Number.isFinite(date);
-  if (!deadline.hidden) deadline.textContent = label + new Intl.DateTimeFormat(undefined, { timeStyle: "medium" }).format(date);
+  if (!deadline.hidden) deadline.textContent = label + new Intl.DateTimeFormat(globalThis.PoutineUI?.locale, { timeStyle: "medium" }).format(date);
 }
 
 function renderAgentVoice(work, previousWork) {
@@ -3641,42 +3655,42 @@ function renderAgentVoice(work, previousWork) {
   const holdState = voiceHoldFor(work)?.state;
   let message = status.textContent;
   if (work?.channel === "voice") {
-    const offered = work.voiceCanAnswer ? "Answer the offer to use the local SIP station." : "Audio is unavailable in this fixture.";
-    let connecting = "Use the station code from the tab that answered the offer.";
-    if (stationCode) connecting = "Answer at the local SIP station using this code.";
-    else if (voiceAnswerAttempt?.uncertain) connecting = "Confirm your answer to retrieve this tab’s station code.";
-    let active = "Connected to the caller at the local SIP station.";
-    if (voiceTransferPending(work)) active = "Waiting for the switch to confirm the transfer.";
-    else if (voiceTransferAttempt?.id === work.id && voiceTransferAttempt.uncertain) active = "Transfer status is uncertain. Retry the same request.";
-    else if (work.voiceEndPending) active = "Waiting for the switch to confirm the call has ended.";
-    else if (voiceEndAttempt?.uncertain) active = "End call status is uncertain. Retry the same request.";
+    const offered = work.voiceCanAnswer ? appText("Answer the offer to use the local SIP station.") : appText("Audio is unavailable in this fixture.");
+    let connecting = appText("Use the station code from the tab that answered the offer.");
+    if (stationCode) connecting = appText("Answer at the local SIP station using this code.");
+    else if (voiceAnswerAttempt?.uncertain) connecting = appText("Confirm your answer to retrieve this tab’s station code.");
+    let active = appText("Connected to the caller at the local SIP station.");
+    if (voiceTransferPending(work)) active = appText("Waiting for the switch to confirm the transfer.");
+    else if (voiceTransferAttempt?.id === work.id && voiceTransferAttempt.uncertain) active = appText("Transfer status is uncertain. Retry the same request.");
+    else if (work.voiceEndPending) active = appText("Waiting for the switch to confirm the call has ended.");
+    else if (voiceEndAttempt?.uncertain) active = appText("End call status is uncertain. Retry the same request.");
     else if (voiceHoldAttempt?.uncertain) active = voiceHoldUncertainMessage;
-    else if (holdState === "holding") active = "Waiting for the switch to confirm hold.";
+    else if (holdState === "holding") active = appText("Waiting for the switch to confirm hold.");
     else if (holdState === "held") {
       active = work.voiceMediaMode === "browser" && !browserVoiceConnected(browserVoice)
-        ? "The caller is on hold. Browser audio is unavailable. You can end the call here."
-        : "The caller is on hold.";
+        ? appText("The caller is on hold. Browser audio is unavailable. You can end the call here.")
+        : appText("The caller is on hold.");
     }
-    else if (holdState === "resuming") active = "Waiting for the switch to confirm resume.";
+    else if (holdState === "resuming") active = appText("Waiting for the switch to confirm resume.");
     message = {
-      offered: voiceAnswerAttempt?.uncertain ? "Answer status is uncertain. Retry the same answer." : offered,
+      offered: voiceAnswerAttempt?.uncertain ? appText("Answer status is uncertain. Retry the same answer.") : offered,
       connecting,
       active,
-      wrap_up: "Complete wrap-up to take new work.",
+      wrap_up: appText("Complete wrap-up to take new work."),
     }[work.state] ?? "";
-    if (connectExpired) message = "Waiting for the switch to confirm the call outcome.";
+    if (connectExpired) message = appText("Waiting for the switch to confirm the call outcome.");
     else if (work.voiceMediaMode === "browser" && !voiceTransferPending(work) && !voiceTransferAttempt?.uncertain &&
         !voiceHoldAttempt?.uncertain && (holdState === "active" || !holdState)) {
       message = browserVoiceMessage(work, message);
     }
   } else if (!work && viewedVoiceWork?.withdrawal) {
     switch (viewedVoiceWork.withdrawal.reason) {
-      case "caller_ended": message = "The caller ended the call before it connected."; break;
-      case "timed_out": message = "The voice call timed out before connection."; break;
-      default: message = "The local voice call is no longer available.";
+      case "caller_ended": message = appText("The caller ended the call before it connected."); break;
+      case "timed_out": message = appText("The voice call timed out before connection."); break;
+      default: message = appText("The local voice call is no longer available.");
     }
   } else if (previousWork?.channel === "voice" && previousWork.state !== "wrap_up") {
-    message = previousWork.state === "offered" ? "The local voice offer is no longer available." : "The local voice call is no longer available.";
+    message = previousWork.state === "offered" ? appText("The local voice offer is no longer available.") : appText("The local voice call is no longer available.");
   } else if (work || previousWork?.state === "wrap_up") {
     message = "";
   }
@@ -3691,8 +3705,8 @@ function renderWorkActions(work) {
   const retryTransfer = voiceTransferAttempt?.id === work?.id && voiceTransferAttempt?.uncertain;
   const holdState = voiceHoldFor(work)?.state;
   const retryHold = Boolean(voiceHoldAttempt?.uncertain);
-  const holdAction = retryHold ? (voiceHoldAttempt.payload.held ? "Retry hold" : "Retry resume") :
-    holdState === "held" ? "Resume call" : holdState === "active" ? "Hold call" : "";
+  const holdAction = retryHold ? (voiceHoldAttempt.payload.held ? appText("Retry hold") : appText("Retry resume")) :
+    holdState === "held" ? appText("Resume call") : holdState === "active" ? appText("Hold call") : "";
   const canHold = work?.state === "active" && holdState && !work.voiceEndPending && !voiceEndAttempt &&
     !transferring && !retryTransfer && !voiceTransferChoice && holdAction;
   const canMute = canMuteBrowserVoice(work);
@@ -3710,39 +3724,39 @@ function renderWorkActions(work) {
   actions.replaceChildren();
   const buttons = work ? {
     offered: work.channel === "voice"
-      ? (work.voiceCanAnswer ? [["answer-voice", voiceAnswerAttempt?.uncertain ? "Retry answer" : "Answer call"]] : [])
-      : [["accept", "Accept"], ["decline", "Decline"]],
-    connecting: !connectExpired && voiceAnswerAttempt?.uncertain ? [["answer-voice", "Retry answer"]] : [],
+      ? (work.voiceCanAnswer ? [["answer-voice", voiceAnswerAttempt?.uncertain ? appText("Retry answer") : appText("Answer call")]] : [])
+      : [["accept", appText("Accept")], ["decline", appText("Decline")]],
+    connecting: !connectExpired && voiceAnswerAttempt?.uncertain ? [["answer-voice", appText("Retry answer")]] : [],
     active: work.channel === "voice"
-      ? (work.voiceEndPending || transferring || retryTransfer ? [] : [["end-voice", voiceEndAttempt?.uncertain ? "Retry end call" : "End call"]])
-      : [["wrap", "Start wrap-up"]],
-    wrap_up: [["complete", "Complete interaction"]],
-  }[work.state] ?? [] : [["next", "Get next interaction"]];
+      ? (work.voiceEndPending || transferring || retryTransfer ? [] : [["end-voice", voiceEndAttempt?.uncertain ? appText("Retry end call") : appText("End call")]])
+      : [["wrap", appText("Start wrap-up")]],
+    wrap_up: [["complete", appText("Complete interaction")]],
+  }[work.state] ?? [] : [["next", appText("Get next interaction")]];
   if (work?.state === "wrap_up" && work.callbackAttemptId && work.callLaterDelay) {
-    const unit = work.callLaterDelay === 1 ? "minute" : "minutes";
-    buttons.push(["call-later", `Call later (${work.callLaterDelay} ${unit})`]);
+    buttons.push(["call-later", appText("Call later (") + work.callLaterDelay +
+      (work.callLaterDelay === 1 ? appText(" minute)") : appText(" minutes)"))]);
   }
   if (browserMode && (work.state === "offered" || work.state === "connecting")) {
     buttons.length = 0;
     if (!connectExpired && (media?.phase === "uncertain" || (work.state === "offered" && !media))) {
-      buttons.push(["answer-browser-voice", media ? "Retry answer" : "Answer call"]);
+      buttons.push(["answer-browser-voice", media ? appText("Retry answer") : appText("Answer call")]);
     }
   }
   if (work?.state === "active" && work.channel === "voice" && !work.voiceEndPending && !transferring && !voiceEndAttempt) {
-    if (retryTransfer) buttons.unshift(["retry-voice-transfer", "Retry transfer"]);
-    else if (canTransfer) buttons.unshift(["choose-voice-transfer", "Transfer to queue"]);
+    if (retryTransfer) buttons.unshift(["retry-voice-transfer", appText("Retry transfer")]);
+    else if (canTransfer) buttons.unshift(["choose-voice-transfer", appText("Transfer to queue")]);
   }
   if (canHold) buttons.unshift(["hold-voice", holdAction]);
   if (work?.voiceSurvey && !voiceEndAttempt && buttons.some(([action]) => action === "end-voice")) {
-    buttons.push(["survey-voice", "End with caller consent and start survey"]);
+    buttons.push(["survey-voice", appText("End with caller consent and start survey")]);
   }
-  if (canMute) buttons.unshift(["toggle-voice-mute", muted ? "Unmute microphone" : "Mute microphone"]);
+  if (canMute) buttons.unshift(["toggle-voice-mute", muted ? appText("Unmute microphone") : appText("Mute microphone")]);
   if (browserMode && work.state === "active" && !work.voiceEndPending && !voiceEndAttempt && !transferring && !retryTransfer &&
       !voiceHoldBlocksRecovery(work) &&
       ((media?.recovery && media.phase === "uncertain") || (!media && browserRecovery?.deadline))) {
-    buttons.unshift(["reconnect-browser-voice", media ? "Retry reconnect" : "Reconnect audio"]);
+    buttons.unshift(["reconnect-browser-voice", media ? appText("Retry reconnect") : appText("Reconnect audio")]);
   }
-  if (media?.playbackBlocked && !work.voiceEndPending && !connectExpired) buttons.push(["enable-browser-playback", "Enable audio playback"]);
+  if (media?.playbackBlocked && !work.voiceEndPending && !connectExpired) buttons.push(["enable-browser-playback", appText("Enable audio playback")]);
   for (const [action, label] of buttons) {
     const button = document.createElement("button");
     button.type = "button";
@@ -3756,7 +3770,7 @@ function renderWorkActions(work) {
       else if (action === "reconnect-browser-voice") void answerBrowserVoice(input, button, true);
       else if (action === "enable-browser-playback" && browserVoice) void playBrowserVoice(browserVoice);
       else if (action === "end-voice") void endVoice(input, button);
-      else if (action === "survey-voice" && window.confirm("Has the caller agreed to stay for the resolution survey?")) {
+      else if (action === "survey-voice" && window.confirm(appText("Has the caller agreed to stay for the resolution survey?"))) {
         void endVoice({ ...input, surveyConsent: true }, button);
       }
       else if (action === "hold-voice") void setVoiceHeld(input, button);
@@ -3810,24 +3824,24 @@ function toggleBrowserMicrophone(input) {
 function browserVoiceMessage(work, fallback) {
   if (work.state === "wrap_up" || work.voiceEndPending || voiceEndAttempt?.uncertain) return fallback;
   if (browserVoiceIssue?.id === work.id) return browserVoiceIssue.message;
-  if (browserVoice?.playbackBlocked) return "Enable audio playback to hear the caller.";
+  if (browserVoice?.playbackBlocked) return appText("Enable audio playback to hear the caller.");
   const reconnecting = browserVoice?.recovery;
   switch (browserVoice?.phase) {
-    case "permission": return reconnecting ? "Allow microphone access to reconnect audio." : "Allow microphone access to answer the call.";
-    case "preparing": return "Preparing browser audio.";
-    case "submitting": return reconnecting ? "Reconnecting browser audio." : "Submitting the browser answer.";
-    case "uncertain": return reconnecting ? "Reconnect status is uncertain. Retry the same request." : "Answer status is uncertain. Retry the same answer.";
+    case "permission": return reconnecting ? appText("Allow microphone access to reconnect audio.") : appText("Allow microphone access to answer the call.");
+    case "preparing": return appText("Preparing browser audio.");
+    case "submitting": return reconnecting ? appText("Reconnecting browser audio.") : appText("Submitting the browser answer.");
+    case "uncertain": return reconnecting ? appText("Reconnect status is uncertain. Retry the same request.") : appText("Answer status is uncertain. Retry the same answer.");
   }
-  if (work.state === "offered" && !browserVoice) return "Answer the offer to use your microphone and browser audio.";
+  if (work.state === "offered" && !browserVoice) return appText("Answer the offer to use your microphone and browser audio.");
   if (work.state === "active") {
-    if (browserVoiceConnected(browserVoice)) return "Connected to the caller in your browser.";
-    if (reconnecting) return "Reconnecting browser audio.";
-    if (browserRecovery?.deadline) return "Browser audio disconnected. Reconnect to continue this call.";
-    return "Browser audio is unavailable in this tab. You can end the call here.";
+    if (browserVoiceConnected(browserVoice)) return appText("Connected to the caller in your browser.");
+    if (reconnecting) return appText("Reconnecting browser audio.");
+    if (browserRecovery?.deadline) return appText("Browser audio disconnected. Reconnect to continue this call.");
+    return appText("Browser audio is unavailable in this tab. You can end the call here.");
   }
   if (work.state === "connecting" || browserVoice) return browserVoice
-    ? "Connecting browser audio."
-    : "The tab that answered is connecting browser audio.";
+    ? appText("Connecting browser audio.")
+    : appText("The tab that answered is connecting browser audio.");
   return fallback;
 }
 
@@ -3879,7 +3893,7 @@ async function checkBrowserRecovery(check) {
     if (browserRecovery !== check) return;
     if (error.status === 401) {
       welcome(true);
-      notice("Your access has ended. Sign in again.", true);
+      notice(appText("Your access has ended. Sign in again."), true);
       return;
     }
     if (error.status === 403) return;
@@ -3923,7 +3937,7 @@ async function playBrowserVoice(media) {
   } catch (error) {
     if (browserVoice !== media) return;
     if (error.name !== "NotAllowedError") {
-      browserVoiceLost(media, "Browser audio playback failed.");
+      browserVoiceLost(media, appText("Browser audio playback failed."));
       return;
     }
     media.playbackBlocked = true;
@@ -3935,9 +3949,9 @@ function monitorBrowserVoice(media) {
   const state = media.peer.connectionState;
   clearTimeout(media.disconnectTimer);
   if (state === "failed" || state === "closed") {
-    browserVoiceLost(media, "The browser audio connection failed.");
+    browserVoiceLost(media, appText("The browser audio connection failed."));
   } else if (state === "disconnected") {
-    media.disconnectTimer = setTimeout(() => browserVoiceLost(media, "The browser audio connection was lost."), 1800);
+    media.disconnectTimer = setTimeout(() => browserVoiceLost(media, appText("The browser audio connection was lost.")), 1800);
   }
   if (browserVoice === media) refreshBrowserVoiceControls();
 }
@@ -3959,7 +3973,7 @@ function ambiguousBrowserVoiceError(error) {
 
 function expireBrowserRecovery(media) {
   if (browserVoice !== media || media.attached) return;
-  const message = "The browser audio recovery deadline passed.";
+  const message = appText("The browser audio recovery deadline passed.");
   if (media.answer && media.peer?.connectionState === "connected") {
     // Leave the existing poll running briefly to read an attachment that was
     // already authorized before the server deadline. This cannot start a peer.
@@ -3976,10 +3990,10 @@ async function renewBrowserVoice(media) {
   try {
     const result = await request("/api/agent/voice/browser/poll", { requestId: media.payload.requestId }, undefined, 1700);
     if (browserVoice !== media) return;
-    if (!result || typeof result !== "object" || Array.isArray(result)) throw new Error("Invalid browser audio session response.");
+    if (!result || typeof result !== "object" || Array.isArray(result)) throw new Error(appText("Invalid browser audio session response."));
     if (result.sdp !== undefined) {
       if (!safeBrowserAnswer(result.sdp) || (media.answer && media.answer !== result.sdp)) {
-        throw new Error("Invalid browser audio answer.");
+        throw new Error(appText("Invalid browser audio answer."));
       }
       if (!media.answer) {
         await media.peer.setRemoteDescription({ type: "answer", sdp: result.sdp });
@@ -3988,7 +4002,7 @@ async function renewBrowserVoice(media) {
       }
     }
     if (media.recovery && result.attached === true && !media.attached) {
-      if (!media.answer) throw new Error("Browser audio was attached without a negotiated answer.");
+      if (!media.answer) throw new Error(appText("Browser audio was attached without a negotiated answer."));
       media.attached = true;
       clearTimeout(media.offerTimer);
       refreshBrowserVoiceControls();
@@ -3998,10 +4012,10 @@ async function renewBrowserVoice(media) {
   } catch (error) {
     if (browserVoice !== media) return;
     if (!ambiguousBrowserVoiceError(error) || performance.now() - media.lastRenewal >= 3500) {
-      browserVoiceLost(media, "The browser audio session is unavailable.");
+      browserVoiceLost(media, appText("The browser audio session is unavailable."));
       if (error.status === 401) {
         welcome(true);
-        notice("Your access has ended. Sign in again.", true);
+        notice(appText("Your access has ended. Sign in again."), true);
       }
       return;
     }
@@ -4018,10 +4032,10 @@ async function submitBrowserVoice(media) {
     if (browserVoice !== media) return;
     const setupDeadline = Date.parse(result?.deadline);
     if (result?.requestId !== media.payload.requestId || !Number.isFinite(setupDeadline)) {
-      throw new RequestError(0, "Browser audio request could not be confirmed.");
+      throw new RequestError(0, appText("Browser audio request could not be confirmed."));
     }
     if (setupDeadline <= Date.now()) {
-      browserVoiceLost(media, "The browser audio connection deadline passed.");
+      browserVoiceLost(media, appText("The browser audio connection deadline passed."));
       return;
     }
     clearTimeout(media.offerTimer);
@@ -4042,10 +4056,10 @@ async function submitBrowserVoice(media) {
       if (!media.recovery) void pollAgent(true);
       return;
     }
-    browserVoiceLost(media, media.recovery ? "Browser audio is no longer available for reconnection." : "This offer is no longer available for browser audio.");
+    browserVoiceLost(media, media.recovery ? appText("Browser audio is no longer available for reconnection.") : appText("This offer is no longer available for browser audio."));
     if (error.status === 401) {
       welcome(true);
-      notice("Your access has ended. Sign in again.", true);
+      notice(appText("Your access has ended. Sign in again."), true);
     }
   }
 }
@@ -4073,7 +4087,7 @@ async function answerBrowserVoice(work, control, recovery = false) {
   browserVoice = media;
   browserVoiceIssue = null;
   media.offerTimer = setTimeout(() => browserVoiceLost(media,
-    recovery ? "The browser audio recovery deadline passed." : "The voice offer is no longer available."), remaining);
+    recovery ? appText("The browser audio recovery deadline passed.") : appText("The voice offer is no longer available.")), remaining);
   refreshBrowserVoiceControls();
   if (hadFocus && document.activeElement === document.body) find("work-title").focus();
   try {
@@ -4085,9 +4099,9 @@ async function answerBrowserVoice(work, control, recovery = false) {
     media.stream = stream;
     media.phase = "preparing";
     const track = stream.getAudioTracks()[0];
-    if (!track || track.readyState !== "live") throw new Error("Microphone audio is unavailable.");
+    if (!track || track.readyState !== "live") throw new Error(appText("Microphone audio is unavailable."));
     track.enabled = !browserVoiceMuted(current);
-    track.addEventListener("ended", () => browserVoiceLost(media, "Microphone access ended."), { once: true });
+    track.addEventListener("ended", () => browserVoiceLost(media, appText("Microphone access ended.")), { once: true });
     const peer = new RTCPeerConnection({ iceServers: [], iceCandidatePoolSize: 0 });
     media.peer = peer;
     peer.onconnectionstatechange = () => monitorBrowserVoice(media);
@@ -4098,13 +4112,13 @@ async function answerBrowserVoice(work, control, recovery = false) {
     };
     const pcmu = RTCRtpSender.getCapabilities("audio")?.codecs.filter(codec =>
       codec.mimeType.toLowerCase() === "audio/pcmu" && codec.clockRate === 8000 && (codec.channels ?? 1) === 1);
-    if (!pcmu?.length) throw new Error("This browser cannot prepare PCMU audio.");
+    if (!pcmu?.length) throw new Error(appText("This browser cannot prepare PCMU audio."));
     const transceiver = peer.addTransceiver(track, { direction: "sendrecv", streams: [stream] });
     transceiver.setCodecPreferences(pcmu);
     await peer.setLocalDescription(await peer.createOffer());
     if (browserVoice !== media) return;
     if (!agentFresh || !ownsBrowserVoiceWork(media, agentSnapshot?.work)) {
-      browserVoiceLost(media, recovery ? "Audio reconnection is no longer available." : "The voice offer is no longer available.");
+      browserVoiceLost(media, recovery ? appText("Audio reconnection is no longer available.") : appText("The voice offer is no longer available."));
       return;
     }
     const sdp = peer.localDescription.sdp.split(/\r?\n/)
@@ -4113,11 +4127,11 @@ async function answerBrowserVoice(work, control, recovery = false) {
     void submitBrowserVoice(media);
   } catch (error) {
     const messages = {
-      NotAllowedError: "Microphone access was denied. Allow access in your site settings and try again.",
-      NotFoundError: "No microphone was found.",
-      NotReadableError: "The microphone could not be opened.",
+      NotAllowedError: appText("Microphone access was denied. Allow access in your site settings and try again."),
+      NotFoundError: appText("No microphone was found."),
+      NotReadableError: appText("The microphone could not be opened."),
     };
-    browserVoiceLost(media, messages[error.name] || "Browser audio could not be prepared.");
+    browserVoiceLost(media, messages[error.name] || appText("Browser audio could not be prepared."));
   }
 }
 
@@ -4129,7 +4143,7 @@ function markAgentStale() {
   maskAgentSMS();
   clearEmail();
   renderAgentVoicemail(agentSnapshot?.work);
-  find("agent-freshness").textContent = "Data may be stale. Refresh to recover.";
+  find("agent-freshness").textContent = appText("Data may be stale. Refresh to recover.");
   updateAgentControls();
   updateAgentChatControls();
 }
@@ -4149,16 +4163,16 @@ async function requestVoicemailReturn() {
   const path = "/api/agent/voicemail/" + encodeURIComponent(work.id) + "/return";
   const status = find("agent-voicemail-return-status");
   find("agent-voicemail-return").hidden = true;
-  status.textContent = "Requesting a local return call…";
+  status.textContent = appText("Requesting a local return call…");
   const labels = {
-    requested: "Waiting for the local switch.",
-    dialing: "Calling the recipient. Prepare the local station.",
-    waiting: "Recipient answered. Join at station 7004 with code " + code,
-    joining: "Confirming the station connection.",
-    connected: "Pickup confirmed. Hang up at the station when finished.",
-    no_answer: "No answer. This archive cannot be dialed again.",
-    drained: "The call ended without confirmed pickup.",
-    unknown: "Outcome unconfirmed. Do not redial."
+    requested: appText("Waiting for the local switch."),
+    dialing: appText("Calling the recipient. Prepare the local station."),
+    waiting: appText("Recipient answered. Join at station 7004 with code ") + code,
+    joining: appText("Confirming the station connection."),
+    connected: appText("Pickup confirmed. Hang up at the station when finished."),
+    no_answer: appText("No answer. This archive cannot be dialed again."),
+    drained: appText("The call ended without confirmed pickup."),
+    unknown: appText("Outcome unconfirmed. Do not redial.")
   };
   for (let i = 0; i < 60 && voicemailReturn === attempt; i++) {
     try {
@@ -4167,7 +4181,7 @@ async function requestVoicemailReturn() {
       status.textContent = labels[result.state] || labels.unknown;
       if (!["requested","dialing","waiting","joining","unknown"].includes(result.state)) return;
     } catch {
-      if (voicemailReturn === attempt) status.textContent = "Return unavailable or unconfirmed. Check the local switch before continuing.";
+      if (voicemailReturn === attempt) status.textContent = appText("Return unavailable or unconfirmed. Check the local switch before continuing.");
       return;
     }
     await new Promise(resolve => setTimeout(resolve, 350));
@@ -4263,15 +4277,15 @@ function showEmailDelivery(mail, result) {
   mail.blocked = !result?.messageId || !["sent", "failed"].includes(result.status);
   form.hidden = mail.blocked || mail.receiveOnly;
   if (mail.blocked) {
-    status.textContent = "Delivery unconfirmed. Replies are paused until the receipt is verified.";
+    status.textContent = appText("Delivery unconfirmed. Replies are paused until the receipt is verified.");
     return;
   }
   releaseEmailAttempt(mail);
   form.elements.text.readOnly = false;
   if (result.status === "sent") {
     form.reset();
-    status.textContent = "Reply sent.";
-  } else status.textContent = form.elements.text.value ? "Reply declined. Your draft is still here." : "Previous reply declined.";
+    status.textContent = appText("Reply sent.");
+  } else status.textContent = form.elements.text.value ? appText("Reply declined. Your draft is still here.") : appText("Previous reply declined.");
 }
 
 async function refreshEmail(work) {
@@ -4289,7 +4303,7 @@ async function refreshEmail(work) {
     const attempts = emailAttempts.get(session);
     agentEmail = { id: work.id, channel, url: prefix + encodeURIComponent(work.id), generation: 0,
       account: session, attempts, pending: channel ? null : attempts.get(work.id), blocked: true };
-    const title = channel === "whatsapp" ? "WhatsApp messages" : channel ? "Custom API messages" : "Email conversation";
+    const title = channel === "whatsapp" ? appText("WhatsApp messages") : channel ? appText("Custom API messages") : appText("Email conversation");
     find("agent-email-title").textContent = title;
     find("agent-email-messages").setAttribute("aria-label", title);
     find("agent-email-reply-form").hidden = Boolean(channel);
@@ -4309,7 +4323,7 @@ async function refreshEmail(work) {
     mail.blocked = Boolean(rows[0]?.pendingDelivery);
     form.hidden = mail.receiveOnly || mail.blocked || Boolean(mail.pending);
     if (mail.blocked) {
-      status.textContent = "Delivery unconfirmed. Replies are paused until the receipt is verified.";
+      status.textContent = appText("Delivery unconfirmed. Replies are paused until the receipt is verified.");
     } else if (mail.pending) {
       // Recover a lost acknowledgement using a read, never an automatic send.
       mail.blocked = true;
@@ -4321,14 +4335,14 @@ async function refreshEmail(work) {
         if (agentEmail !== mail || session !== mail.account) return;
         if (error.status !== 404 || mail.receiveOnly) throw error;
         mail.blocked = form.hidden = false;
-        status.textContent = mail.draft ? "No receipt found. Retry the same reply to check delivery." :
-          "No receipt found. Re-enter the original reply to retry with the same request ID.";
+        status.textContent = mail.draft ? appText("No receipt found. Retry the same reply to check delivery.") :
+          appText("No receipt found. Re-enter the original reply to retry with the same request ID.");
       }
     } else if (mail.receiveOnly) {
-      status.textContent = channel === "whatsapp" && window.whatsAppPanel ? "" : "Incoming messages only.";
+      status.textContent = channel === "whatsapp" && window.whatsAppPanel ? "" : appText("Incoming messages only.");
     } else if (!mail.key || wasBlocked) {
-      status.textContent = rows[0].lastReplyStatus === "sent" ? "Previous reply sent." :
-        rows[0].lastReplyStatus === "failed" ? "Previous reply declined." : "";
+      status.textContent = rows[0].lastReplyStatus === "sent" ? appText("Previous reply sent.") :
+        rows[0].lastReplyStatus === "failed" ? appText("Previous reply declined.") : "";
     }
     const key = JSON.stringify(rows);
     if (mail.key !== key) {
@@ -4364,7 +4378,7 @@ bindForm("agent-email-reply-form", async ({ text }, form) => {
   if (!mail || mail.account !== session || mail.channel || mail.receiveOnly || mail.blocked || mail.pending?.sending || !agentFresh || document.hidden || !text.trim()) return;
   const status = find("agent-email-status");
   if (mail.draft && mail.draft !== text) {
-    status.textContent = "Check the previous reply before changing its text.";
+    status.textContent = appText("Check the previous reply before changing its text.");
     return;
   }
   const attempt = mail.pending ??= { requestId: crypto.randomUUID() };
@@ -4382,7 +4396,7 @@ bindForm("agent-email-reply-form", async ({ text }, form) => {
     if ([401, 403, 404].includes(error.status)) return clearEmail();
     if (error.status === 422) releaseEmailAttempt(mail);
     if (error.status !== 422) mail.blocked = form.hidden = true;
-    status.textContent = error.message || "Unable to confirm delivery.";
+    status.textContent = error.message || appText("Unable to confirm delivery.");
   } finally {
     attempt.sending = false;
     if (mail === agentEmail) form.elements.text.readOnly = Boolean(mail.pending);
@@ -4415,14 +4429,14 @@ function updateAgentSMSControls() {
   form.hidden = !agentSMS?.available || !agentSMS.canReply;
   form.elements.text.readOnly = busy || Boolean(agentSMS?.attempt);
   button.disabled = busy || !agentSMS?.available || !agentFresh;
-  button.textContent = agentSMS?.attempt ? "Retry same local reply" : "Send local reply";
+  button.textContent = agentSMS?.attempt ? appText("Retry same local reply") : appText("Send local reply");
 }
 
 const smsReplyLabels = new Map([
-  ["queued", "Queued for local fixture"],
-  ["unknown", "Checking receipt. No resend needed."],
-  ["received", "Received by local fixture"],
-  ["blocked", "Blocked"],
+  ["queued", appText("Queued for local fixture")],
+  ["unknown", appText("Checking receipt. No resend needed.")],
+  ["received", appText("Received by local fixture")],
+  ["blocked", appText("Blocked")],
 ]);
 
 function showAgentSMSReplies(current, replies) {
@@ -4438,7 +4452,7 @@ function showAgentSMSReplies(current, replies) {
     const state = document.createElement("span");
     state.className = "state";
     state.dataset.tone = reply.status === "received" ? "green" : reply.status === "blocked" ? "amber" : "default";
-    state.textContent = smsReplyLabels.get(reply.status) || "Status unavailable";
+    state.textContent = smsReplyLabels.get(reply.status) || appText("Status unavailable");
     const text = document.createElement("p");
     text.textContent = reply.text;
     row.append(state, text);
@@ -4448,7 +4462,7 @@ function showAgentSMSReplies(current, replies) {
 
 function showAgentSMSStatus(current) {
   const status = find("agent-sms-status");
-  const message = current.status || (current.canReply ? "" : "Replies are unavailable for this interaction.");
+  const message = current.status || (current.canReply ? "" : appText("Replies are unavailable for this interaction."));
   if (status.textContent !== message) status.textContent = message;
 }
 
@@ -4457,7 +4471,7 @@ function confirmAgentSMSReply(current, reply) {
   current.draft = "";
   current.status = "";
   find("agent-sms-reply-form").elements.text.value = "";
-  if (current.available) find("agent-sms-status").textContent = (smsReplyLabels.get(reply.status) || "Reply recorded") + ".";
+  if (current.available) find("agent-sms-status").textContent = (smsReplyLabels.get(reply.status) || appText("Reply recorded")) + ".";
   updateAgentSMSControls();
 }
 
@@ -4472,7 +4486,7 @@ async function refreshAgentSMS(current) {
     current.canReply = sms.canReply === true;
     find("agent-sms-sender").textContent = sms.sender;
     const inbound = sms.messages?.map(message => message.text) || [sms.text];
-    if (sms.earlier) inbound.unshift("Showing the latest 50 incoming messages.");
+    if (sms.earlier) inbound.unshift(appText("Showing the latest 50 incoming messages."));
     find("agent-sms-text").replaceChildren(...inbound.map(text => {
       const line = document.createElement("span");
       line.style.display = "block";
@@ -4523,7 +4537,7 @@ function updateAgentChatControls() {
   const form = find("agent-chat-form");
   form.elements.text.readOnly = busy || Boolean(agentChat.attempt);
   const button = form.querySelector("button[type=submit]");
-  button.textContent = agentChat.attempt ? "Retry same reply" : "Send reply";
+  button.textContent = agentChat.attempt ? appText("Retry same reply") : appText("Send reply");
   button.disabled = busy || ((!agentFresh || agentChat.stale) && !agentChat.attempt);
 }
 
@@ -4555,7 +4569,7 @@ function agentChatMessage(message) {
   entry.dataset.own = String(message.author === "agent");
   const header = document.createElement("header");
   const author = document.createElement("strong");
-  author.textContent = message.author === "agent" ? "Agent" : message.author === "system" ? "System" : "Visitor";
+  author.textContent = message.author === "agent" ? appText("Agent") : message.author === "system" ? appText("System") : appText("Visitor");
   header.append(author);
   const date = new Date(message.createdAt);
   if (!Number.isNaN(date.getTime())) {
@@ -4588,7 +4602,7 @@ async function refreshAgentChat(chat) {
       find("agent-chat-form").reset();
     } else if (chat.view) {
       chat.stale = true;
-      if (!chat.attempt) find("agent-chat-status").textContent = "Chat may be stale. Refresh to check for messages.";
+      if (!chat.attempt) find("agent-chat-status").textContent = appText("Chat may be stale. Refresh to check for messages.");
     }
   } finally {
     chat.loading = false;
@@ -4603,7 +4617,7 @@ async function loadAgentSnapshot() {
     : request(agentSnapshotPath());
   const source = voiceTransferAttempt?.id ?? (voiceTransfer?.state === "pending" ? voiceTransfer.id : null);
   const data = await snapshot();
-  if (account !== session) throw new RequestError(0, "Refresh to load current data.");
+  if (account !== session) throw new RequestError(0, appText("Refresh to load current data."));
   if (source && !data.voiceTransfer) {
     try {
       const result = await request("/api/agent/voice/transfer/status", { id: source }, undefined, 2000);
@@ -4618,7 +4632,7 @@ async function loadAgentSnapshot() {
   if (data.callbackReserved || callbackReserveAttempt || callbackCancelAttempt) {
     const status = await request("/api/agent/voice/callback/reservation", undefined, undefined, 2000);
     if (!status || (status.reservation !== null && !callbackResult(status.reservation, true))) {
-      throw new RequestError(0, "Could not confirm the callback reservation. Refresh to try again.");
+      throw new RequestError(0, appText("Could not confirm the callback reservation. Refresh to try again."));
     }
     data.callbackReservation = status.reservation;
     const held = status.reservation;
@@ -4683,7 +4697,7 @@ function changeCallbackReservation(action, control) {
       if (session !== expectedSession) return;
       if (!callbackResult(result) || (reserving && result.interactionId !== attempt.payload.interactionId) ||
           (!reserving && (result.attemptId !== attempt.payload.attemptId || result.state === "reserved"))) {
-        throw new RequestError(0, "Could not confirm the callback request.");
+        throw new RequestError(0, appText("Could not confirm the callback request."));
       }
       if (reserving) callbackReserveAttempt = null;
       else callbackCancelAttempt = null;
@@ -4699,7 +4713,7 @@ function changeCallbackReservation(action, control) {
       }
       if (error.status === 401) throw error;
       await refreshAgent().catch(() => {});
-      if (uncertain) throw new RequestError(error.status, "Could not confirm the callback request. Retry the same request.");
+      if (uncertain) throw new RequestError(error.status, appText("Could not confirm the callback request. Retry the same request."));
       throw error;
     } finally {
       if (hadFocus && control.hidden) {
@@ -4716,26 +4730,26 @@ async function prepareCallbackBrowserOffer(attempt) {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
     if (!ownsCallbackBrowser(attempt)) {
       stream.getTracks().forEach(item => item.stop());
-      throw new RequestError(404, "The callback reservation is unavailable.");
+      throw new RequestError(404, appText("The callback reservation is unavailable."));
     }
     attempt.stream = stream;
     track = stream.getAudioTracks()[0];
-    if (!track || track.readyState !== "live") throw new Error("Microphone audio is unavailable.");
-    track.addEventListener("ended", () => closeCallbackBrowserMedia(attempt, "Microphone access ended."), { once: true });
+    if (!track || track.readyState !== "live") throw new Error(appText("Microphone audio is unavailable."));
+    track.addEventListener("ended", () => closeCallbackBrowserMedia(attempt, appText("Microphone access ended.")), { once: true });
   }
   const peer = new RTCPeerConnection({ iceServers: [], iceCandidatePoolSize: 0 });
   attempt.peer = peer;
   try {
     const pcmu = RTCRtpSender.getCapabilities("audio")?.codecs.filter(codec =>
       codec.mimeType.toLowerCase() === "audio/pcmu" && codec.clockRate === 8000 && (codec.channels ?? 1) === 1);
-    if (!pcmu?.length) throw new RequestError(400, "This browser cannot prepare PCMU audio.");
+    if (!pcmu?.length) throw new RequestError(400, appText("This browser cannot prepare PCMU audio."));
     const transceiver = peer.addTransceiver(track ?? "audio", { direction: "sendrecv", ...(track ? { streams: [attempt.stream] } : {}) });
     transceiver.setCodecPreferences(pcmu);
     const offer = await peer.createOffer();
     if (attempt.active && ownsCallbackBrowser(attempt)) {
       peer.onconnectionstatechange = () => {
         if (["disconnected", "failed"].includes(peer.connectionState)) {
-          closeCallbackBrowserMedia(attempt, "The browser audio connection ended.");
+          closeCallbackBrowserMedia(attempt, appText("The browser audio connection ended."));
         }
       };
       peer.ontrack = event => {
@@ -4772,12 +4786,12 @@ async function pollCallbackBrowserMedia(attempt) {
     const { attemptId, interactionId, requestId, revision } = attempt;
     const result = await request("/api/agent/voice/callback/browser/poll", { attemptId, interactionId, requestId, revision }, undefined, 1600);
     if (!ownsCallbackBrowser(attempt)) return;
-    if (!callbackBrowserReceipt(result, attempt)) throw new RequestError(404, "The callback audio request is unavailable.");
+    if (!callbackBrowserReceipt(result, attempt)) throw new RequestError(404, appText("The callback audio request is unavailable."));
     attempt.pollRetried = false;
     attempt.confirmed = true;
     if (result.answer !== undefined) {
       if (!safeBrowserAnswer(result.answer, result.privateStation) || (attempt.answer && attempt.answer !== result.answer)) {
-        throw new Error("The callback audio answer changed.");
+        throw new Error(appText("The callback audio answer changed."));
       }
       if (!attempt.answer) {
         await attempt.peer.setRemoteDescription({ type: "answer", sdp: result.answer });
@@ -4785,7 +4799,7 @@ async function pollCallbackBrowserMedia(attempt) {
         attempt.answer = result.answer;
       }
     } else if (attempt.answer && (result.connected !== true || !result.connectedLeaseId || !result.connectedUntil)) {
-      throw new Error("The callback audio answer is no longer authorized.");
+      throw new Error(appText("The callback audio answer is no longer authorized."));
     }
     applyCallbackBrowserMediaLease(attempt, result);
     if (!ownsCallbackBrowser(attempt)) return;
@@ -4812,10 +4826,10 @@ async function pollCallbackBrowserMedia(attempt) {
     }
     if (error.status === 401) {
       welcome(true);
-      notice("Your access has ended. Sign in again.", true);
+      notice(appText("Your access has ended. Sign in again."), true);
       return;
     }
-    closeCallbackBrowserMedia(attempt, "The callback audio connection is unavailable.");
+    closeCallbackBrowserMedia(attempt, appText("The callback audio connection is unavailable."));
     void pollAgent(true);
   } finally {
     attempt.polling = false;
@@ -4846,7 +4860,7 @@ async function connectCallbackBrowser() {
     }
     const result = await request("/api/agent/voice/callback/browser/start", attempt.payload, undefined, 4000);
     if (!ownsCallbackBrowser(attempt)) return;
-    if (!callbackBrowserReceipt(result, attempt)) throw new RequestError(0, "Could not confirm the connection request.");
+    if (!callbackBrowserReceipt(result, attempt)) throw new RequestError(0, appText("Could not confirm the connection request."));
     callbackReservation = { ...callbackReservation, browser: { ...callbackReservation.browser, requestId: attempt.requestId } };
     if (attempt.active) {
       attempt.confirmed = true;
@@ -4859,14 +4873,14 @@ async function connectCallbackBrowser() {
     if (!uncertain) stopCallbackBrowser();
     if (error.status === 401) {
       welcome(true);
-      notice("Your access has ended. Sign in again.", true);
+      notice(appText("Your access has ended. Sign in again."), true);
       return;
     }
     if (error.status === 404 || error.status === 409) void pollAgent(true);
     if (uncertain && attempt.active) {
       void pollCallbackBrowserMedia(attempt);
     }
-    if (!uncertain) notice(error instanceof RequestError ? error.message : "Browser audio could not be prepared.", true);
+    if (!uncertain) notice(error instanceof RequestError ? error.message : appText("Browser audio could not be prepared."), true);
     renderAgentCallback();
   } finally {
     if (ownsCallbackBrowser(attempt)) {
@@ -4887,7 +4901,7 @@ function chooseVoiceTransfer(work, control) {
     try {
       const queue = await request("/api/agent/voice/transfer/targets", work);
       if (typeof queue?.id !== "string" || typeof queue.name !== "string") {
-        throw new RequestError(0, "No transfer destination is available.");
+        throw new RequestError(0, appText("No transfer destination is available."));
       }
       voiceTransferChoice = { ...work, queue };
       voiceTransfer = null;
@@ -4898,7 +4912,7 @@ function chooseVoiceTransfer(work, control) {
     } catch (error) {
       if (error.status === 404 || error.status === 409) await refreshAgent().catch(() => {});
       if (hadFocus && document.activeElement === document.body) find("work-title").focus();
-      if (error.status === 404) throw new RequestError(404, "No transfer destination is available.");
+      if (error.status === 404) throw new RequestError(404, appText("No transfer destination is available."));
       throw error;
     }
   }, control);
@@ -4937,7 +4951,7 @@ function submitVoiceTransfer(control) {
       const response = await request("/api/agent/voice/transfer", attempt.payload);
       const result = { id, ...response };
       if (!voiceTransferResult(result, id) || result.requestId !== attempt.payload.requestId) {
-        throw new RequestError(0, "Could not confirm the transfer request.");
+        throw new RequestError(0, appText("Could not confirm the transfer request."));
       }
       voiceTransfer = result;
       voiceTransferAttempt = null;
@@ -4950,7 +4964,7 @@ function submitVoiceTransfer(control) {
         renderAgent({ ...agentSnapshot, voiceTransfer: null });
         await refreshAgent().catch(() => {});
         if (voiceTransferAttempt !== attempt) return;
-        throw new RequestError(error.status, "Could not confirm the transfer request. Retry the same request.");
+        throw new RequestError(error.status, appText("Could not confirm the transfer request. Retry the same request."));
       }
       voiceTransferAttempt = null;
       await refreshAgent().catch(() => {});
@@ -4975,7 +4989,7 @@ function answerVoice(work, control) {
     try {
       const snapshot = await request("/api/agent/voice/answer", voiceAnswerAttempt.payload);
       if (typeof snapshot?.available !== "boolean" || !Object.hasOwn(snapshot, "work")) {
-        throw new RequestError(0, "Could not confirm the answer.");
+        throw new RequestError(0, appText("Could not confirm the answer."));
       }
       voiceAnswerAttempt.uncertain = false;
       voiceAnswerAttempt.confirmed = true;
@@ -4993,7 +5007,7 @@ function answerVoice(work, control) {
         if (answerHadFocus && document.activeElement === document.body) find("work-title").focus();
         await refreshAgent().catch(() => {});
         if (!voiceAnswerAttempt) return;
-        throw new RequestError(error.status, "Could not confirm the answer. Retry to keep the same station code.");
+        throw new RequestError(error.status, appText("Could not confirm the answer. Retry to keep the same station code."));
       }
       voiceAnswerAttempt = null;
       if (error.status === 404 || error.status === 409) await refreshAgent().catch(() => {});
@@ -5020,7 +5034,7 @@ function endVoice(work, control) {
     try {
       const snapshot = await request("/api/agent/voice/end", attempt.payload);
       if (typeof snapshot?.available !== "boolean" || !Object.hasOwn(snapshot, "work")) {
-        throw new RequestError(0, "Could not confirm the end call request.");
+        throw new RequestError(0, appText("Could not confirm the end call request."));
       }
       voiceEndAttempt = null;
       renderAgent(snapshot);
@@ -5060,7 +5074,7 @@ function setVoiceHeld(work, control) {
     try {
       const result = await request("/api/agent/voice/hold", attempt.payload, undefined, 2200);
       if (!voiceHoldStates.has(result?.state) || (result.requestId && result.requestId !== attempt.payload.requestId)) {
-        throw new RequestError(0, "Could not confirm the hold request.");
+        throw new RequestError(0, appText("Could not confirm the hold request."));
       }
       voiceHoldAttempt = null;
       renderAgent({ ...agentSnapshot, voiceHold: result });
@@ -5092,7 +5106,7 @@ function changeAgent(action, input, control) {
     try {
       const snapshot = await request("/api/agent/" + action, input);
       if (action === "availability" && typeof snapshot?.available !== "boolean") {
-        throw new RequestError(0, "Incomplete availability response.");
+        throw new RequestError(0, appText("Incomplete availability response."));
       }
       if (action === "availability") presenceLost = false;
       renderAgent(snapshot);
@@ -5101,7 +5115,7 @@ function changeAgent(action, input, control) {
         find("work-title").focus();
       }
       if (action === "next" && !snapshot.work && !snapshot.callbackOffer && !snapshot.callbackReserved) {
-        notice("There is no eligible interaction waiting.");
+        notice(appText("There is no eligible interaction waiting."));
       }
     } catch (error) {
       if (error.status === 409 || (error.status === 404 && (action === "accept" || action === "decline"))) {
@@ -5113,7 +5127,7 @@ function changeAgent(action, input, control) {
         presenceLost = false;
         markAgentStale();
         void pollAgent(true);
-        throw new RequestError(error.status, "Could not confirm availability. Check the refreshed status before trying again.");
+        throw new RequestError(error.status, appText("Could not confirm availability. Check the refreshed status before trying again."));
       }
       if (error.status === 0) markAgentStale();
       throw error;
@@ -5144,16 +5158,16 @@ function completeInteraction(work, control) {
     try {
       const snapshot = await request("/api/agent/complete", attempt.payload);
       if (typeof snapshot?.available !== "boolean" || !Object.hasOwn(snapshot, "work")) {
-        throw new RequestError(0, "Could not confirm the completion. Retry using the same request.");
+        throw new RequestError(0, appText("Could not confirm the completion. Retry using the same request."));
       }
       const receipt = snapshot.callbackCompletion;
       if (attempt.payload.attemptId && (!["stored", "replayed"].includes(receipt?.outcome) ||
           receipt.interactionId !== attempt.payload.id || receipt.revision !== attempt.payload.revision + 1)) {
-        throw new RequestError(0, "Could not confirm the completion. Retry using the same request.");
+        throw new RequestError(0, appText("Could not confirm the completion. Retry using the same request."));
       }
       completionAttempt = null;
       renderAgent(snapshot);
-      notice("Interaction completed.");
+      notice(appText("Interaction completed."));
     } catch (error) {
       const uncertain = error.status === 0 || error.status === 408 || error.status === 429 || error.status >= 500;
       attempt.uncertain = uncertain;
@@ -5167,11 +5181,11 @@ function completeInteraction(work, control) {
 
 const pauseRequests = { agent: 0, supervisor: 0 };
 const callbackHistoryLabels = new Map([
-  ["interaction.callback_cancelled","Callback cancelled"],
-  ["interaction.callback_exhausted","Callback attempts exhausted"],
-  ["interaction.callback_platform_exhausted","Platform retries exhausted"],
-  ["interaction.callback_resumed","Callback resumed"],
-  ["interaction.callback_deferred_cancelled","Deferred callback cancelled"]
+  ["interaction.callback_cancelled",appText("Callback cancelled")],
+  ["interaction.callback_exhausted",appText("Callback attempts exhausted")],
+  ["interaction.callback_platform_exhausted",appText("Platform retries exhausted")],
+  ["interaction.callback_resumed",appText("Callback resumed")],
+  ["interaction.callback_deferred_cancelled",appText("Deferred callback cancelled")]
 ]);
 function clearCallbackPauses(role) {
   pauseRequests[role]++;
@@ -5191,19 +5205,19 @@ async function readCallbackPauses(role) {
     const rows = (pauses || []).map(item => {
       const row = document.createElement("article");
       const title = document.createElement("strong");
-      title.textContent = item.reasonLabel + " · Due " + new Date(item.dueAt).toLocaleString();
+      title.textContent = item.reasonLabel + appText(" · Due ") + new Date(item.dueAt).toLocaleString(globalThis.PoutineUI?.locale);
       if (item.platformFault) row.classList.add("error");
       const detail = document.createElement("p");
-      detail.textContent = "Interaction " + item.interactionId + " · Queue " + item.queueId +
-        " · Deferred " + new Date(item.deferredAt).toLocaleString();
+      detail.textContent = appText("Interaction ") + item.interactionId + appText(" · Queue ") + item.queueId +
+        appText(" · Deferred ") + new Date(item.deferredAt).toLocaleString(globalThis.PoutineUI?.locale);
       detail.className = "hint";
       row.append(title, detail, item.note || "");
       return row;
     });
-    box.replaceChildren(...(rows.length ? rows : ["No callback notes or deferrals to show."]));
+    box.replaceChildren(...(rows.length ? rows : [appText("No callback notes or deferrals to show.")]));
   } catch (error) {
     if (!current()) return;
-    box.textContent = "Callback details unavailable. Close and reopen to retry.";
+    box.textContent = appText("Callback details unavailable. Close and reopen to retry.");
     if (error.status === 401) welcome(true);
   }
 }
@@ -5241,7 +5255,7 @@ function renderCallbackChoices(work) {
   panel.open = !live;
   const submit = find("callback-live-later");
   submit.hidden = !live;
-  if (live) submit.textContent = "End call and call later (" + options.delayMinutes + " min)";
+  if (live) submit.textContent = appText("End call and call later (") + options.delayMinutes + appText(" min)");
   find("callback-attempt").textContent = "";
   reason.replaceChildren();
   for (const id of ["callback-note", "callback-at", "callback-other"]) {
@@ -5250,19 +5264,19 @@ function renderCallbackChoices(work) {
     input.parentElement.hidden = true;
   }
   if (!key) return;
-  find("callback-attempt").textContent = "Attempt " + options.attemptNumber + " of " + options.maxAttempts;
+  find("callback-attempt").textContent = appText("Attempt ") + options.attemptNumber + appText(" of ") + options.maxAttempts;
   if (options.reasons?.length) {
-    reason.append(new Option("Choose a reason", ""));
+    reason.append(new Option(appText("Choose a reason"), ""));
     for (const item of options.reasons) reason.append(new Option(item.name, item.id));
-    if (options.allowFreeText) reason.append(new Option("Other (type your own)", "custom"));
+    if (options.allowFreeText) reason.append(new Option(appText("Other (type your own)"), "custom"));
   } else {
-    for (const [code, name] of Object.entries({customer_requested:"Customer requested", no_answer:"No answer", voicemail:"Voicemail", other:"Other"}))
+    for (const [code, name] of Object.entries({customer_requested:appText("Customer requested"), no_answer:appText("No answer"), voicemail:appText("Voicemail"), other:appText("Other")}))
       reason.append(new Option(name, code));
   }
   find("callback-note").parentElement.hidden = !options.allowNote;
   find("callback-at").parentElement.hidden = !options.allowCustomTime;
   find("callback-delay").textContent = options.allowCustomTime
-    ? "Choose a time within seven days or leave blank to use the default delay." : "";
+    ? appText("Choose a time within seven days or leave blank to use the default delay.") : "";
 }
 find("callback-why").addEventListener("change", event => {
   const other = find("callback-other");
@@ -5272,14 +5286,14 @@ find("callback-why").addEventListener("change", event => {
 find("callback-at").addEventListener("input", event => {
   const live = livePauseWork(agentSnapshot);
   if (live) {
-    find("callback-live-later").textContent = event.target.value ? "End call and call at chosen time" :
-      "End call and call later (" + live.callLaterDelay + " min)";
+    find("callback-live-later").textContent = event.target.value ? appText("End call and call at chosen time") :
+      appText("End call and call later (") + live.callLaterDelay + appText(" min)");
     return;
   }
   const button = find("work-actions").querySelector('[data-action="call-later"]');
   const minutes = agentSnapshot?.work?.callLaterDelay;
-  if (button) button.textContent = event.target.value ? "Call at chosen time" :
-    "Call later (" + minutes + (minutes === 1 ? " minute)" : " minutes)");
+  if (button) button.textContent = event.target.value ? appText("Call at chosen time") :
+    appText("Call later (") + minutes + (minutes === 1 ? appText(" minute)") : appText(" minutes)"));
 });
 function callbackChoice(work) {
   if (!choiceKey) return {};
@@ -5292,10 +5306,10 @@ function callbackChoice(work) {
     notice(message, true);
     return null;
   };
-  if (!reason) return invalid("callback-why", "Choose a callback reason.");
+  if (!reason) return invalid("callback-why", appText("Choose a callback reason."));
   if (reason === "custom") {
     result.freeText = find("callback-other").value.trim();
-    if (!result.freeText) return invalid("callback-other", "Enter a callback reason.");
+    if (!result.freeText) return invalid("callback-other", appText("Enter a callback reason."));
   } else if (options.reasons?.length) result.reasonId = reason;
   else result.reasonCode = reason;
   const note = find("callback-note").value.trim();
@@ -5304,7 +5318,7 @@ function callbackChoice(work) {
   if (options.allowCustomTime && (at.value || at.validity.badInput)) {
     result.delayMinutes = Math.ceil((Date.parse(at.value) - Date.now()) / 60000);
     if (!(result.delayMinutes >= 1 && result.delayMinutes <= 10080))
-      return invalid("callback-at", "Choose a future time within seven days.");
+      return invalid("callback-at", appText("Choose a future time within seven days."));
   }
   return result;
 }
@@ -5349,13 +5363,13 @@ function callLater(work, control) {
       const dueAt = Date.parse(receipt?.dueAt);
       if (!["stored", "replayed"].includes(receipt?.outcome) || receipt.interactionId !== attempt.payload.interactionId ||
           receipt.revision !== attempt.payload.wrapRevision + (attempt.live ? 2 : 1) || !Number.isFinite(deferredAt) || !(dueAt > deferredAt)) {
-        throw new RequestError(0, "Could not confirm Call Later. Retry using the same request.");
+        throw new RequestError(0, appText("Could not confirm Call Later. Retry using the same request."));
       }
       if (attempt.account !== session || callLaterAttempt !== attempt) return;
       if (callLaterMatches(agentSnapshot?.work)) markAgentStale();
       callLaterAttempt = null;
       await refreshAgent().catch(() => {});
-      notice(`Callback scheduled for ${new Date(dueAt).toLocaleString()}.`);
+      notice(appText("Callback scheduled for ") + new Date(dueAt).toLocaleString(globalThis.PoutineUI?.locale) + ".");
       if (hadFocus) find("work-title").focus();
     } catch (error) {
       if (attempt.account !== session || callLaterAttempt !== attempt) return;
@@ -5376,11 +5390,11 @@ function callLater(work, control) {
 
 async function openTenant(account, moveFocus) {
   if (!Object.hasOwn(roleLabels, account?.role)) {
-    throw new RequestError(403, "This account has no workspace available in the local environment.");
+    throw new RequestError(403, appText("This account has no workspace available in the local environment."));
   }
   if (tenantBookmark && (tenantBookmark.invalid || account.tenantSlug !== tenantBookmark.tenant ||
       (tenantBookmark.role && account.role !== tenantBookmark.role))) {
-    throw new RequestError(403, "The signed-in account does not match this link. Use the matching account in a separate browser profile or open general sign-in.");
+    throw new RequestError(403, appText("The signed-in account does not match this link. Use the matching account in a separate browser profile or open general sign-in."));
   }
   stopCallbackBrowser();
   if (session !== account) window.agentPhone?.stop();
@@ -5388,7 +5402,7 @@ async function openTenant(account, moveFocus) {
   void window.workspaceStream?.connect();
   find("tenant-label").textContent = session.tenantName || session.tenantSlug;
   find("account-label").textContent = session.displayName || session.email;
-  find("workspace-name").textContent = roleLabels[session.role] + " Workspace";
+  find("workspace-name").textContent = roleLabels[session.role] + appText(" Workspace");
   if (session.role === "admin") {
     navigation(Object.entries(adminSections).map(([key, [label]]) => [key, label, () => {
       adminSection(key, true);
@@ -5405,14 +5419,14 @@ async function openTenant(account, moveFocus) {
     return;
   }
   if (session.role === "supervisor") {
-    navigation([["queues", "Live queues"]]);
+    navigation([["queues", appText("Live queues")]]);
     show("supervisor", moveFocus);
-    clearSupervisor("Loading queue activity.");
+    clearSupervisor(appText("Loading queue activity."));
     await refreshSupervisor();
     return;
   }
   if (session.role === "reporting") {
-    navigation([["report", "Routing report"]]);
+    navigation([["report", appText("Routing report")]]);
     resetReport();
     show("reporting", moveFocus);
     await runReport();
@@ -5428,15 +5442,15 @@ async function openTenant(account, moveFocus) {
     await refreshQuality();
     return;
   }
-  navigation([["work", "My work"]]);
+  navigation([["work", appText("My work")]]);
   show("agent", moveFocus);
   void window.qualityFeedback?.agent();
   globalThis.workHistory?.agent(session);
-  find("availability-status").textContent = "Checking";
+  find("availability-status").textContent = appText("Checking");
   find("work-state").hidden = true;
   find("work-detail").hidden = true;
   find("work-empty").hidden = false;
-  find("work-empty").textContent = "Checking for assigned work.";
+  find("work-empty").textContent = appText("Checking for assigned work.");
   await refreshAgent();
 }
 
@@ -5449,27 +5463,27 @@ bindForm("operator-login", async (data, form) => {
 
 function validateSystemPassword(password) {
   const size = new TextEncoder().encode(password).length;
-  if (size < 12 || size > 72) throw new RequestError(400, "Use a password between 12 and 72 bytes.");
+  if (size < 12 || size > 72) throw new RequestError(400, appText("Use a password between 12 and 72 bytes."));
 }
 
 bindForm("system-create-user", async ({ username, password }, form) => {
   username = username.trim().toLowerCase();
-  if (!/^[a-z0-9][a-z0-9._-]{2,63}$/.test(username)) throw new RequestError(400, "Check the username format.");
+  if (!/^[a-z0-9][a-z0-9._-]{2,63}$/.test(username)) throw new RequestError(400, appText("Check the username format."));
   validateSystemPassword(password);
   form.elements.password.value = "";
   await request("/api/system/users", { username, password });
   form.reset();
   await refreshSystemUsers();
-  notice("Admin user " + username + " created. Share the temporary password privately.");
+  notice(appText("Admin user ") + username + appText(" created. Share the temporary password privately."));
 });
 
 bindForm("system-change-password", async ({ currentPassword, newPassword, confirm }, form) => {
-  if (newPassword !== confirm) throw new RequestError(400, "The new passwords do not match.");
-  if (currentPassword === newPassword) throw new RequestError(400, "Choose a different password.");
+  if (newPassword !== confirm) throw new RequestError(400, appText("The new passwords do not match."));
+  if (currentPassword === newPassword) throw new RequestError(400, appText("Choose a different password."));
   validateSystemPassword(newPassword);
   form.reset();
   await openSystem(await request("/api/system/password", { currentPassword, newPassword }), true);
-  notice("Password changed.");
+  notice(appText("Password changed."));
 });
 
 bindForm("tenant-login", async (data, form) => {
@@ -5484,7 +5498,7 @@ bindForm("provision", async (data, form) => {
   await request("/api/tenants", data);
   form.reset();
   await refreshOperator();
-  notice("Tenant and first administrator created.");
+  notice(appText("Tenant and first administrator created."));
 });
 
 function bindAdminMutation(id, path, message) {
@@ -5497,19 +5511,19 @@ function bindAdminMutation(id, path, message) {
   });
 }
 
-bindAdminMutation("create-agent", "agents", "Agent created and station reserved.");
-bindAdminMutation("create-queue", "queues", "Queue created.");
-bindAdminMutation("assign-agent", "members", "Agent assigned to the queue.");
+bindAdminMutation("create-agent", "agents", appText("Agent created and station reserved."));
+bindAdminMutation("create-queue", "queues", appText("Queue created."));
+bindAdminMutation("assign-agent", "members", appText("Agent assigned to the queue."));
 find("create-interaction").addEventListener("input", updateIntakeControls);
 bindForm("create-interaction", async (data, form) => {
   const account = session;
   let receipt;
   try {
     receipt = await request("/api/admin/interactions", data);
-    if (!receipt?.id || !receipt.state) throw new RequestError(0, "Incomplete intake receipt.");
+    if (!receipt?.id || !receipt.state) throw new RequestError(0, appText("Incomplete intake receipt."));
   } catch (error) {
     if (error.status === 0 || error.status >= 500) {
-      throw new RequestError(error.status, "Could not confirm intake. Retry with the same external ID, queue and subject to recover the receipt.");
+      throw new RequestError(error.status, appText("Could not confirm intake. Retry with the same external ID, queue and subject to recover the receipt."));
     }
     throw error;
   }
@@ -5517,7 +5531,7 @@ bindForm("create-interaction", async (data, form) => {
   form.reset();
   if (receipt.state === "received") {
     const row = document.createElement("p");
-    row.textContent = "Receipt " + receipt.id + " received. Waiting for the queue.";
+    row.textContent = appText("Receipt ") + receipt.id + appText(" received. Waiting for the queue.");
     // Only one live poll per tab. Older receipts remain visible in the
     // tenant's backlog count and can be queried by ID after reconnect.
     find("intake-receipts").replaceChildren(row);
@@ -5525,14 +5539,14 @@ bindForm("create-interaction", async (data, form) => {
     return;
   }
   await refreshAdmin();
-  if (account === session) notice("Interaction queued.");
+  if (account === session) notice(appText("Interaction queued."));
 });
 
 bindForm("disposition-form", async ({ id, label }, form) => {
   await request("/api/admin/dispositions", { id: id.trim(), label: label.trim() });
   form.reset();
   await refreshDispositions();
-  notice("Disposition created.");
+  notice(appText("Disposition created."));
 });
 
 find("disposition-group-form").addEventListener("change", updateDispositionMemberControls);
@@ -5542,7 +5556,7 @@ bindForm("disposition-group-form", async ({ name }, form) => {
   await request("/api/admin/disposition-groups", { name: name.trim(), memberIds });
   form.reset();
   await refreshDispositions();
-  notice("Disposition group created.");
+  notice(appText("Disposition group created."));
 });
 
 find("disposition-queue-form").elements.queueId.addEventListener("change", () => void loadDispositionAssignment());
@@ -5561,19 +5575,19 @@ bindForm("disposition-queue-form", async ({ queueId }, form) => {
   assignment.draft = new Set(groupIds);
   assignment.saving = true;
   assignment.message = "";
-  find("disposition-queue-status").textContent = "Saving queue groups.";
+  find("disposition-queue-status").textContent = appText("Saving queue groups.");
   updateDispositionAssignmentControls();
   try {
     const data = await request(dispositionAssignmentPath(queueId), { expectedGroupIds, groupIds });
     if (assignment !== dispositionAssignment) return;
     assignment.groupIds = assignmentGroupIds(data);
     assignment.draft = new Set(assignment.groupIds);
-    assignment.message = assignment.groupIds.length ? "Queue groups saved." : "Queue now offers all codes.";
+    assignment.message = assignment.groupIds.length ? appText("Queue groups saved.") : appText("Queue now offers all codes.");
   } catch (error) {
     if (assignment === dispositionAssignment) {
       if (error.status === 0 || error.status === 408 || error.status >= 500) {
         assignment.conflict = true;
-        assignment.message = "Could not confirm the save. Reload queue groups before saving again.";
+        assignment.message = appText("Could not confirm the save. Reload queue groups before saving again.");
       } else if (error.status === 409) {
         assignment.conflict = true;
       }
@@ -5602,7 +5616,7 @@ bindForm("sms-binding-form", async (data, form) => {
   find("sms-key-fields").hidden = false;
   find("sms-signing-details").hidden = false;
   find("sms-fixture-path").focus();
-  notice("Local SMS binding created.");
+  notice(appText("Local SMS binding created."));
 });
 
 find("sms-copy-key").addEventListener("click", async () => {
@@ -5612,12 +5626,12 @@ find("sms-copy-key").addEventListener("click", async () => {
     input.value = "";
     find("sms-key-fields").hidden = true;
     if (!find("sms-signing-details").hidden) find("sms-fixture-path").focus();
-    notice("Signing key copied.");
+    notice(appText("Signing key copied."));
   } catch {
     if (!input.value) return;
     input.focus();
     input.select();
-    notice("Signing key selected. Use your browser’s copy command.");
+    notice(appText("Signing key selected. Use your browser’s copy command."));
   }
 });
 
@@ -5635,14 +5649,14 @@ bindForm("agent-sms-reply-form", async (data) => {
     current.draft = data.text;
     const text = current.draft.trim();
     if (!text) {
-      current.status = "Enter a reply before sending.";
+      current.status = appText("Enter a reply before sending.");
       showAgentSMSStatus(current);
       return;
     }
     current.attempt = { requestId: crypto.randomUUID(), revision: current.revision, text };
   }
   current.generation += 1;
-  current.status = "Queuing local reply.";
+  current.status = appText("Queuing local reply.");
   showAgentSMSStatus(current);
   updateAgentSMSControls();
   try {
@@ -5659,8 +5673,8 @@ bindForm("agent-sms-reply-form", async (data) => {
       const uncertain = error.status === 0 || error.status === 408 || error.status === 429 || error.status >= 500;
       if (!uncertain) current.attempt = null;
       current.status = uncertain
-        ? "The reply may have been queued. Retry the same local reply to confirm."
-        : "The local reply was refused. Your draft is still in the form.";
+        ? appText("The reply may have been queued. Retry the same local reply to confirm.")
+        : appText("The local reply was refused. Your draft is still in the form.");
       if (current.available) showAgentSMSStatus(current);
     }
     throw error;
@@ -5671,20 +5685,20 @@ bindForm("operations-user-form", async (data, form) => {
   await request("/api/admin/operations/users", data);
   form.reset();
   await refreshOperations();
-  notice("Operations account created.");
+  notice(appText("Operations account created."));
 });
 
 find("operations-scope-form").elements.supervisorId.addEventListener("change", renderOperationsScope);
 bindForm("media-grants", async ({ user, queue, mode, action }) => {
   find("media-grants-status").textContent = "";
   await request("/api/admin/media-grants", { user, queue, mode, allow: action === "grant" });
-  find("media-grants-status").textContent = action === "grant" ? "Permission granted." : "Permission revoked.";
+  find("media-grants-status").textContent = action === "grant" ? appText("Permission granted.") : appText("Permission revoked.");
 });
 bindForm("operations-scope-form", async ({ supervisorId }, form) => {
   const queueIds = new FormData(form).getAll("queueId");
   await request("/api/admin/operations/scopes", { supervisorId, queueIds });
   await refreshOperations();
-  notice(queueIds.length ? "Queue access saved." : "Queue access removed.");
+  notice(queueIds.length ? appText("Queue access saved.") : appText("Queue access removed."));
 });
 
 bindForm("report-form", runReport);
@@ -5700,11 +5714,11 @@ function refreshSupervisorCallbacks(to) {
   if (!through.validity.valid) {
     callbackLifecycle.supervisor.request += 1;
     callbackLifecycle.supervisor.range = null;
-    clearCallbackLifecycleMetrics(find("supervisor-callback-lifecycle"), "Choose a valid date through today.");
+    clearCallbackLifecycleMetrics(find("supervisor-callback-lifecycle"), appText("Choose a valid date through today."));
     return;
   }
   if (through.value) to = through.valueAsNumber + dayMillis;
-  find("supervisor-callback-range").textContent = through.value ? "Selected date range" : period.selectedOptions[0].textContent;
+  find("supervisor-callback-range").textContent = through.value ? appText("Selected date range") : period.selectedOptions[0].textContent;
   return refreshCallbackLifecycle("supervisor", true, {
     from: new Date(to - Number(period.value) * dayMillis).toISOString(), to: new Date(to).toISOString(),
   });
@@ -5713,7 +5727,7 @@ function refreshSupervisorCallbacks(to) {
 function changeSupervisorHistory() {
   const panel = find("supervisor-callback-lifecycle");
   if (session?.role !== "supervisor" || !Number.isFinite(callbackLifecycle.supervisor.snapshot) || panel.hidden) return;
-  clearCallbackLifecycleMetrics(panel, "Loading callbacks.");
+  clearCallbackLifecycleMetrics(panel, appText("Loading callbacks."));
   void refreshSupervisorCallbacks(callbackLifecycle.supervisor.snapshot);
 }
 find("supervisor-callback-period").addEventListener("change", changeSupervisorHistory);
@@ -5725,7 +5739,7 @@ for (const role of Object.keys(callbackLifecycle)) {
     const state = callbackLifecycle[role];
     const panel = find(`${role}-callback-lifecycle`);
     if (session?.role !== role || !state.range || !select.value || panel.hidden) return;
-    clearCallbackLifecycleMetrics(panel, "Loading callbacks.");
+    clearCallbackLifecycleMetrics(panel, appText("Loading callbacks."));
     void loadCallbackLifecycleQueue(role, session, ++state.request, state.range, select.value);
   });
 }
@@ -5740,7 +5754,7 @@ bindForm("quality-voicemail-form", ({ interactionId }) => openQualityVoicemail(i
 find("quality-voicemail-audio").addEventListener("error", (event) => {
   if (!qualityVoicemailReview || !event.currentTarget.hasAttribute("src")) return;
   clearQualityVoicemailReview();
-  find("quality-voicemail-status").textContent = "This recording could not be played. Refresh to check access.";
+  find("quality-voicemail-status").textContent = appText("This recording could not be played. Refresh to check access.");
 });
 
 find("quality-rubric-form").elements.scorecardId.addEventListener("change", selectQualityRubric);
@@ -5753,7 +5767,7 @@ bindForm("quality-rubric-form", async ({ scorecardId, version }) => {
   const revision = await request(scorecardVersionPath(scorecardId, version));
   if (document.hidden || evidence !== quality.evidence) return;
   quality.rubric = { scorecardId, revision };
-  find("quality-rubric-title").textContent = (card?.name || "Scorecard") + " · version " + revision.number;
+  find("quality-rubric-title").textContent = (card?.name || appText("Scorecard")) + appText(" · version ") + revision.number;
   find("quality-grade-questions").replaceChildren(...revision.questions.map(gradeQuestion));
   find("quality-grade-form").hidden = false;
 });
@@ -5772,12 +5786,12 @@ bindForm("quality-grade-form", async (data) => {
       void window.qualityFeedback?.review(evidence.interactionId);
       showCompletedChats({ items: quality.items.map((item) => item.interactionId === evidence.interactionId
         ? { ...item, graded: true } : item) });
-      notice("Evaluation submitted.");
+      notice(appText("Evaluation submitted."));
     }
   } catch (error) {
     if (quality.evidence !== evidence || document.hidden) return;
     clearQualityEvidence();
-    find("quality-review-status").textContent = "Open the transcript again to review the current evaluation.";
+    find("quality-review-status").textContent = appText("Open the transcript again to review the current evaluation.");
     throw error;
   }
 });
@@ -5818,16 +5832,16 @@ bindForm("quality-editor-form", async ({ name }) => {
     find("quality-library-form").elements.scorecardId.value = saved.id;
     editScorecard(saved, true);
   }
-  notice(edited ? "New scorecard version saved." : "Scorecard created.");
+  notice(edited ? appText("New scorecard version saved.") : appText("Scorecard created."));
 });
 
 bindForm("quality-version-form", async ({ number }) => {
   if (!quality.card) return;
   const revision = await request(scorecardVersionPath(quality.card.id, number));
-  find("quality-version-title").textContent = "Version " + revision.number + " questions";
+  find("quality-version-title").textContent = appText("Version ") + revision.number + appText(" questions");
   find("quality-version-questions").replaceChildren(...revision.questions.map((question) => {
     const row = document.createElement("li");
-    row.textContent = question.text + " · " + question.weight + (question.weight === 1 ? " point" : " points");
+    row.textContent = question.text + " · " + question.weight + (question.weight === 1 ? appText(" point") : appText(" points"));
     return row;
   }));
   find("quality-version-view").hidden = false;
@@ -5839,21 +5853,21 @@ bindForm("create-chat-invite", async ({ queueId }) => {
   link.hash = "invite=" + encodeURIComponent(invitation.token);
   find("chat-invite-link").value = link.href;
   const expiry = new Date(invitation.expiresAt);
-  find("chat-invite-expiry").textContent = Number.isNaN(expiry.getTime()) ? "" : "Expires " + historyTime.format(expiry);
+  find("chat-invite-expiry").textContent = Number.isNaN(expiry.getTime()) ? "" : appText("Expires ") + historyTime.format(expiry);
   find("chat-invite").hidden = false;
   find("chat-invite-link").focus();
-  notice("Single-use invitation created.");
+  notice(appText("Single-use invitation created."));
 });
 
 find("chat-invite-copy").addEventListener("click", async () => {
   const input = find("chat-invite-link");
   try {
     await navigator.clipboard.writeText(input.value);
-    notice("Visitor link copied.");
+    notice(appText("Visitor link copied."));
   } catch {
     input.focus();
     input.select();
-    notice("Visitor link selected. Use your browser’s copy command.");
+    notice(appText("Visitor link selected. Use your browser’s copy command."));
   }
 });
 
@@ -5862,21 +5876,21 @@ bindForm("agent-chat-form", async (data, form) => {
   if (!chat?.view || ((!agentFresh || chat.stale) && !chat.attempt)) return;
   const text = data.text.trim();
   if (!chat.attempt && !text) {
-    notice("Enter a reply before sending.", true);
+    notice(appText("Enter a reply before sending."), true);
     return;
   }
   chat.attempt ??= { messageId: crypto.randomUUID(), text };
   chat.generation += 1;
   updateAgentChatControls();
   const status = find("agent-chat-status");
-  status.textContent = "Sending reply.";
+  status.textContent = appText("Sending reply.");
   try {
     const response = await request(chatAgentPath(chat) + "/messages", chat.attempt);
     if (chat !== agentChat) return;
     chat.attempt = null;
     form.reset();
     showAgentChat(chat, response);
-    status.textContent = "Reply sent.";
+    status.textContent = appText("Reply sent.");
   } catch (error) {
     if (chat !== agentChat) return;
     if (error.status >= 400 && error.status < 500 && error.status !== 408 && error.status !== 429) chat.attempt = null;
@@ -5887,18 +5901,18 @@ bindForm("agent-chat-form", async (data, form) => {
       find("agent-chat-messages").replaceChildren();
       form.reset();
     }
-    status.textContent = chat.attempt ? "The reply may have been received. Retry the same reply to confirm." : "";
+    status.textContent = chat.attempt ? appText("The reply may have been received. Retry the same reply to confirm.") : "";
     throw error;
   }
 });
 
 bindForm("open-workflow", async (data) => {
-  if (graphIsDirty() && !window.confirm("Open the selected workflow and discard the current unsaved edits?")) return;
+  if (graphIsDirty() && !window.confirm(appText("Open the selected workflow and discard the current unsaved edits?"))) return;
   displayWorkflow(await request(workflowPath + "/" + encodeURIComponent(data.id)), true);
 });
 
 bindForm("create-workflow", async (data, form) => {
-  if (graphIsDirty() && !window.confirm("Create a workflow and discard the current unsaved edits?")) return;
+  if (graphIsDirty() && !window.confirm(appText("Create a workflow and discard the current unsaved edits?"))) return;
   const detail = await request(workflowPath, { name: data.name.trim(), graph: initialGraph(data.context) });
   form.reset();
   displayWorkflow(detail, true);
@@ -5908,7 +5922,7 @@ bindForm("create-workflow", async (data, form) => {
   }
   select.value = detail.id;
   find("workflow-list-status").textContent = "";
-  notice("Workflow created.");
+  notice(appText("Workflow created."));
 });
 
 bindForm("open-workflow-revision", async (data) => {
@@ -5932,46 +5946,46 @@ find("workflow-voice-run-refresh").addEventListener("click", (event) => {
 find("workflow-catalog-context").addEventListener("change", showCatalogContext);
 find("workflow-graph").addEventListener("input", () => {
   clearWorkflowResult();
-  find("workflow-editor-status").textContent = graphIsDirty() ? "Unsaved changes." : "";
+  find("workflow-editor-status").textContent = graphIsDirty() ? appText("Unsaved changes.") : "";
   updateWorkflowControls();
 });
 
 const previewLabels = new Map([
-  ["enqueue_planned", "Enqueue planned."],
-  ["completed", "Preview completed."],
-  ["runtime_required", "Preview stopped at a node that requires live execution."],
-  ["invalid_graph", "The graph has validation issues."],
-  ["invalid_input", "The preview input has validation issues."],
-  ["evaluation_error", "Preview stopped when a node failed."],
-  ["step_limit", "Preview stopped at the step limit."],
-  ["canceled", "Preview was stopped before it finished."],
-  ["revision_mismatch", "The workflow changed. Review the current draft before previewing again."],
+  ["enqueue_planned", appText("Enqueue planned.")],
+  ["completed", appText("Preview completed.")],
+  ["runtime_required", appText("Preview stopped at a node that requires live execution.")],
+  ["invalid_graph", appText("The graph has validation issues.")],
+  ["invalid_input", appText("The preview input has validation issues.")],
+  ["evaluation_error", appText("Preview stopped when a node failed.")],
+  ["step_limit", appText("Preview stopped at the step limit.")],
+  ["canceled", appText("Preview was stopped before it finished.")],
+  ["revision_mismatch", appText("The workflow changed. Review the current draft before previewing again.")],
 ]);
 
 for (const [id, action] of [
   ["workflow-save", async () => {
     const data = await workflowRequest(selectedWorkflowPath() + "/save", { expectedHead: workflow.head }, { graph: graphInput() });
     displayWorkflow(data);
-    notice("Draft saved.");
+    notice(appText("Draft saved."));
   }],
   ["workflow-preview", async () => {
     const graph = graphInput();
     if (workflow.role === "callbackAlert") {
       const result = await workflowRequest(workflowPath + "/preview", {}, { graph });
-      showWorkflowResult(result.status === "alert_validated" ? "Alert graph validated. Execution requires a matching rule and open hours." :
-        "Check the alert graph.", result.issues, result.trace);
+      showWorkflowResult(result.status === "alert_validated" ? appText("Alert graph validated. Execution requires a matching rule and open hours.") :
+        appText("Check the alert graph."), result.issues, result.trace);
       return;
     }
     const variables = find("workflow-variables").value;
-    parseObject(variables, "Preview variables");
+    parseObject(variables, appText("Preview variables"));
     const booked = workflowHasBooking(graph);
     const result = await workflowRequest(workflowPath + "/preview", booked ? { bookedCallbacks: true } : {}, { graph, variables });
     const message = result.status === "callback_booking_previewed" && result.callbackBookedFor
-      ? "Would book a callback for " + result.callbackBookedFor + "."
+      ? appText("Would book a callback for ") + result.callbackBookedFor + "."
       : result.status === "enqueue_planned" && result.enqueueQueueId
-      ? "Would enqueue in queue " + result.enqueueQueueId + "."
-      : previewLabels.get(result.status) || "Preview finished.";
-    showWorkflowResult(booked ? "Simulation with digit 1 and UTC for times without an offset. " + message : message, result.issues, result.trace);
+      ? appText("Would enqueue in queue ") + result.enqueueQueueId + "."
+      : previewLabels.get(result.status) || appText("Preview finished.");
+    showWorkflowResult(booked ? appText("Simulation with digit 1 and UTC for times without an offset. ") + message : message, result.issues, result.trace);
   }],
   ["workflow-publish", async () => {
     if (graphIsDirty()) return;
@@ -5979,7 +5993,7 @@ for (const [id, action] of [
     if (workflow.role === "callbackAlert") input.callbackAlert = true;
     const data = await request(selectedWorkflowPath() + "/publish", input);
     displayWorkflow(data);
-    notice("Published local revision " + (data.publication?.number ?? data.active) + ".");
+    notice(appText("Published local revision ") + (data.publication?.number ?? data.active) + ".");
   }],
   ["workflow-publish-voice", async () => {
     if (workflow?.channel !== "voice" || workflow.role !== "standard" || graphIsDirty()) return;
@@ -5987,12 +6001,12 @@ for (const [id, action] of [
     if (workflowHasBooking(savedGraphText)) input.bookedCallbacks = true;
     const data = await request(selectedWorkflowPath() + "/publish-voice", input);
     displayWorkflow(data);
-    notice("Published voice revision " + (data.publication?.number ?? data.active) + ".");
+    notice(appText("Published voice revision ") + (data.publication?.number ?? data.active) + ".");
   }],
   ["workflow-reload", async () => {
-    if (graphIsDirty() && !window.confirm("Reload the saved draft and discard the current unsaved edits?")) return;
+    if (graphIsDirty() && !window.confirm(appText("Reload the saved draft and discard the current unsaved edits?"))) return;
     displayWorkflow(await request(selectedWorkflowPath()), true);
-    notice("Saved draft loaded.");
+    notice(appText("Saved draft loaded."));
   }],
 ]) {
   const button = find(id);
@@ -6023,28 +6037,28 @@ find("queue-position").addEventListener("submit", async (event) => {
   const read = ++positionRead;
   const current = () => session === account && read === positionRead && !document.hidden;
   const output = find("position-result");
-  output.textContent = "Checking position…";
+  output.textContent = appText("Checking position…");
   try {
     const data = await request("/api/agent/position", { taskId: find("position-task").value.trim() }, undefined, 3000);
     if (!current()) return;
     const asOf = Date.parse(data.SnapshotAt);
     const age = Date.now() - asOf;
     if (data.State === "not_ready" || !Number.isFinite(age) || age < 0 || age >= 30000) {
-      output.textContent = "Position unavailable. Check again.";
+      output.textContent = appText("Position unavailable. Check again.");
       return;
     }
-    const states = { reserved: "Being offered", deferred: "Deferred", not_waiting: "Not currently in line",
-      no_eligible_agents: "No eligible agents online" };
+    const states = { reserved: appText("Being offered"), deferred: appText("Deferred"), not_waiting: appText("Not currently in line"),
+      no_eligible_agents: appText("No eligible agents online") };
     if (data.State === "pending" && data.Position > 0) {
-      const wait = data.Wait?.Available ? "Estimated wait " + data.Wait.Seconds + " seconds" : "Wait estimate unavailable";
-      output.textContent = "Estimated position " + data.Position + ". " + wait + ".";
+      const wait = data.Wait?.Available ? appText("Estimated wait ") + data.Wait.Seconds + appText(" seconds") : appText("Wait estimate unavailable");
+      output.textContent = appText("Estimated position ") + data.Position + ". " + wait + ".";
     } else {
-      output.textContent = (states[data.State] || "Position unavailable") + ".";
+      output.textContent = (states[data.State] || appText("Position unavailable")) + ".";
     }
-    output.textContent += " As of " + new Date(asOf).toLocaleTimeString() + ".";
-    setTimeout(() => { if (current()) output.textContent = "Estimate expired. Check again."; }, 30000 - age);
+    output.textContent += appText(" As of ") + new Date(asOf).toLocaleTimeString(globalThis.PoutineUI?.locale) + ".";
+    setTimeout(() => { if (current()) output.textContent = appText("Estimate expired. Check again."); }, 30000 - age);
   } catch {
-    if (current()) output.textContent = "Position unavailable. Check the interaction ID and your queue access.";
+    if (current()) output.textContent = appText("Position unavailable. Check the interaction ID and your queue access.");
   }
 });
 
@@ -6068,7 +6082,7 @@ find("signout").addEventListener("click", () => void operation(async () => {
   resetQualityVoicemails();
   await request(operatorMode ? "/api/system/logout" : "/api/logout", {});
   welcome(true);
-  notice("Signed out.");
+  notice(appText("Signed out."));
 }, find("signout")));
 
 find("agent-voicemail-open").addEventListener("click", openAgentVoicemail);
@@ -6081,7 +6095,7 @@ find("agent-voicemail-audio").addEventListener("error", (event) => {
   if (!agentVoicemail || !event.currentTarget.hasAttribute("src")) return;
   renderAgentVoicemail(null);
   renderAgentVoicemail(agentSnapshot?.work);
-  find("agent-voicemail-status").textContent = "This recording could not be played. Refresh to check access.";
+  find("agent-voicemail-status").textContent = appText("This recording could not be played. Refresh to check access.");
 });
 
 find("toggle-availability").addEventListener("click", (event) => {
@@ -6127,7 +6141,7 @@ async function pollAgent(demandFresh = false) {
     if (!current()) return;
     if (error.status === 401) {
       welcome(true);
-      notice("Your access has ended. Sign in again.", true);
+      notice(appText("Your access has ended. Sign in again."), true);
     } else {
       markAgentStale();
     }
@@ -6183,7 +6197,7 @@ if (operatorMode) {
     }
     if (document.hidden && session?.role === "supervisor") {
       supervisorRequest += 1;
-      clearSupervisor("Refresh to load current queue activity.");
+      clearSupervisor(appText("Refresh to load current queue activity."));
     } else {
       void pollSupervisor();
     }

@@ -14,6 +14,7 @@ function workspace(role = "agent") {
   const events = [];
   const session = { role, tenantId: "tenant", userId: "member", workspaceUpdates: true };
   const scope = {
+    appText: source => source,
     URLSearchParams, session, events, document: { hidden: false },
     busy: false, polling: false, agentPollQueued: false, version: 1, voiceTransferPoll: 1,
     supervisorRequest: 0, supervisorPolling: false, callbackReserveAttempt: null, callbackCancelAttempt: null,

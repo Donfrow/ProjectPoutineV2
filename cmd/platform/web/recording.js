@@ -1,5 +1,6 @@
 ﻿"use strict";
 (() => {
+  const tr = globalThis.PoutineUI?.translator("work") || (source => source);
   if (operatorMode) return;
   function element(tag, text) {
     const e = document.createElement(tag);
@@ -27,22 +28,22 @@
     find(id).after(root);
     return { root, info, actions };
   }
-  const admin = panel("admin-voicemail-grants", "Connected-call playback");
+  const admin = panel("admin-voicemail-grants", tr("Connected-call playback"));
   const toggle = element("button");
   toggle.type = "button";
   toggle.className = "secondary";
   admin.actions.append(toggle);
   window.renderRecordingGrants = ({ canEdit, granted, reason }) => {
     toggle.disabled = busy || !canEdit;
-    toggle.textContent = granted ? "Revoke call playback" : "Grant call playback";
+    toggle.textContent = granted ? tr("Revoke call playback") : tr("Grant call playback");
     toggle.onclick = () => operation(() => changePlaybackAccess(true, !granted), toggle);
     admin.info.textContent = reason || (granted
-      ? "The selected reviewer can play completed calls in this queue."
-      : "The selected reviewer has no call playback access in this queue.");
+      ? tr("The selected reviewer can play completed calls in this queue.")
+      : tr("The selected reviewer has no call playback access in this queue."));
   };
   updateVoicemailGrantControls();
 
-  const agent = panel("work-actions", "Call recording");
+  const agent = panel("work-actions", tr("Call recording"));
   agent.root.hidden = true;
   let id, current = 0, key = "", refresh;
   async function update(Action, Revision) {
@@ -58,29 +59,29 @@
       agent.actions.replaceChildren();
       const add = (text, action) => agent.actions.append(button(text, () => update(action, r.Revision)));
       if (r.Transferring && r.Mode !== "revoked" && r.State !== "final") {
-        agent.info.textContent = "Transfer pending. Recording controls are limited. Do not share sensitive information.";
-        if (r.Mode !== "off") add("Withdraw consent", "revoke");
+        agent.info.textContent = tr("Transfer pending. Recording controls are limited. Do not share sensitive information.");
+        if (r.Mode !== "off") add(tr("Withdraw consent"), "revoke");
       } else if (r.Mode === "off") {
-        agent.info.textContent = "Only record a synthetic local call with the caller’s consent.";
-        add("Confirm consent and record", "consent");
+        agent.info.textContent = tr("Only record a synthetic local call with the caller’s consent.");
+        add(tr("Confirm consent and record"), "consent");
       } else if (r.Mode === "revoked") {
-        agent.info.textContent = "Consent withdrawn. Playback disabled.";
+        agent.info.textContent = tr("Consent withdrawn. Playback disabled.");
       } else {
-        agent.info.textContent = r.State === "failed" ? "Recording failed. Do not share sensitive information."
-          : r.State === "final" ? "Recording has stopped. The segment was saved."
-          : r.State !== r.Mode ? "Waiting for switch confirmation. Do not share sensitive information."
-          : r.Mode === "recording" ? "Recording is active." : "Secure Pause confirmed.";
+        agent.info.textContent = r.State === "failed" ? tr("Recording failed. Do not share sensitive information.")
+          : r.State === "final" ? tr("Recording has stopped. The segment was saved.")
+          : r.State !== r.Mode ? tr("Waiting for switch confirmation. Do not share sensitive information.")
+          : r.Mode === "recording" ? tr("Recording is active.") : tr("Secure Pause confirmed.");
         if (r.State === r.Mode) {
-          if (r.Mode === "paused") add("Resume recording", "resume");
-          else add("Secure Pause", "pause");
+          if (r.Mode === "paused") add(tr("Resume recording"), "resume");
+          else add(tr("Secure Pause"), "pause");
         }
-        add("Withdraw consent", "revoke");
+        add(tr("Withdraw consent"), "revoke");
       }
     } catch {
       if (sequence === current) {
         key = "";
         agent.actions.replaceChildren();
-        agent.info.textContent = "Recording status unknown. Do not share sensitive information.";
+        agent.info.textContent = tr("Recording status unknown. Do not share sensitive information.");
       }
     } finally {
       if (id && sequence === current && account === session && account?.role === "agent") {
@@ -105,7 +106,7 @@
 
   // A restored signed-in tab may already have rendered its active call.
   window.renderRecordingControls(agentSnapshot?.work);
-  const quality = panel("quality-reviews", "Connected-call recordings");
+  const quality = panel("quality-reviews", tr("Connected-call recordings"));
   const list = element("div");
   quality.root.append(list);
   window.clearCallRecordings = () => {
@@ -124,25 +125,25 @@
   window.addEventListener("pageshow", event => {
     if (event.persisted) window.renderRecordingControls(agentSnapshot?.work);
   });
-  quality.actions.append(button("Load recordings", async () => {
+  quality.actions.append(button(tr("Load recordings"), async () => {
     const account = session;
     window.clearCallRecordings();
     try {
       const items = await request("/api/quality/recordings");
       if (session !== account) return;
-      quality.info.textContent = items.length ? "Playback is audited. Recordings expire after 24 hours." : "No recordings available.";
+      quality.info.textContent = items.length ? tr("Playback is audited. Recordings expire after 24 hours.") : tr("No recordings available.");
       for (const item of items) {
         const row = element("div");
-        const label = new Date(item.At).toLocaleString() + " · " + item.Interaction;
+        const label = new Date(item.At).toLocaleString(globalThis.PoutineUI?.locale) + " · " + item.Interaction;
         const player = element("audio");
         player.controls = true;
         player.preload = "none";
-        player.setAttribute("aria-label", "Call " + label);
-        player.onerror = () => { if (session === account) quality.info.textContent = "Playback unavailable. Refresh access."; };
+        player.setAttribute("aria-label", tr("Call ") + label);
+        player.onerror = () => { if (session === account) quality.info.textContent = tr("Playback unavailable. Refresh access."); };
         player.src = "/api/quality/recordings/" + encodeURIComponent(item.ID);
         row.append(element("p", label), player);
         list.append(row);
       }
-    } catch { if (session === account) quality.info.textContent = "Could not load recordings."; }
+    } catch { if (session === account) quality.info.textContent = tr("Could not load recordings."); }
   }));
 })();

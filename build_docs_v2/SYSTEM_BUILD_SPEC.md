@@ -548,7 +548,7 @@ Administrators see only on-screen names; a maintained map (terminology doc) ties
 ### 13.1 Common
 - **GUI-1** **Save/Cancel are always on screen without scrolling** (modal footer sticky; staged list edits use a fixed floating bar; full-page forms a fixed action bar).
 - **GUI-2** Staged changes highlighted green; clickable names open the edit dialog; setting values lower-case (`on`/`off`); inputs type-restricted (digits only for whole numbers; drop-down for fixed choices); **every drop-down is type-to-find**; `*` wildcard filters; reorderable and assign-all pickers.
-- **GUI-3** Hover tooltips on one switchable component, written in on-screen words.
+- **GUI-3** Use one switchable help component with hover, keyboard and touch access. Maintain the [per-interface behavior, labels and help contract](Workspaces/V2_INTERFACES.md) with every UI change. Support en-US and fr-CA for authored text, including accessible names, hints, status and field labels. Keep identifiers, user data and protocol values intact.
 - **GUI-4** Responses are lowerCamelCase; clients never send tenant ids as authority.
 - **GUI-5** Every async/stateful flow surfaces meaningful transitions in the UI or console (registration status, call phase, reconnect).
 - **GUI-6** Browser debug exports MUST NOT retain passwords or request payloads.

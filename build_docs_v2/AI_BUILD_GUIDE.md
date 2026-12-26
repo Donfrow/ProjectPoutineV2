@@ -51,6 +51,8 @@ The first deliverable is a deployable tenant-scoped vertical slice in an isolate
 
 ## 1. Ground rules
 
+**GUI-3 applies to every interface change.** Start with the [V2 interface inventory and editing guide](Workspaces/V2_INTERFACES.md). Update the corresponding Markdown requirements and en-US and fr-CA help in the same change as any added, modified or removed feature. Preserve the documented behaviors in redesigns. Check the affected labels, accessibility text and browser workflows in both languages. The deployed help comes from these Markdown files.
+
 1. **Requirements are authoritative.** MUST / MUST NOT are mandatory; SHOULD is a strong default; MAY is optional.
    Cite requirement IDs (`INV-3`, `ACD-7`, `SEC-13`, `D-4`, …) in code comments, test names and commit messages.
 2. **Build in stages (tiers T0–T7, spec §1 and §17). Do not start a stage until the previous stage's exit gate passes.**

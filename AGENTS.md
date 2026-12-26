@@ -2,6 +2,10 @@
 
 Follow the [AI build guide](build_docs_v2/AI_BUILD_GUIDE.md) for product requirements and acceptance checks. Use this workflow for each task so completed work stays easy to review, reproduce and publish.
 
+## Keep the interface contract current
+
+For every UI addition, change, removal or redesign, update the affected [V2 interface inventory](build_docs_v2/Workspaces/V2_INTERFACES.md) and its linked Markdown rows in the same change. Keep stable feature keys, required behavior, English and Canadian French names and actionable hints aligned with the actual entry point. Update the corresponding label catalogues, anchors and tests. Run the catalogue and affected browser checks in the guide. Treat missing documentation or an untranslated authored control as unfinished work.
+
 ## Prevent invalid changes
 
 - Enforce prerequisites in the service for every write path and disable invalid actions in the UI. Explain what must be fixed first. A warning, confirmation or documented order of operations can never substitute for enforcement.

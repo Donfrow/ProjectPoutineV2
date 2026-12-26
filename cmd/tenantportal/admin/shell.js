@@ -11,12 +11,15 @@
     groups: ["Permission groups", "Choose who can change tenant settings."],
     dialing: ["Dial plans", "Set which numbers agents may dial and test the saved rules without placing a call."],
     skills: ["Skills", "Manage agent skills and review queue eligibility."],
+    variables: ["Variables", "Declare workflow variables, inspect saved steps and try sample inputs."],
+    defaults: ["System defaults", "Choose tenant values and test which settings take priority."],
     "setup-audit": ["Setup history", "Review recent changes to tenant routing, people, groups and skills."]
   };
   const groups = [
     ["Team", "agents", "people", "groups", "skills", "operations"],
     ["Routing", "queues", "resources", "dialing", "routing", "hours", "workflows", "callbacks"],
     ["Interactions", "interactions", "local-sms", "dispositions"],
+    ["Settings", "variables", "defaults"],
     ["Activity", "history", "setup-audit"]
   ];
   const admin = find("admin");
@@ -55,6 +58,9 @@
   function audit(parent, data) {
     const panel = element(parent, "section", null, "panel stack");
     element(panel, "h2", "Configuration changes");
+    let zone = data.BusinessZone || "UTC";
+    try { new Intl.DateTimeFormat(undefined, {timeZone:zone}); } catch { zone = "UTC"; }
+    element(panel, "p", "Times shown in " + zone, "hint");
     if (!data.Audit?.length) {
       element(panel, "p", "No changes are available to display.", "hint");
       return;
@@ -72,7 +78,7 @@
     for (const item of data.Audit) {
       const row = body.insertRow();
       const at = new Date(item.At);
-      row.insertCell().textContent = Number.isNaN(at.valueOf()) ? "—" : at.toLocaleString();
+      row.insertCell().textContent = Number.isNaN(at.valueOf()) ? "—" : at.toLocaleString(undefined, {timeZone:zone, timeZoneName:"short"});
       row.insertCell().textContent = item.Actor;
       row.insertCell().textContent = item.Section === "accounts" ? "Direct access" : sections[item.Section]?.[0] || item.Section;
       row.insertCell().textContent = String(item.Revision);
@@ -148,6 +154,12 @@
           if (!current()) return;
           return request(endpoint + "/preview", { Revision: data.Revision, Value: input });
         },
+        trySettings: async value => {
+          if (!current() || !["defaults", "variables"].includes(key) || !ui.can(key)) return;
+          const section = key === "defaults" ? "settingPreview" : "variablePreview";
+          const result = await request(endpoint, {Section:section, Revision:data.Revision, Value:value});
+          if (current()) return result;
+        },
         create: async ({role,displayName,email,password}) => {
           if (!current() || key !== "people" || !["agent","supervisor","quality","reporting"].includes(role)) return;
           const payload={displayName,email,password};
@@ -172,6 +184,11 @@
           const updated=await request(endpoint,{Section:"profile",Revision:user.ProfileRevision,Value:{ID:user.ID,Previous:user.Name,Name}});
           await showStaff(user.ID,user.Role,"Display name saved.",updated);
         },
+        changeLogin: async (user,LoginID) => {
+          if (!current() || key !== "people" || !data.CanRename) return;
+          const updated=await request(endpoint,{Section:"login",Revision:user.ProfileRevision,Value:{ID:user.ID,Previous:user.LoginID || "",LoginID}});
+          await showStaff(user.ID,user.Role,"Login ID saved.",updated);
+        },
         save: async (section, value, focusID) => {
           if (!current()) return;
           if (!ui.can(section)) throw Error("You do not have permission to change these settings.");
@@ -190,7 +207,7 @@
         }
       };
       const activation = data.ActivationRevision ?? data.Revision;
-      if (key==="groups" || key==="dialing") {
+      if (["groups","dialing","variables","defaults"].includes(key)) {
         element(body,"p","Edit revision " + data.Revision, "hint");
       } else if (key==="people") {
         element(body,"p","Activation revision " + activation + " · For an active lab number, an operator must reactivate routing after an extension assignment changes.","hint");
@@ -205,6 +222,7 @@
         renderDirectory(body,ui);
       }
       else if (key === "dialing") renderDialing(body,ui);
+      else if (key === "variables" || key === "defaults") renderSettings(key,body,ui);
       else {
         // Editors clear their own root when redrawing. Keep the revision outside it.
         const editor = element(body, "div", null, "stack");

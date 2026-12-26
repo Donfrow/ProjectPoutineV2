@@ -1,13 +1,19 @@
 package main
 
-import "projectpoutinev2/internal/dialplan"
+import (
+	"encoding/json"
+
+	"projectpoutinev2/internal/dialplan"
+)
 
 type Config struct {
 	// nil denotes legacy setup. An empty object explicitly grants nothing.
-	Accounts map[string][]string
-	People   People
-	Routing  Routing
-	Dialing  dialplan.Policy
+	Accounts  map[string][]string
+	People    People
+	Routing   Routing
+	Dialing   dialplan.Policy
+	Variables []Variable
+	Defaults  map[string]json.RawMessage
 }
 type Catalog struct {
 	Users     []User
@@ -15,7 +21,7 @@ type Catalog struct {
 	Resources []Resource
 	Workflows []Workflow
 }
-type User struct{ ID, Name, Email, Role, ProfileRevision string }
+type User struct{ ID, Name, Email, Role, ProfileRevision, LoginID string }
 type Queue struct {
 	ID, Name string
 	Members  []string

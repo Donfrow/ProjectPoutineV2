@@ -72,7 +72,7 @@ window.renderDirectory = function(root, ui) {
   }
   const filters = add(page,"div",null,"dir-filters");
   const search = field(filters,"Search","search","dir-search");
-  search.placeholder = "Name, email, extension";
+  search.placeholder = "Name, login ID, email or extension";
   const role = dropdown(filters,"Role","dir-role",[["","All roles"],...Object.entries(roles)]);
   const status = dropdown(filters,"Extension","dir-status",[["","All users"],["linked","Assigned"],["free","Unassigned"]]);
   const queue = dropdown(filters,"Queue","dir-queue",[["","All queues"],["none","No queue"],...queues.map(q=>[q.ID,q.Name])]);
@@ -110,6 +110,7 @@ window.renderDirectory = function(root, ui) {
       b.setAttribute("aria-pressed",String(u===selected));
       const who=add(b,"span");
       add(who,"strong",u.Name);
+      if (u.LoginID) add(who,"small",u.LoginID);
       add(who,"small",u.Email);
       const data=add(b,"span");
       add(data,"span",roles[u.Role]||u.Role,"dir-badge");
@@ -123,7 +124,7 @@ window.renderDirectory = function(root, ui) {
       if (role.value && role.value!==u.Role) return false;
       if (status.value && (status.value==="linked")!==linked.has(u.ID)) return false;
       if (queue.value && (queue.value==="none" ? qs.length : !qs.some(q=>q.ID===queue.value))) return false;
-      return !term || (display(u)+" "+linkedText(u)).toLowerCase().includes(term);
+      return !term || (display(u)+" "+(u.LoginID || "")+" "+linkedText(u)).toLowerCase().includes(term);
     });
     index=0;
     draw();
@@ -162,9 +163,42 @@ window.renderDirectory = function(root, ui) {
       form.onsubmit=e=>{
         e.preventDefault();
         const pending=detail.querySelector("#dir-extension");
-        if(pending && pending.value!==(linked.get(user.ID)||"") &&
-          !confirm("Save the name and discard the unsaved extension change?"))return;
+        if(((pending && pending.value!==(linked.get(user.ID)||"")) || login.value.trim()!==oldID) &&
+          !confirm("Save the name and discard other unsaved changes?"))return;
         if (!submit.disabled) ui.run(()=>ui.rename(user,name.value.trim()));
+      };
+      const oldID=user.LoginID || "";
+      const loginForm=add(detail,"form",null,"dir-stack","dir-login");
+      loginForm.method="post";
+      const login=field(loginForm,"Login ID","text","dir-login-id","loginId");
+      login.required=true; login.maxLength=64; login.value=oldID;
+      login.autocomplete="off"; login.autocapitalize="none"; login.spellcheck=false;
+      const rule="Use 3–64 characters. Start with a letter and use a–z, digits, dots, underscores or hyphens.";
+      add(loginForm,"p","Email sign-in stays available. Former IDs stay reserved for this account and work in reports only.","hint","dir-login-help");
+      const message=add(loginForm,"p",rule,"hint","dir-login-message");
+      message.setAttribute("role","status");
+      login.setAttribute("aria-describedby","dir-login-help dir-login-message");
+      const saveID=add(loginForm,"button","Save login ID","secondary");
+      saveID.disabled=true;
+      const validateLogin=()=>{
+        const value=login.value.trim().toLowerCase();
+        const invalid=!/^[a-z][a-z0-9._-]{2,63}$/.test(value);
+        const taken=users.some(other=>other.ID!==user.ID && other.LoginID===value);
+        message.textContent=invalid ? rule : taken ? "Another user has this login ID. Choose a different ID." :
+          value===oldID ? "This is the current login ID." : "New sign-in ID will be "+value+".";
+        login.setAttribute("aria-invalid",String(invalid || taken));
+        saveID.disabled=invalid || taken || value===oldID;
+        return value;
+      };
+      login.oninput=()=>{ dirty=true; validateLogin(); };
+      loginForm.onsubmit=e=>{
+        e.preventDefault();
+        const value=validateLogin();
+        if(saveID.disabled)return;
+        const pending=detail.querySelector("#dir-extension");
+        if(((pending && pending.value!==(linked.get(user.ID)||"")) || name.value.trim()!==user.Name) &&
+          !confirm("Save the login ID and discard other unsaved changes?"))return;
+        ui.run(()=>ui.changeLogin(user,value));
       };
     }
     const info=add(detail,"dl",null,"dir-info");
@@ -172,6 +206,7 @@ window.renderDirectory = function(root, ui) {
       add(info,"dt",title);
       add(info,"dd",items.join(", ")||"None");
     };
+    if(!CanRename && user.Role!=="admin")line("Login ID",[user.LoginID || "Email only"]);
     line("Extension",[linkedText(user)]);
     if(user.Role==="agent"){
       line("Queues",memberships.get(user.ID).map(q=>q.Name));
@@ -283,6 +318,8 @@ window.renderDirectory = function(root, ui) {
         const plan=[display(user)+" → "+chosen];
         const pending=detail.querySelector("#dir-rename input");
         if(pending&&pending.value.trim()!==user.Name)plan.push("The unsaved display name change will be discarded.");
+        const login=detail.querySelector("#dir-login-id");
+        if(login&&login.value.trim()!==(user.LoginID || ""))plan.push("The unsaved login ID change will be discarded.");
         if(other)plan.push(display(other)+" → "+(swap?old:"Unassigned"));
         if(old&&!swap)plan.push(old+" will be released.");
         if(!confirm(plan.join("\n")+"\n\nSave these extension assignments?"))return;

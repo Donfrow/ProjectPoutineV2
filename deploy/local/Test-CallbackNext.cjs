@@ -88,7 +88,7 @@ function run() {
     ddl = "CREATE ROLE v2_callback_alert NOLOGIN NOINHERIT; CREATE ROLE v2_tenant_admin NOLOGIN; GRANT CREATE ON DATABASE "+db+
       " TO v2_schema_owner; SET ROLE v2_schema_owner;\n"+ddl+"\n"+
       ["system_accounts.sql","console.sql","consoletelecom.sql","phone.sql","console_stations.sql"].map(f=>fs.readFileSync(path.join(root,"internal/identity",f),"utf8")).join("\n")+"\nRESET ROLE;\n"+
-      ["tenant-admin.sql","tenant-dial-cleanup.sql","tenant-profile.sql","station-observation.sql","tenant-inbound.sql"].map(f=>fs.readFileSync(path.join(__dirname,f),"utf8")).join("\n");
+      ["tenant-admin.sql","tenant-dial-cleanup.sql","tenant-profile.sql","tenant-variables.sql","station-observation.sql","tenant-inbound.sql"].map(f=>fs.readFileSync(path.join(__dirname,f),"utf8")).join("\n");
   }
   const schema = createHash("sha256").update(ddl).digest("hex");
   console.log("PostgreSQL",image,"schema SHA256",schema);

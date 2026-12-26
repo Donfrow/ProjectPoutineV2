@@ -18,4 +18,5 @@ if(!$existing){
 Invoke-SetupSQL (Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'tenant-admin.sql'))
 Invoke-SetupSQL (Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'tenant-dial-cleanup.sql'))
 Invoke-SetupSQL (Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'tenant-profile.sql'))
+Invoke-SetupSQL (Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'tenant-variables.sql'))
 Invoke-SetupSQL (Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'station-observation.sql'))

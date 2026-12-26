@@ -97,6 +97,23 @@
 .setup-section summary { cursor: pointer; font-weight: 650; }
 .setup-section .hint { line-height: 1.55; }
 .setup-section button[type="submit"] { justify-self: start; }
+.settings-list {
+  max-height: min(54vh, 36rem);
+  overflow: auto;
+  scrollbar-gutter: stable;
+}
+.settings-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: .8rem;
+  padding: .85rem .25rem;
+  border-top: 1px solid var(--line);
+}
+.settings-row p { margin: .2rem 0; }
+.settings-row small { color: var(--muted); }
+.setup-section output { overflow-wrap: anywhere; }
+.setup-section :is(input, select) { max-width: 100%; min-width: 0; }
 @media (min-width: 43.01rem) {
   .tenant-admin-rail {
     position: sticky;

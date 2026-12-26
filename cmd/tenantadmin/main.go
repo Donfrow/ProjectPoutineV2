@@ -33,18 +33,25 @@ type entry struct {
 	Actor, Section, Revision string
 }
 type snapshot struct {
-	ActivationRevision     string
-	CanRename              bool
-	Catalog                Catalog
-	Config                 Config
-	Revision, Actor, Owner string
-	Permissions            []string
-	Audit                  []entry
+	ActivationRevision      string
+	CanRename               bool
+	Catalog                 Catalog
+	Config                  Config
+	Revision, Actor, Owner  string
+	Permissions             []string
+	Audit                   []entry
+	BusinessZone            string
+	VariableKinds           []variableKind
+	VariableUses            map[string][]VariableUse
+	VariableUsesUnavailable bool
+	SettingCatalog          []settingDefinition
 }
 
 const catalogSQL = `
 SELECT json_build_object(
  'Users',coalesce((SELECT json_agg(json_build_object('ID',u.id,'Name',display_name,'Email',email,'Role',role,
+ 'LoginID',coalesce((SELECT l.login_id FROM v2_identity.login_aliases l
+ WHERE l.tenant_id=u.tenant_id AND l.user_id=u.id AND l.is_current),''),
  'ProfileRevision',coalesce((SELECT max(h.revision) FROM v2_tenantadmin.profile_history h
  WHERE h.tenant_id=u.tenant_id AND h.staff_id=u.id),0)::text) ORDER BY u.id)
  FROM v2_identity.users u JOIN v2_identity.tenants t ON t.id=u.tenant_id WHERE u.tenant_id=$1 AND u.active AND t.active),'[]'),
@@ -122,21 +129,28 @@ func (s service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := snapshot{Actor: actor.UserID, Audit: []entry{}}
-	// A sign-out or expiry may have won while this edit waited on the
-	// tenant lock. Recheck the actor's own session inside the write fence.
-	if post && !simulate {
-		fingerprint := sha256.Sum256([]byte(cookies[0].Value))
+	// A sign-out or expiry may win while a read or edit waits for the
+	// tenant lock or the workflow owner. Check with fresh read-committed
+	// snapshots under the tenant fence, including before returning data.
+	fingerprint := sha256.Sum256([]byte(cookies[0].Value))
+	authorized := func() bool {
 		var current bool
-		if err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT FROM v2_identity.sessions
- WHERE tenant_id=$1 AND user_id=$2 AND token_hash=$3 AND expires_at>clock_timestamp())`,
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT FROM v2_identity.sessions s
+ JOIN v2_identity.users u ON u.tenant_id=s.tenant_id AND u.id=s.user_id
+ JOIN v2_identity.tenants t ON t.id=s.tenant_id
+ WHERE s.tenant_id=$1 AND s.user_id=$2 AND s.token_hash=$3 AND s.expires_at>clock_timestamp()
+ AND t.active AND u.active AND u.role='admin')`,
 			tenant, actor.UserID, fingerprint[:]).Scan(&current); err != nil {
 			unavailable(err)
-			return
+			return false
 		}
 		if !current {
 			fail(401, "Sign in again.")
-			return
 		}
+		return current
+	}
+	if !authorized() {
+		return
 	}
 	var b []byte
 	if err = tx.QueryRowContext(ctx, catalogSQL, tenant).Scan(&b); err != nil {
@@ -175,12 +189,33 @@ func (s service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	legacy := out.Config.Accounts == nil
 	out.Config.Accounts = out.Config.accountGrants(out.Catalog, out.Owner)
 	out.CanRename = out.Actor == out.Owner
-	if post && in.Section == "profile" {
-		if !out.CanRename {
-			fail(403, "Only the settings owner may edit staff display names.")
+	// Only the settings owner may inspect declarations and model
+	// overrides. Existing group grants never confer these capabilities.
+	registry := in.Section == "variables" || in.Section == "defaults"
+	model := in.Section == "variablePreview" || in.Section == "settingPreview"
+	if (registry || model) && out.Actor != out.Owner {
+		fail(403, "Only the settings owner may manage variables and system defaults.")
+		return
+	}
+	if out.Actor == out.Owner {
+		if err = out.loadVariableUses(ctx, tx, tenant); err != nil {
+			unavailable(err)
 			return
 		}
-		status, msg, e := renameStaff(ctx, tx, tenant, &out, in)
+	}
+	if post && (in.Section == "profile" || in.Section == "login") {
+		if !out.CanRename {
+			fail(403, "Only the settings owner may change staff profiles.")
+			return
+		}
+		var status int
+		var msg string
+		var e error
+		if in.Section == "login" {
+			status, msg, e = changeLogin(ctx, tx, tenant, &out, in, fingerprint)
+		} else {
+			status, msg, e = renameStaff(ctx, tx, tenant, &out, in)
+		}
 		if e != nil {
 			unavailable(e)
 			return
@@ -196,6 +231,9 @@ func (s service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if simulate {
 			result, e := preview(out.Catalog, out.Config, in.Value)
+			if !authorized() {
+				return
+			}
 			if e != nil {
 				fail(400, e.Error())
 				return
@@ -207,12 +245,41 @@ func (s service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			fail(409, "Resolve the tenant settings owner before saving.")
 			return
 		}
-		if !slices.Contains(permissions(out.Config, out.Actor, out.Owner), in.Section) {
+		if (in.Section == "variables" || in.Section == "variablePreview") && out.VariableUsesUnavailable {
+			fail(409, "Workflow dependencies are unavailable. Restore access to saved revisions before editing variables.")
+			return
+		}
+		if model {
+			var result any
+			if in.Section == "variablePreview" {
+				result, err = previewVariables(ctx, tx, tenant, out.Config, in.Value)
+			} else {
+				result, err = out.Config.previewSetting(in.Value)
+			}
+			if !authorized() {
+				return
+			}
+			if err != nil {
+				fail(400, err.Error())
+				return
+			}
+			json.NewEncoder(w).Encode(result)
+			return
+		}
+		if !registry && !slices.Contains(permissions(out.Config, out.Actor, out.Owner), in.Section) {
 			fail(403, "You cannot change this section.")
 			return
 		}
-		if err = applyChange(out.Catalog, &out.Config, out.Owner, in); err != nil {
-			if errors.Is(err, errAssignedPlan) {
+		switch in.Section {
+		case "variables":
+			err = out.Config.changeVariable(in.Value, out.VariableUses)
+		case "defaults":
+			err = out.Config.changeDefault(in.Value)
+		default:
+			err = applyChange(out.Catalog, &out.Config, out.Owner, in)
+		}
+		if err != nil {
+			if errors.Is(err, errAssignedPlan) || errors.Is(err, errVariableUsage) {
 				fail(409, err.Error())
 				return
 			}
@@ -231,7 +298,15 @@ func (s service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			unavailable(err)
 			return
 		}
-		if (accessChange || in.Section == "dialing") && activation > 0 {
+		if registry && activation > 0 {
+			key := "Variables"
+			if in.Section == "defaults" {
+				key = "Defaults"
+			}
+			err = tx.QueryRowContext(ctx, `UPDATE v2_tenantadmin.setup SET owner_id=$2,
+ config=config || jsonb_build_object($5::text,$3::jsonb->$5::text,'EditRevision',$4::bigint)
+ WHERE tenant_id=$1 RETURNING revision`, tenant, out.Owner, b, rev, key).Scan(&activation)
+		} else if (accessChange || in.Section == "dialing") && activation > 0 {
 			// Keep every other field (including unknown routing fields) intact
 			// while the active generation still references this row.
 			err = tx.QueryRowContext(ctx, `UPDATE v2_tenantadmin.setup SET owner_id=$2,
@@ -258,6 +333,13 @@ func (s service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	out.Revision = strconv.FormatInt(rev, 10)
 	out.ActivationRevision = strconv.FormatInt(activation, 10)
 	out.Permissions = permissions(out.Config, out.Actor, out.Owner)
+	out.BusinessZone = out.Config.businessZone()
+	if out.Actor == out.Owner {
+		out.VariableKinds, out.SettingCatalog = variableKinds, settingCatalog
+		out.Permissions = append(out.Permissions, "variables", "defaults")
+	} else {
+		out.Config.Variables, out.Config.Defaults = nil, nil
+	}
 	rows, err := tx.QueryContext(ctx, historySQL, tenant)
 	if err != nil {
 		unavailable(err)
@@ -274,6 +356,9 @@ func (s service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if err = rows.Err(); err != nil {
 		unavailable(err)
+		return
+	}
+	if !authorized() {
 		return
 	}
 	if err = tx.Commit(); err != nil {

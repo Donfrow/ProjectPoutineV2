@@ -222,8 +222,9 @@ function renderRouting(section, root, ui) {
 
   const box = panel("Business hours");
   add(box, "p", "Weekly windows use local time. Equal times mean 24 hours. An end before the start continues into the next day. Enter 24:00 for midnight at the end of a day.", "hint");
-  const options = [...new Set(["UTC", source.Zone, Intl.DateTimeFormat().resolvedOptions().timeZone, ...(Intl.supportedValuesOf?.("timeZone") || [])].filter(Boolean))];
-  const zone = select(box, "Time zone", options.map(z => [z,z]), source.Zone || options[1] || "UTC");
+  const options = [...new Set(["UTC", source.Zone, ui.data.BusinessZone, Intl.DateTimeFormat().resolvedOptions().timeZone, ...(Intl.supportedValuesOf?.("timeZone") || [])].filter(Boolean))];
+  const zone = select(box, "Time zone", options.map(z => [z,z]), source.Zone || ui.data.BusinessZone || options[1] || "UTC");
+  if (!source.Zone && ui.data.BusinessZone) add(box,"p","New schedules start in the tenant time zone. Saving fixes the selected zone for this schedule.","hint");
   zone.disabled = !canEdit;
   const weekly = add(box,"div",undefined,"stack");
   const holiday = add(box,"div",undefined,"stack");

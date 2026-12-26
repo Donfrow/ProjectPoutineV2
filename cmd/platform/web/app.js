@@ -151,7 +151,14 @@ class RequestError extends Error {
 }
 
 async function request(path, body, token, timeout, method) {
-  return requestJSON(path, { body, token, timeout, method });
+  let headers;
+  if (path === "/api/admin/setup" || path === "/api/admin/setup/preview") {
+    if (session?.role !== "admin" || !session.tenantId || !session.userId) {
+      throw new RequestError(401, "Sign in as a tenant administrator again.");
+    }
+    headers = reportHeaders(session);
+  }
+  return requestJSON(path, { body, token, timeout, method, headers });
 }
 
 async function requestJSON(path, { body, token, timeout = 10000, method = "POST", headers: extra }) {

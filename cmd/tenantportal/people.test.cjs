@@ -45,6 +45,14 @@ async function exercise() {
     if (!body) return snapshot;
     posts.push(body);
     if (failure) throw Object.assign(new RequestError(), {status:failure});
+    if(body.Section==="login"){
+      const u=snapshot.Catalog.Users.find(row=>row.ID===body.Value.ID);
+      check(snapshot.CanRename && u && u.LoginID===body.Value.Previous && body.Revision===u.ProfileRevision,
+        "login change did not bind the selected profile");
+      u.LoginID=body.Value.LoginID;
+      u.ProfileRevision=String(Number(u.ProfileRevision)+1);
+      return snapshot;
+    }
     const Config = structuredClone(snapshot.Config);
     if (body.Section === "accounts") Config.Accounts[body.Value.UserID] = body.Value.Permissions;
     else if (body.Section === "dialing") Config.Dialing = body.Value;
@@ -306,6 +314,35 @@ async function exercise() {
   click("Remove agent");
   await pending;
   check(retired && !find("dir-remove") && !snapshot.Catalog.Users.some(u=>u.ID===target),"selected agent not retired");
+  const staff=users.find(u=>u.ID==="staff");
+  Object.assign(staff,{LoginID:"bfewster",ProfileRevision:"5"});
+  users.find(u=>u.ID==="u1").LoginID="reserved";
+  snapshot.CanRename=true;
+  snapshot.FocusID=staff.ID;
+  adminSection("people");
+  await pending;
+  const login=find("dir-login-id");
+  const saveLogin=find("dir-login").querySelector("button");
+  check(login.value==="bfewster" && saveLogin.disabled,"current login ID");
+  for(const value of ["email@example.test","Ab","reserved"," BFEWSTER "]){
+    login.value=value;
+    login.dispatchEvent(new Event("input"));
+    check(saveLogin.disabled, "invalid login ID enabled");
+  }
+  login.value=" BRFewster ";
+  login.dispatchEvent(new Event("input"));
+  click("Save login ID");
+  await pending;
+  check(posts.at(-1).Section==="login" && posts.at(-1).Value.LoginID==="brfewster" &&
+    find("dir-login-id").value==="brfewster" && staff.ProfileRevision==="6","login ID update");
+  find("dir-search").value="brfewster";
+  find("dir-search").dispatchEvent(new Event("input"));
+  check(find("admin-people").querySelectorAll(".dir-select").length===1 &&
+    document.documentElement.scrollWidth<=390,"login ID search or layout");
+  snapshot.CanRename=false;
+  adminSection("people");
+  await pending;
+  check(!find("dir-login-id"),"delegated login edit");
 }
 
 const read = file => fs.readFileSync(path.join(__dirname,file),"utf8");
@@ -329,7 +366,7 @@ try {
       "--user-data-dir="+path.join(dir,"profile"),"--virtual-time-budget=2500","--dump-dom",pathToFileURL(file).href],
     {windowsHide:true,encoding:"utf8",timeout:20000,maxBuffer:2<<20});
   if (!out.includes('<body data-result="passed">')) throw Error("Setup UI failed "+out.slice(0,160));
-  console.log("Passed direct access, permission groups, skills, routing revision, station retirement and dial plan checks in Chrome at 390px");
+  console.log("Passed direct access, permission groups, skills, routing revision, station retirement, login IDs and dial plan checks in Chrome at 390px");
 } finally {
   fs.rmSync(dir,{recursive:true,force:true,maxRetries:5});
 }

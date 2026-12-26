@@ -20,7 +20,7 @@ import (
 
 var (
 	ErrInvalid  = errors.New("check the tenant, name, email, and password")
-	ErrLogin    = errors.New("tenant, email, or password is incorrect")
+	ErrLogin    = errors.New("tenant, sign-in ID or password is incorrect")
 	ErrSession  = errors.New("sign in to continue")
 	ErrConflict = errors.New("that tenant or email already exists")
 	slugPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$`)
@@ -435,6 +435,12 @@ func (s *Store) agents(ctx context.Context, tenant string, ids []string) ([]User
 	return result, tx.Commit()
 }
 
+// SEC-1. Email addresses and tenant-local login IDs use disjoint namespaces.
+// Reuse the same check after the password hash and tenant lock. A concurrent
+// rename must invalidate an old login ID before a new session can be issued.
+const currentLogin = `(u.email=$2 OR u.id=(SELECT a.user_id FROM v2_identity.login_aliases a
+    WHERE a.tenant_id=$1 AND a.login_id=$2 AND a.is_current))`
+
 func (s *Store) Login(ctx context.Context, slug, email, password string) (Session, string, error) {
 	slug, email = Normalize(slug), Normalize(email)
 	if !slugPattern.MatchString(slug) || len(email) > 254 || len(password) > 256 {
@@ -458,8 +464,8 @@ func (s *Store) Login(ctx context.Context, slug, email, password string) (Sessio
 		if err := setTenant(ctx, tx, session.TenantID); err != nil {
 			return Session{}, "", err
 		}
-		err = tx.QueryRowContext(ctx, `SELECT id::text,email,display_name,role,salt,password_hash FROM v2_identity.users
-			WHERE tenant_id=$1 AND email=$2 AND active`, session.TenantID, email).
+		err = tx.QueryRowContext(ctx, `SELECT id::text,email,display_name,role,salt,password_hash FROM v2_identity.users u
+			WHERE tenant_id=$1 AND active AND `+currentLogin, session.TenantID, email).
 			Scan(&session.UserID, &session.Email, &session.DisplayName, &session.Role, &salt, &expected)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return Session{}, "", err
@@ -485,7 +491,8 @@ func (s *Store) Login(ctx context.Context, slug, email, password string) (Sessio
 	}
 	var current bool
 	if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM v2_identity.tenants t JOIN v2_identity.users u ON u.tenant_id=t.id
-	 WHERE t.id=$1 AND t.active AND u.id=$2 AND u.active AND u.role=$3 AND u.password_hash=$4)`, session.TenantID, session.UserID, session.Role, expected).Scan(&current); err != nil {
+	 WHERE t.id=$1 AND t.active AND u.id=$3 AND u.active AND u.role=$4 AND u.password_hash=$5 AND `+currentLogin+`)`,
+		session.TenantID, email, session.UserID, session.Role, expected).Scan(&current); err != nil {
 		return Session{}, "", err
 	}
 	if !current {

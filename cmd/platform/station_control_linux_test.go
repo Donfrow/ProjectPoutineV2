@@ -142,6 +142,91 @@ func TestStationControlHTTP(t *testing.T) {
 	}
 	a, b := create("Alex"), create("Bea")
 	agent := signIn("alex@example.invalid")
+	// SEC-1. The email credential remains valid. Renaming an alias must
+	// win against a sign-in that finished checking the old alias and is
+	// waiting to issue a session. Both requests use their real services.
+	{
+		edit := func(subject, prior, wanted, revision string) obj {
+			return obj{"Section": "login", "Revision": revision,
+				"Value": obj{"ID": subject, "Previous": prior, "LoginID": wanted}}
+		}
+		sign := func(login string) result {
+			return send(team, nil, "/api/login", obj{"tenant": tenant.Slug, "email": login, "password": secret})
+		}
+		setID := edit(a.ID, "", " BFewster ", "0")
+		want(send(team, agent, configure, setID), 403, nil)
+		want(send(team, admin, configure, edit(id(), "", "bfewster", "0")), 403, nil)
+		want(send(team, admin, configure, edit(a.ID, "", "mail@example.invalid", "0")), 400, nil)
+		want(send(team, admin, configure, setID), 200, nil)
+		want(send(team, admin, configure, setID), 409, nil)
+		var first, second identity.Session
+		want(sign("BFEWSTER"), 200, &first)
+		if first.UserID != a.ID {
+			t.Fatal("wrong initial alias owner")
+		}
+		tx, err := db.BeginTx(ctx, nil)
+		check(err)
+		defer tx.Rollback()
+		var pid int
+		check(tx.QueryRowContext(ctx, "SELECT pg_backend_pid() FROM pg_advisory_xact_lock(hashtextextended($1,963634))", tid).Scan(&pid))
+		waiting := func(n int) {
+			deadline := time.Now().Add(4 * time.Second)
+			for {
+				var count int
+				check(db.QueryRowContext(ctx, `SELECT count(*) FROM pg_locks held JOIN pg_locks pending
+ ON (held.locktype,held.database,held.classid,held.objid,held.objsubid)=
+    (pending.locktype,pending.database,pending.classid,pending.objid,pending.objsubid)
+ WHERE held.pid=$1 AND held.locktype='advisory' AND held.granted AND NOT pending.granted`, pid).Scan(&count))
+				if count == n {
+					return
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("expected blocked login or rename")
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+		}
+		change, blocked := make(chan result, 1), make(chan result, 1)
+		go func() { change <- send(team, admin, configure, edit(a.ID, "bfewster", "brfewster", "1")) }()
+		waiting(1)
+		go func() { blocked <- sign("bfewster") }()
+		waiting(2)
+		check(tx.Commit())
+		var updated struct {
+			Catalog struct {
+				Users []struct{ ID, LoginID, ProfileRevision string }
+			}
+		}
+		want(<-change, 200, &updated)
+		want(<-blocked, 401, nil)
+		found := false
+		for _, u := range updated.Catalog.Users {
+			if u.ID == a.ID {
+				found = u.LoginID == "brfewster" && u.ProfileRevision == "2"
+			}
+		}
+		if !found {
+			t.Fatal("missing updated login in staff catalogue")
+		}
+		want(sign("bfewster"), 401, nil)
+		want(sign("brfewster"), 200, &second)
+		if first.UserID != second.UserID || first.Email != second.Email || second.UserID != a.ID {
+			t.Fatal("account identity changed")
+		}
+		want(sign("alex@example.invalid"), 200, nil)
+		want(send(team, admin, configure, edit(b.ID, "", "bfewster", "0")), 409, nil)
+		want(send(team, admin, configure, edit(b.ID, "", "brfewster", "0")), 409, nil)
+		var secure bool
+		check(db.QueryRowContext(ctx, `SELECT
+ (SELECT count(*)=2 AND count(*) FILTER(WHERE is_current)=1 FROM v2_identity.login_aliases WHERE tenant_id=$1 AND user_id=$2)
+ AND (SELECT count(*)=2 FROM v2_tenantadmin.profile_history WHERE tenant_id=$1 AND staff_id=$2 AND field='login')
+ AND NOT has_table_privilege('v2_tenant_admin','v2_identity.login_aliases','INSERT,UPDATE,DELETE')
+ AND NOT has_function_privilege('v2_identity','v2_identity.set_staff_login(uuid,uuid,bytea,text,text,bigint)','EXECUTE')`, tid, a.ID).Scan(&secure))
+		if !secure {
+			t.Fatal("login audit, reservations or privileges")
+		}
+		t.Log("SEC-1 login ID assignment, concurrent rename, historical reservation and stable UUID passed")
+	}
 	telecom := "/api/console/telecom/" + tid
 	save := func(kind, name string, s map[string]string) telecomItem {
 		var item telecomItem

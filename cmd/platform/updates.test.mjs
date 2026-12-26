@@ -37,6 +37,19 @@ function workspace(role = "agent") {
 
 const ticket = { tenantId: "tenant", userId: "member", ticket: "T".repeat(43) };
 
+test("setup snapshots, edits and previews pin the displayed admin account", async () => {
+  const app = workspace("admin");
+  app.requestJSON = async (_, options) => options;
+  vm.runInNewContext(section("async function request(", "async function requestJSON("), app);
+  for (const [path, body] of [["/api/admin/setup"], ["/api/admin/setup", {}], ["/api/admin/setup/preview", {}]]) {
+    const sent = await app.request(path, body);
+    assert.deepEqual({ ...sent.headers }, { "X-Report-Tenant":"tenant", "X-Report-User":"member" });
+  }
+  app.session = null;
+  await assert.rejects(app.request("/api/admin/setup"), err => err.status === 401);
+  assert.equal((await app.request("/api/login", {})).headers, undefined);
+});
+
 test("Agent tickets and voice pins stay in bounded POST bodies, never the URL", async () => {
   const app = workspace();
   const voiceId = "00112233-4455-6677-8899-aabbccddeeff";

@@ -1,5 +1,28 @@
 # ProjectPoutine V2 implementation plan
 
+## O2 interaction search and tenant settings
+
+O2 v1, iteration 1. Reporting owns typed optional criteria on the signed
+`GET /api/reporting/records` reader. Groups combine with OR, each group's
+conditions combine with AND. Search uses typed bound arguments, UUID
+selectors and an outer tenant and civil date range that callers cannot
+override. Apply filters before paging and bind cursors to criteria.
+Agent and queue summaries link to the corresponding records. HRP-2/3/5,
+REP-2 and INV-3 apply.
+
+Identity owns an optional normalized staff login ID and its per-tenant
+reservations. Login accepts an email or the current ID. Historical
+search resolves both current and former IDs to one user UUID. The
+settings owner edits staff through the revisioned Tenant Admin setup API.
+Check the current ID again before issuing a session. INV-1/3 and SEC-1 apply.
+
+Tenant Admin owns the typed variable registry and system defaults in
+the existing versioned setup contract. The workflow owner identifies
+references under the tenant fence. Preview consumes typed defaults
+without changing a published graph. Reject stale, unauthorized, reserved
+and unsafe edits. Show the winning setting source and distinguish
+preview from enabled runtime use. See VAR-1/3, VKD-1/2/4/6 and A.2.
+
 ## O1 reporting, agent history and live supervision
 
 O1 v1, iteration 1. These read-only contracts use the signed tenant

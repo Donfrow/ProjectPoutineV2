@@ -216,6 +216,13 @@ func (s *Store) Revision(ctx context.Context, tenant, id string, number int64) (
 }
 
 func appendRevision(ctx context.Context, tx *sql.Tx, tenant, actor string, summary Summary, number int64, data []byte, hash string) (Detail, error) {
+	var graph workflow.Graph
+	if err := json.Unmarshal(data, &graph); err != nil {
+		return Detail{}, err
+	}
+	if err := validateDeclarations(ctx, tx, tenant, graph); err != nil {
+		return Detail{}, err
+	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO v2_workflow.revisions
 		(tenant_id,workflow_id,number,digest,snapshot,author_id) VALUES ($1,$2,$3,$4,$5,$6)`,
 		tenant, summary.ID, number, hash, data, actor); err != nil {

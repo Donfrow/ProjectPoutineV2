@@ -316,3 +316,26 @@ BEGIN
     PERFORM set_config('app.current_tenant',coalesce(prev,''),true);
 END;
 $$;
+
+-- O2 staff login aliases. An old ID stays reserved for the same tenant
+-- and UUID after a rename or retirement. It never grants a session.
+CREATE TABLE IF NOT EXISTS v2_identity.login_aliases (
+    tenant_id uuid NOT NULL,
+    user_id uuid NOT NULL,
+    login_id text COLLATE "C" NOT NULL CHECK (login_id ~ '^[a-z][a-z0-9._-]{2,63}$'),
+    is_current boolean NOT NULL,
+    PRIMARY KEY (tenant_id,login_id),
+    FOREIGN KEY (tenant_id,user_id) REFERENCES v2_identity.users(tenant_id,id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS one_current_login ON v2_identity.login_aliases(tenant_id,user_id) WHERE is_current;
+CREATE INDEX IF NOT EXISTS staff_login_history ON v2_identity.login_aliases(tenant_id,user_id,login_id);
+ALTER TABLE v2_identity.login_aliases ENABLE ROW LEVEL SECURITY;
+ALTER TABLE v2_identity.login_aliases FORCE ROW LEVEL SECURITY;
+REVOKE ALL ON v2_identity.login_aliases FROM PUBLIC,v2_identity;
+GRANT SELECT ON v2_identity.login_aliases TO v2_identity;
+DROP POLICY IF EXISTS alias_scope ON v2_identity.login_aliases;
+CREATE POLICY alias_scope ON v2_identity.login_aliases FOR SELECT TO v2_schema_owner
+    USING (tenant_id = nullif(current_setting('app.current_tenant',true),'')::uuid);
+DROP POLICY IF EXISTS alias_login ON v2_identity.login_aliases;
+CREATE POLICY alias_login ON v2_identity.login_aliases FOR SELECT TO v2_identity
+    USING (is_current AND tenant_id = nullif(current_setting('app.current_tenant',true),'')::uuid);

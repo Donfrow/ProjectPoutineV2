@@ -14,6 +14,8 @@ func TestSetupBoundaries(t *testing.T) {
 		{"admin", "/assets/admin/routing.js", 200},
 		{"admin", "/assets/admin/people.js", 200},
 		{"admin", "/assets/admin/dialing.js", 200},
+		{"admin", "/assets/admin/settings.js", 200},
+		{"agent", "/assets/admin/settings.js", 403},
 		{"agent", "/assets/admin/dialing.js", 403},
 		{"admin", "/assets/admin/directory.js", 200},
 		{"portal", "/assets/admin/directory.css", 200},
@@ -37,6 +39,23 @@ func TestSetupBoundaries(t *testing.T) {
 		portal{}.ServeHTTP(w, r)
 		if w.Code != tc.want {
 			t.Errorf("%s %s got %d", host, tc.path, w.Code)
+		}
+	}
+}
+
+func TestSetupChangedAdmin(t *testing.T) {
+	for _, tc := range []struct{ path, body string }{
+		{"/api/admin/setup", ""},
+		{"/api/admin/setup", "{}"},
+		{"/api/admin/setup/preview", "{}"},
+	} {
+		f := fakeTenantService{t: t, tenant: "acme", role: "admin"}
+		req := portalRequest("acme.portal.localhost:28445", tc.path, tc.body)
+		req.Header.Set("X-Report-Tenant", testTenant)
+		req.Header.Set("X-Report-User", "another-user")
+		f.execute(req, 401)
+		if len(f.calls) != 1 || f.calls[0] != "/api/session" {
+			t.Fatal("forwarded stale admin credentials", f.calls)
 		}
 	}
 }

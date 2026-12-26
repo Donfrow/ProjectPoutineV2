@@ -179,6 +179,8 @@ These are protocol, storage-model or abuse-safety dimensions where an editable c
 | Reported variable text value | 200 characters (JSON/list system values 2 KiB) | Storage guard |
 | Custom Information event backlog | 10,000 unpublished events per tenant | Back-pressure |
 | Expression | 2,000 characters, 400 nodes, depth 40, JSON 64 KiB depth 20, 20,000 steps | Termination and cost |
+| Digital formula samples and results (EXP-3/4, VKD-5) | 128 KiB trial, 128 scalar inputs, 128 formula references per graph, 4,096 bytes per text input, assignment or expanded template, signed 64-bit whole numbers | Count a read once per field and step, count its output separately. Keep graph inputs and run fingerprints scalar. |
+| Formula intermediates | 64 KiB text, 10,000 items, 4,096-bit numerator and denominator, 120 characters of decimal input with exponent magnitude up to 1,024 | Bound allocation before expansion. Decimal division rounds to 20 places. |
 | Web Request | body 10 MiB; answer 1 MiB (hard cap 10 MiB); a body variable 64 KiB; time 1–60 s; redirects ≤ 5; retries ≤ 2; ≤ 20 status exits; sockets ≤ 100 messages, ≤ 5 subprotocols; pool 32 overall / 8 per tenant | Egress safety |
 | Test values saved with a step | ≤ 300 entries (keys 200 characters, values 16 KiB) | Document size |
 | Dial plan | ≤ 100 patterns, pattern ≤ 32 characters; dialled digits ≤ 32 | Dial-string shape |

@@ -6,18 +6,23 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/x509"
 	"database/sql"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"testing"
 	"time"
 
+	"projectpoutinev2/internal/identity"
 	rec "projectpoutinev2/internal/recordingevidence"
 	"projectpoutinev2/internal/routing"
 	"projectpoutinev2/internal/voice"
+	vm "projectpoutinev2/internal/voicemailreturn"
 	"projectpoutinev2/internal/voicewire"
 	"projectpoutinev2/internal/workflow"
 	"projectpoutinev2/internal/workflowauthor"
@@ -288,14 +293,31 @@ func TestTelephonyIngress(t *testing.T) {
 			if _, err := app.voice.VoicemailAudio(ctx, tenant, agent, "agent", item.ID); err == nil {
 				t.Fatal("unaccepted playback")
 			}
-			if _, err := app.router.Transition(ctx, tenant, agent, item.ID, "accept", item.Revision); err != nil {
-				t.Fatal(err)
+			active, err := app.router.Transition(ctx, tenant, agent, item.ID, "accept", item.Revision)
+			if err != nil || active.Work == nil {
+				t.Fatal("voicemail acceptance", err)
 			}
 			wav, err := app.voice.VoicemailAudio(ctx, tenant, agent, "agent", item.ID)
 			if err != nil || !bytes.HasPrefix(wav, []byte("RIFF")) {
 				t.Fatal("accepted voicemail playback", err)
 			}
 			clear(wav)
+			verifyVoicemailHandling(t, &app, owner, tenant, agent, active.Work, func() {
+				// VOX-5. Only the private switch peer can claim this exact
+				// recorded caller. A negative outcome cannot be redialed.
+				req := vm.Exchange{Binding: binding, Observation: claim.Observation}
+				var permit vm.Permit
+				if post(browser, vm.Path, req, &permit) != 403 || post(switchClient, vm.Path, req, &permit) != 200 ||
+					!permit.ValidDial(time.Now()) || permit.Recipient != park.CallID() {
+					t.Fatal("incorrect return permit")
+				}
+				result := req
+				result.Attempt, result.RecipientLeg, result.Result = permit.Attempt, permit.RecipientLeg, "no_answer"
+				if post(switchClient, vm.Path, result, &permit) != 200 || permit.State != "no_answer" ||
+					post(switchClient, vm.Path, req, &permit) != 204 {
+					t.Fatal("voicemail no-answer settlement or duplicate")
+				}
+			})
 		}
 		t.Log("verified", route)
 	}
@@ -317,4 +339,107 @@ func TestTelephonyIngress(t *testing.T) {
 		}
 		time.Sleep(40 * time.Millisecond)
 	}
+}
+
+// Exercise the signed-in Agent, Admin and Quality routes against the same
+// artifact the switch just finalized. No remote station or recipient exists.
+func verifyVoicemailHandling(t *testing.T, app *application, db *sql.DB, tenant, agent string, work *routing.Interaction, noAnswer func()) {
+	t.Helper()
+	ctx := t.Context()
+	auth := identity.New(telephonyDB(t, "v2_identity"))
+	portal := (&application{identity: auth, voice: app.voice, router: app.router, host: "localhost", origin: "https://localhost"}).routes()
+	signIn := func(role, id string) *http.Cookie {
+		t.Helper()
+		if id == "" {
+			id = stationServiceFixtureUUID(t)
+			if _, err := db.Exec(`INSERT INTO v2_identity.users(tenant_id,id,email,display_name,role,salt,password_hash)
+			VALUES($1,$2,$3,'Review',$4,'x','x')`, tenant, id, id+"@example.invalid", role); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var key [32]byte
+		rand.Read(key[:])
+		token := tenant + "." + base64.RawURLEncoding.EncodeToString(key[:])
+		fp := sha256.Sum256([]byte(token))
+		if _, err := db.Exec(`INSERT INTO v2_identity.sessions(tenant_id,user_id,token_hash,expires_at)
+			VALUES($1,$2,$3,now()+interval '1 minute')`, tenant, id, fp[:]); err != nil {
+			t.Fatal(err)
+		}
+		return &http.Cookie{Name: sessionCookie, Value: token}
+	}
+	agentSession, admin, reviewer := signIn("agent", agent), signIn("admin", ""), signIn("quality", "")
+	quality, err := auth.Session(ctx, reviewer.Value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := func(cookie *http.Cookie, path string, payload any, want int) []byte {
+		t.Helper()
+		method := "GET"
+		var buf bytes.Buffer
+		if payload != nil {
+			method = "POST"
+			if err := json.NewEncoder(&buf).Encode(payload); err != nil {
+				t.Fatal(err)
+			}
+		}
+		req := httptest.NewRequest(method, "https://localhost"+path, &buf)
+		req.Header.Set("Origin", "https://localhost")
+		req.Header.Set("Content-Type", "application/json")
+		req.AddCookie(cookie)
+		reply := httptest.NewRecorder()
+		portal.ServeHTTP(reply, req)
+		if reply.Code != want {
+			t.Fatalf("%s %s status %d, want %d", method, path, reply.Code, want)
+		}
+		return reply.Body.Bytes()
+	}
+	ret := "/api/agent/voicemail/" + work.ID + "/return"
+	purge := "/api/admin/voicemail/" + work.ID + "/purge"
+	audio := "/api/quality/voicemail/" + work.ID + "/audio"
+	call(admin, purge, struct{}{}, 409)
+	call(reviewer, audio, nil, 404)
+	var challenge [16]byte
+	rand.Read(challenge[:])
+	request := map[string]any{"revision": work.Revision, "stationCode": hex.EncodeToString(challenge[:]), "destination": "5550100"}
+	call(agentSession, ret, request, 400)
+	delete(request, "destination")
+	for range 2 {
+		if !bytes.Contains(call(agentSession, ret, request, 200), []byte(`"requested"`)) {
+			t.Fatal("missing return intent")
+		}
+	}
+	request["revision"] = work.Revision - 1
+	call(agentSession, ret, request, 404)
+	noAnswer()
+	if !bytes.Contains(call(agentSession, ret, nil, 200), []byte(`"no_answer"`)) {
+		t.Fatal("missing return outcome")
+	}
+	wrap, err := app.router.Transition(ctx, tenant, agent, work.ID, "wrap", work.Revision)
+	if err != nil || wrap.Work == nil {
+		t.Fatal("wrap voicemail", err)
+	}
+	if _, err := app.router.Transition(ctx, tenant, agent, work.ID, "complete", wrap.Work.Revision); err != nil {
+		t.Fatal(err)
+	}
+	call(agentSession, "/api/agent/voicemail/"+work.ID+"/audio", nil, 404)
+	if err := app.voice.PurgeVoicemail(ctx, tenant, agent, work.ID); err != routing.ErrNotFound {
+		t.Fatal("non-admin purge", err)
+	}
+	call(reviewer, audio, nil, 404)
+	grant := func(allow bool) {
+		call(admin, "/api/admin/voicemail/quality-queues", map[string]any{"queueId": work.QueueID, "reviewerId": quality.UserID, "allow": allow}, 204)
+	}
+	grant(true)
+	if !bytes.Contains(call(reviewer, "/api/quality/voicemails", nil, 200), []byte(work.ID)) ||
+		!bytes.HasPrefix(call(reviewer, audio, nil, 200), []byte("RIFF")) {
+		t.Fatal("missing authorized review or audio")
+	}
+	grant(false)
+	call(reviewer, audio, nil, 404)
+	grant(true)
+	for range 2 {
+		call(admin, purge, struct{}{}, 204)
+	}
+	call(reviewer, audio, nil, 404)
+	t.Log("verified recipient-only return, no-answer, wrap, completion, quality grant, revocation and purge")
 }

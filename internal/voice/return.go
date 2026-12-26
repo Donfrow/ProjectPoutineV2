@@ -23,6 +23,7 @@ func (s *Store) ReturnVoicemail(ctx context.Context, tenant, agent, id string, r
  WHERE a.tenant_id=$1 AND i.assigned_agent_id=$2 AND i.id=$3 AND i.revision=$4 AND i.state='active' AND i.work_kind='voicemail'
  AND a.queue_id=i.queue_id AND a.sealed IS NOT NULL AND a.expires_at>clock_timestamp()+interval '10 seconds'
  AND v2_identity.lock_agent_session($1,$2,$5)
+ FOR SHARE OF i,a,b,o
  ON CONFLICT DO NOTHING`, tenant, agent, id, revision, fingerprint, digest)
 			if err != nil {
 				return "", err
@@ -33,7 +34,9 @@ func (s *Store) ReturnVoicemail(ctx context.Context, tenant, agent, id string, r
  FROM v2_voice.voicemail_returns r JOIN v2_voice.voicemail_assets a ON a.tenant_id=r.tenant_id AND a.id=r.asset
  JOIN v2_routing.interactions i ON i.tenant_id=a.tenant_id AND i.id=a.interaction_id
  WHERE r.tenant_id=$1 AND i.assigned_agent_id=$2 AND i.id=$3 AND r.agent=$2 AND r.fingerprint=$4 AND i.state='active'
- AND i.revision=r.revision AND a.sealed IS NOT NULL AND a.expires_at>clock_timestamp() AND ($5='' OR r.station_digest=$5)`, tenant, agent, id, fingerprint, digest).Scan(&state)
+ AND i.revision=r.revision AND a.sealed IS NOT NULL AND a.expires_at>clock_timestamp()
+ AND (($5='' AND $6::bigint=0) OR (r.station_digest=$5 AND r.revision=$6))
+ AND v2_identity.lock_agent_session(r.tenant_id,r.agent,r.fingerprint)`, tenant, agent, id, fingerprint, digest, revision).Scan(&state)
 		if err == sql.ErrNoRows {
 			return "", routing.ErrNotFound
 		}
@@ -72,12 +75,23 @@ func (s *Store) ReturnExchange(ctx context.Context, e vm.Exchange) (vm.Permit, e
  AND (($4='' AND r.state='requested') OR (r.attempt::text=$4 AND r.recipient_leg::text=$5))
  AND ($6 IN ('unknown','drained','no_answer') OR (r.deadline>clock_timestamp() AND a.sealed IS NOT NULL AND a.expires_at>clock_timestamp()
  AND i.state='active' AND i.assigned_agent_id=r.agent AND i.revision=r.revision AND v2_identity.lock_agent_session(r.tenant_id,r.agent,r.fingerprint)))
- ORDER BY r.requested_at LIMIT 1 FOR UPDATE OF r`, b.tenant, b.id, e.Observation, e.Attempt, e.RecipientLeg, e.Result).Scan(&p.Attempt, &p.Recipient, &p.RecipientLeg, &p.Station, &p.State, &p.Deadline)
+ ORDER BY r.requested_at,r.attempt LIMIT 1 FOR UPDATE OF r FOR SHARE OF i,a,b,o`, b.tenant, b.id, e.Observation, e.Attempt, e.RecipientLeg, e.Result).Scan(&p.Attempt, &p.Recipient, &p.RecipientLeg, &p.Station, &p.State, &p.Deadline)
 		if err == sql.ErrNoRows {
 			return vm.Permit{}, nil
 		}
 		if err != nil {
 			return vm.Permit{}, err
+		}
+		// VOX-5. A lock wait can outlive the permit, session or archive.
+		// Only terminal evidence may settle an attempt after authority expires.
+		if e.Result != "unknown" && e.Result != "drained" && e.Result != "no_answer" {
+			var current bool
+			if err := tx.QueryRowContext(ctx, `SELECT r.deadline>clock_timestamp() AND a.expires_at>clock_timestamp()
+ AND v2_identity.lock_agent_session(r.tenant_id,r.agent,r.fingerprint)
+ FROM v2_voice.voicemail_returns r JOIN v2_voice.voicemail_assets a ON (a.tenant_id,a.id)=(r.tenant_id,r.asset)
+ WHERE r.tenant_id=$1 AND r.attempt=$2`, b.tenant, p.Attempt).Scan(&current); err != nil || !current {
+				return vm.Permit{}, err
+			}
 		}
 		seconds := 0
 		switch {
@@ -96,7 +110,7 @@ func (s *Store) ReturnExchange(ctx context.Context, e vm.Exchange) (vm.Permit, e
 			p.State = "connected"
 		case e.Result == "no_answer" && p.State == "dialing":
 			p.State = "no_answer"
-		case e.Result == "unknown" && (p.State == "dialing" || p.State == "waiting" || p.State == "joining"):
+		case e.Result == "unknown" && (e.Station == "" || e.Station == p.Station) && (p.State == "dialing" || p.State == "waiting" || p.State == "joining"):
 			p.State = "unknown"
 		case e.Result == "drained" && p.State == "unknown" && e.Station == p.Station:
 			p.State = "drained"

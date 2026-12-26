@@ -75,6 +75,12 @@ func TestReturnPostgres(t *testing.T) {
 			t.Fatalf("request: %s %v", state, err)
 		}
 	}
+	if _, err := s.ReturnVoicemail(ctx, tenant, agent, id, 2, fp, digest); err != routing.ErrNotFound {
+		t.Fatalf("return replay ignored a stale acceptance: %v", err)
+	}
+	if _, err := s.ReturnVoicemail(ctx, tenant, agent, id, 3, fp, strings.Repeat("c", 64)); err != routing.ErrNotFound {
+		t.Fatalf("return replay changed its station: %v", err)
+	}
 	claim := vm.Exchange{Binding: f.b.id, Observation: f.observation}
 	p, err := s.ReturnExchange(ctx, claim)
 	if err != nil || !p.ValidDial(time.Now()) || p.Recipient != f.call {
@@ -105,6 +111,11 @@ func TestReturnPostgres(t *testing.T) {
 	if _, err := s.ReturnExchange(ctx, e); err != routing.ErrConflict {
 		t.Fatalf("wrong leg: %v", err)
 	}
+	e.Result = "unknown"
+	if _, err := s.ReturnExchange(ctx, e); err != routing.ErrConflict {
+		t.Fatalf("wrong station fenced the real attempt: %v", err)
+	}
+	e.Result = "connected"
 	e.Station = leg
 	if q, err := s.ReturnExchange(ctx, e); err != nil || q.State != "connected" {
 		t.Fatalf("pickup: %v %v", q, err)
@@ -114,5 +125,17 @@ func TestReturnPostgres(t *testing.T) {
 	}
 	if duplicate, err := s.ReturnExchange(ctx, claim); err != nil || duplicate.Attempt != "" {
 		t.Fatalf("redial: %v %v", duplicate, err)
+	}
+	if _, err := db.Exec("DELETE FROM v2_identity.sessions WHERE tenant_id=$1", tenant); err != nil {
+		t.Fatal(err)
+	}
+	for _, code := range []string{"", digest} {
+		var revision int64
+		if code != "" {
+			revision = 3
+		}
+		if _, err := s.ReturnVoicemail(ctx, tenant, agent, id, revision, fp, code); err != routing.ErrNotFound {
+			t.Fatalf("revoked session read a return attempt: %v", err)
+		}
 	}
 }

@@ -172,6 +172,9 @@ func (s *Store) VoicemailReviews(ctx context.Context, tenant, actor string) ([]V
 
 func (s *Store) PurgeVoicemail(ctx context.Context, tenant, actor, interaction string) error {
 	_, err := routing.InTenant(ctx, s.db, tenant, func(tx *sql.Tx) (struct{}, error) {
+		if err := requirePlaybackAdmin(ctx, tx, tenant, actor); err != nil {
+			return struct{}{}, err
+		}
 		result, err := tx.ExecContext(ctx, `UPDATE v2_voice.voicemail_assets a SET sealed=NULL,purged_at=clock_timestamp()
 			FROM v2_routing.interactions i WHERE a.tenant_id=$1 AND a.interaction_id=$2 AND a.purged_at IS NULL
 			  AND i.tenant_id=a.tenant_id AND i.id=a.interaction_id AND i.state='completed'`, tenant, interaction)

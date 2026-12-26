@@ -62,7 +62,7 @@ func permissions(cfg Config, actor, owner string) []string {
 		return []string{}
 	}
 	if actor == owner {
-		return []string{"people", "skills", "routing", "groups", "accounts"}
+		return []string{"people", "skills", "routing", "groups", "accounts", "dialing"}
 	}
 	result := []string{}
 	for _, capability := range delegated {

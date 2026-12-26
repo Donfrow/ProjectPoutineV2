@@ -9,6 +9,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Only run inside a disposable Postgres container with an empty fixture DB.
@@ -108,5 +109,56 @@ CREATE TABLE v2_workflow.workflows(tenant_id uuid,id text,name text,channel text
 	first, second := <-status, <-status
 	if !(first == 200 && second == 409 || first == 409 && second == 200) {
 		t.Fatalf("concurrent writes: %d %d", first, second)
+	}
+	// DPL-2. Even a fully delegated setup administrator has no global
+	// assignment rights. Deleting a group races a stale dial plan save.
+	exec("INSERT INTO v2_identity.users VALUES ($1,'c','Agent','agent@example.test','agent',true)", tenant)
+	const policy = `{"Plans":[{"Name":"Local","Patterns":["2XXX"],"Groups":["All"]}],"Memberships":[{"Name":"All","Members":["c"]}]}`
+	post("a", "14", "groups", all, 200, "15", "13")
+	post("b", "15", "dialing", policy, 403, "", "")
+	post("a", "15", "dialing", policy, 200, "16", "13")
+	go func() { status <- request("a", "16", "dialing", policy).Code }()
+	go func() { status <- request("a", "16", "groups", empty).Code }()
+	first, second = <-status, <-status
+	if !(first == 200 && second == 409 || first == 409 && second == 200) {
+		t.Fatalf("concurrent grant edits: %d %d", first, second)
+	}
+	post("a", "17", "groups", empty, 200, "18", "13")
+	post("a", "18", "groups", all, 200, "19", "13")
+	if err := db.QueryRow(`SELECT revision=13 AND config#>'{Dialing,Plans,0,Groups}'='[]'::jsonb
+ AND config#>'{Dialing,Memberships}'='[]'::jsonb FROM v2_tenantadmin.setup`).Scan(&ok); err != nil || !ok {
+		t.Fatalf("dial grants survived group removal: %v", err)
+	}
+
+	// A valid cookie at receipt might be revoked while waiting on an edit.
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err = tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended($1,963634))", tenant); err != nil {
+		t.Fatal(err)
+	}
+	go func() { status <- request("a", "19", "dialing", policy).Code }()
+	deadline := time.Now().Add(4 * time.Second)
+	for {
+		if err = db.QueryRow(`SELECT EXISTS (SELECT FROM pg_locks WHERE locktype='advisory' AND NOT granted
+ AND database=(SELECT oid FROM pg_database WHERE datname=current_database()))`).Scan(&ok); err != nil {
+			t.Fatal(err)
+		}
+		if ok {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("policy writer did not wait for the tenant lock")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	exec("DELETE FROM v2_identity.sessions WHERE user_id='a'")
+	if err = tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if code := <-status; code != 401 {
+		t.Fatalf("revoked owner wrote policy: %d", code)
 	}
 }

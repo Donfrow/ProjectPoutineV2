@@ -1,10 +1,13 @@
 package main
 
+import "projectpoutinev2/internal/dialplan"
+
 type Config struct {
 	// nil denotes legacy setup. An empty object explicitly grants nothing.
 	Accounts map[string][]string
 	People   People
 	Routing  Routing
+	Dialing  dialplan.Policy
 }
 type Catalog struct {
 	Users     []User

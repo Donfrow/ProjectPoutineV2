@@ -91,7 +91,7 @@ func TestPeopleOwnershipAndSectionBoundaries(t *testing.T) {
 	if grants := permissions(Config{Accounts: Config{}.accountGrants(directoryFixture(), "owner")}, "editor", "owner"); len(grants) != 3 || slices.Contains(grants, "groups") {
 		t.Fatal(grants)
 	}
-	if grants := permissions(cfg, "owner", "owner"); len(grants) != 5 || !slices.Contains(grants, "groups") || !slices.Contains(grants, "accounts") {
+	if grants := permissions(cfg, "owner", "owner"); !slices.Equal(grants, []string{"people", "skills", "routing", "groups", "accounts", "dialing"}) {
 		t.Fatal(grants)
 	}
 	if grants := permissions(cfg, "editor", "owner"); !slices.Equal(grants, []string{"skills", "routing"}) {

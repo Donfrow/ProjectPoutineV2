@@ -16,4 +16,5 @@ if(!$existing){
  if($LASTEXITCODE){throw 'Could not create setup secret'}
 }
 Invoke-SetupSQL (Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'tenant-admin.sql'))
+Invoke-SetupSQL (Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'tenant-dial-cleanup.sql'))
 Invoke-SetupSQL (Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'tenant-profile.sql'))

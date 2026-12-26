@@ -22,7 +22,8 @@ WITH recent AS (
  ON staff.tenant_id=h.tenant_id AND staff.id=h.staff_id
  WHERE h.tenant_id=$1 ORDER BY h.at DESC LIMIT 100)
 )
-SELECT a.at,coalesce(u.display_name,a.actor::text),a.section,a.version FROM recent a
+SELECT a.at,CASE WHEN a.section='workspace' AND a.actor::text='00000000-0000-0000-0000-000000000000'
+ THEN 'Workspace cleanup' ELSE coalesce(u.display_name,a.actor::text) END,a.section,a.version FROM recent a
 LEFT JOIN v2_identity.users u ON u.tenant_id=$1 AND u.id=a.actor ORDER BY a.at DESC LIMIT 100`
 
 // Never infer ownership by sorting UUIDs.

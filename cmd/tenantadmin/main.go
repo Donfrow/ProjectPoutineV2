@@ -4,6 +4,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -121,6 +122,22 @@ func (s service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := snapshot{Actor: actor.UserID, Audit: []entry{}}
+	// A sign-out or expiry may have won while this edit waited on the
+	// tenant lock. Recheck the actor's own session inside the write fence.
+	if post && !simulate {
+		fingerprint := sha256.Sum256([]byte(cookies[0].Value))
+		var current bool
+		if err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT FROM v2_identity.sessions
+ WHERE tenant_id=$1 AND user_id=$2 AND token_hash=$3 AND expires_at>clock_timestamp())`,
+			tenant, actor.UserID, fingerprint[:]).Scan(&current); err != nil {
+			unavailable(err)
+			return
+		}
+		if !current {
+			fail(401, "Sign in again.")
+			return
+		}
+	}
 	var b []byte
 	if err = tx.QueryRowContext(ctx, catalogSQL, tenant).Scan(&b); err != nil {
 		unavailable(err)
@@ -154,6 +171,7 @@ func (s service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out.Owner = activeOwner(admins, out.Owner)
+	out.Config.pruneDialing(out.Catalog)
 	legacy := out.Config.Accounts == nil
 	out.Config.Accounts = out.Config.accountGrants(out.Catalog, out.Owner)
 	out.CanRename = out.Actor == out.Owner
@@ -194,6 +212,10 @@ func (s service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err = applyChange(out.Catalog, &out.Config, out.Owner, in); err != nil {
+			if errors.Is(err, errAssignedPlan) {
+				fail(409, err.Error())
+				return
+			}
 			fail(400, err.Error())
 			return
 		}
@@ -209,14 +231,14 @@ func (s service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			unavailable(err)
 			return
 		}
-		if accessChange && activation > 0 {
+		if (accessChange || in.Section == "dialing") && activation > 0 {
 			// Keep every other field (including unknown routing fields) intact
 			// while the active generation still references this row.
 			err = tx.QueryRowContext(ctx, `UPDATE v2_tenantadmin.setup SET owner_id=$2,
  config=(CASE WHEN $5 THEN jsonb_set(config,'{People}',
    coalesce(nullif(config->'People','null'::jsonb),'{}'::jsonb)
    || jsonb_build_object('Groups',$3::jsonb#>'{People,Groups}'))
-   ELSE config END) || jsonb_build_object('Accounts',$3::jsonb->'Accounts','EditRevision',$4::bigint)
+   ELSE config END) || jsonb_build_object('Accounts',$3::jsonb->'Accounts','Dialing',$3::jsonb->'Dialing','EditRevision',$4::bigint)
  WHERE tenant_id=$1 RETURNING revision`, tenant, out.Owner, b, rev, in.Section == "groups").Scan(&activation)
 		} else {
 			activation = rev
@@ -263,6 +285,9 @@ func (s service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func applyChange(c Catalog, cfg *Config, owner string, in change) error {
 	invalid := errors.New("Unrecognized settings.")
+	if in.Section == "dialing" {
+		return cfg.changeDialing(c, in.Value)
+	}
 	if in.Section == "accounts" {
 		var v accountChange
 		if !wirejson.Decode(in.Value, &v) || v.Permissions == nil || !editablePermissions(v.Permissions) {
@@ -293,6 +318,7 @@ func applyChange(c Catalog, cfg *Config, owner string, in change) error {
 		}
 		cfg.Accounts = cfg.accountGrants(c, owner)
 		cfg.People.Groups = v.Groups
+		cfg.pruneDialing(c)
 		return nil
 	}
 	if in.Section == "routing" {

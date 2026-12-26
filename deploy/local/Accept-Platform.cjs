@@ -36,10 +36,11 @@ const {randomBytes, createHmac} = require("node:crypto");
 const fs = require("node:fs");
 const journal = resolve(__dirname,"../../bin/acceptance-tenant.json");
 const deployState=process.argv[2]==="--deploy-state";
+const workspaces=process.argv[2]==="--workspaces";
 const callbackC1=process.argv[2]==="--callback-c1";
 const voiceControls=process.argv[2]==="--voice-controls"||callbackC1;
 const callbacks=process.argv[2]==="--callbacks"||voiceControls;
-if(process.argv.length!==(deployState||callbacks?3:2))throw Error("Unexpected acceptance arguments");
+if(process.argv.length!==(deployState||callbacks||workspaces?3:2))throw Error("Unexpected acceptance arguments");
 const slug = "qa-"+randomBytes(10).toString("hex");
 const password = randomBytes(32).toString("base64url");
 const emails = Object.fromEntries(["admin","agent","supervisor","quality","reporting"].map(r=>[r,r+"@"+slug+".invalid"]));
@@ -55,12 +56,13 @@ for(const signal of ["SIGINT","SIGTERM"]) process.on(signal,()=>{interrupted=tru
 function record(state){
   fs.writeFileSync(journal,JSON.stringify({slug,id:tenantID||null,state,revision})+"\n",{mode:0o600});
 }
-async function request(role,path,value,status=200,extra={}){
+async function request(role,path,value,status=200,extra={},workspace=""){
   if(interrupted&&!draining) throw new Error("Interrupted");
   const sys=role==="operator"||role==="anonymousSystem";
-  const port=sys?systemPort:tenantPort;
-  const hostname=sys?"127.0.0.1":"localhost";
-  const host=sys?"127.0.0.1:28444":"localhost:28443";
+  if(workspace)requireOK(workspaces&&!sys&&["admin","reporting","agent","supervisor"].includes(workspace));
+  const port=workspace?28445:sys?systemPort:tenantPort;
+  const hostname=workspace?slug+"."+workspace+".localhost":sys?"127.0.0.1":"localhost";
+  const host=workspace?hostname+":28445":sys?"127.0.0.1:28444":"localhost:28443";
   const post=value!==undefined, raw=post?JSON.stringify(value):"";
   const headers={Host:host,...extra};
   if(post)Object.assign(headers,{Origin:"https://"+host,"Content-Type":"application/json","Content-Length":Buffer.byteLength(raw)});
@@ -68,7 +70,7 @@ async function request(role,path,value,status=200,extra={}){
   if(cookies[role])headers.Cookie=cookies[role];
   return new Promise((done,fail)=>{
     const req=https.request({hostname:"127.0.0.1",port,headers,method:post?(path==="/api/admin/callback-policy"?"PUT":"POST"):"GET",path,
-      agent:false,ca,rejectUnauthorized:true,servername:sys?"":hostname,
+      agent:false,ca:workspace?fs.readFileSync(resolve(__dirname,"../../bin/projectpoutine-v2/portal/tls.crt")):ca,rejectUnauthorized:true,servername:sys?"":hostname,
       checkServerIdentity:(_,cert)=>tls.checkServerIdentity(hostname,cert)},res=>{
       let text="";
       res.setEncoding("utf8").on("error",fail).on("data",chunk=>{
@@ -403,6 +405,76 @@ async function report(){
   await request("reporting",endpoint+"/"+id,undefined,404);
   pass("3.44 two completed interactions, queue visits, accepted legs and single-use CSV");
 }
+// O2. Only the newly provisioned local synthetic tenant passes this path.
+// Sign in through the installed workspaces. Complete a real intake, then
+// rename the agent and resolve both names against the same finished work.
+async function verifyWorkspaces(queueId){
+  const setup="/api/admin/setup";
+  const via=async(role,path,body,status=200)=>api(role,path,body,status,{
+    "X-Report-Tenant":tenantID,"X-Report-User":users[role]
+  },role);
+  phase="workspace sign-in";
+  for(const role of ["admin","agent","supervisor","reporting"]){
+    const signed=await request("guest","/api/login",{tenant:slug,email:emails[role],password},200,{},role);
+    requireOK(signed.body.userId===users[role]);
+    cookies[role]=signed.headers["set-cookie"][0].split(";")[0];
+  }
+  phase="workspace configuration";
+  let snapshot=await via("admin",setup);
+  requireOK(snapshot.CanRename && snapshot.SettingCatalog.length===14 && snapshot.VariableKinds.length===18);
+  const update=async(Section,Value,Revision=snapshot.Revision)=>{
+    snapshot=await via("admin",setup,{Section,Revision,Value});
+  };
+  const agent=()=>snapshot.Catalog.Users.find(u=>u.ID===users.agent);
+  const rename=LoginID=>update("login",{ID:users.agent,Previous:agent().LoginID||"",LoginID},agent().ProfileRevision);
+  await rename("winter.agent");
+  await update("variables",{Action:"create",Variable:{Kind:"int",Name:"attempts",Default:0}});
+  requireOK(snapshot.Config.Variables[0].Default===0);
+  await update("defaults",{Key:"time_zone",Value:"America/Toronto"});
+  const effective=await via("admin",setup,{Section:"settingPreview",Revision:snapshot.Revision,Value:{Key:"time_zone"}});
+  requireOK(effective.Source==="Tenant" && effective.Value==="America/Toronto");
+  await update("defaults",{Key:"time_zone",Reset:true});
+  await update("variables",{Action:"delete",ID:snapshot.Config.Variables[0].ID});
+  pass("O2 installed setup, typed zero, business zone, reset and removal");
+  phase="workspace intake";
+  const start=new Date(Date.now()-3600000);
+  await via("agent","/api/agent/availability",{available:true});
+  mayHaveWork=true;
+  const item=await via("admin","/api/admin/interactions",{queueId,externalId:"workspace",subject:"Workspace check"},[201,202]);
+  requireOK(valid(item.id)&&valid(item.eventId));
+  const work=await next();
+  requireOK(work.id===item.id);
+  const offered=await via("supervisor","/api/supervisor/work?queueId="+queueId);
+  requireOK(offered.rows.length===1&&offered.rows[0].state==="offered");
+  await finish(work);
+  await via("agent","/api/agent/availability",{available:false});
+  mayHaveWork=false;
+  phase="workspace rename";
+  await rename("winter.renamed");
+  const auth=email=>({tenant:slug,email,password});
+  await request("guest","/api/login",auth("winter.agent"),401,{},"agent");
+  requireOK((await api("guest","/api/login",auth("winter.renamed"),200,{},"agent")).userId===users.agent);
+  const dates="from="+start.toISOString().slice(0,10)+"&to="+new Date(Date.now()+86400000).toISOString().slice(0,10)+"&zone=UTC";
+  requireOK((await via("agent","/api/agent/history?"+dates)).rows.some(r=>r.taskId===item.id));
+  phase="workspace projection";
+  const search=(view,login)=>{
+    const where=[[{field:"date",op:">",value:start.toISOString()},{field:"queueId",op:"=",value:queueId},
+      {field:"login",op:"=",value:login},{field:"outcome",op:"=",value:"completed"}],[{field:"channel",op:"=",value:"voice"}]];
+    return via("reporting","/api/reporting/records?"+dates+"&view="+view+"&where="+encodeURIComponent(JSON.stringify(where)));
+  };
+  for(let n=0;;n++){
+    if((await search("visits","winter.agent")).rows.length)break;
+    requireOK(n<50);await sleep(500);
+  }
+  for(const view of ["receipts","visits","pickups"]){
+    for(const login of ["winter.agent","winter.renamed"]){
+      const result=await search(view,login);
+      requireOK(result.rows.length===1&&result.rows[0].taskId===item.id&&
+        result.rows[0].agentId===users.agent&&result.rows[0].login==="winter.renamed");
+    }
+  }
+  pass("O2 installed intake, live offer, completion, personal history, login rename and grouped reporting through the portal");
+}
 async function run(){
   requireOK(kube(["config","view","--minify","-o","jsonpath={.clusters[0].cluster.server}"])==="https://127.0.0.1:26472");
   requireOK(kube(["get","namespace",ns,"-o","jsonpath={.metadata.labels.projectpoutine\\.version}"])==="v2");
@@ -456,7 +528,9 @@ async function run(){
   }
   await request("agent","/api/admin",undefined,403);
   await request("reporting","/api/agent/next",{},403);
-  await request("quality","/api/quality");
+  // The workspace fixture provisions no Quality entitlement. The current
+  // reader requires the operator's explicit console grant even after login.
+  await request("quality","/api/quality",undefined,workspaces?404:200);
   await request("admin","/api/system/tenants/"+tenantID+"/lifecycle",{},404);
   await request("anonymousSystem","/api/system/tenants/"+tenantID+"/lifecycle",{},401,{Cookie:cookies.admin});
   pass("System and five tenant roles, identity and role isolation");
@@ -465,6 +539,7 @@ async function run(){
   requireOK(valid(queueId));
   await api("admin","/api/admin/members",{queueId,agentId:users.agent});
   await api("admin","/api/admin/operations/scopes",{supervisorId:users.supervisor,queueIds:[queueId]});
+  if(workspaces)return verifyWorkspaces(queueId);
   if(voiceControls){
     phase="local voice permissions";
     await request("guest","/api/supervisor/media",undefined,401);

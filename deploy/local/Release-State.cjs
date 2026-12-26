@@ -136,18 +136,27 @@ function rehearseSwitch(id,owner,first){
   }
   return {owner,phases,retainedSQL:true,restarts:previous.restartCount};
 }
+function requireIsolatedCanary(labels,services,policies){
+  const selects=s=>Object.entries(s||{}).every(([k,v])=>labels[k]===v);
+  for(const service of services)assert.ok(!selects(service.spec.selector));
+  let deny=false;
+  for(const p of policies){
+    // Labels and expressions are conjunctive. A required label that is
+    // absent already excludes the canary (including the web gateway rule).
+    if(selects(p.spec.podSelector.matchLabels)){
+      assert.ok(!p.spec.podSelector.matchExpressions?.length);
+      assert.equal(p.metadata.name,"default-deny");
+      assert.ok(p.spec.policyTypes.includes("Ingress") && p.spec.policyTypes.includes("Egress"));
+      assert.ok(!p.spec.ingress?.length&&!p.spec.egress?.length);
+      deny=true;
+    }
+  }
+  assert.ok(deny,"Missing default-deny coverage for canary");
+}
 function canary(image,switchImages=false){
   const id="ppv2-state-"+randomBytes(6).toString("hex");
   const labels={"app.kubernetes.io/name":id};
-  const selects=s=>Object.entries(s||{}).every(([k,v])=>labels[k]===v);
-  for(const service of get("services").items)assert.ok(!selects(service.spec.selector));
-  for(const p of get("networkpolicies").items){
-    assert.ok(!p.spec.podSelector.matchExpressions?.length);
-    if(selects(p.spec.podSelector.matchLabels)){
-      assert.equal(p.metadata.name,"default-deny");
-      assert.ok(!p.spec.ingress?.length&&!p.spec.egress?.length);
-    }
-  }
+  requireIsolatedCanary(labels,get("services").items,get("networkpolicies").items);
   const pg=get("pod","postgres-0").spec.containers[0].image;
   assert.ok(pg.endsWith("@sha256:cd0e9518bda5f2ea667ff84d22795d089720c883f288e215d97ce57437e8ef37"));
   const safe={imagePullPolicy:"Never",securityContext:{allowPrivilegeEscalation:false,readOnlyRootFilesystem:true,capabilities:{drop:["ALL"]}},resources:{requests:{memory:"64Mi",cpu:"50m"},limits:{memory:"384Mi",cpu:"1"}}};
@@ -332,7 +341,7 @@ function main(mode,tenant){
   }
 }
 if(require.main!==module){
-  module.exports={guard,idle,deploy,ready,read,build,canary,pin,patch,spec,scope,cache,hash,k,sql,images,expected};
+  module.exports={guard,idle,deploy,ready,read,build,canary,requireIsolatedCanary,pin,patch,spec,scope,cache,hash,k,sql,images,expected};
 }else if(process.argv[2]==="rehearse-switch"){
   validate(read("prepared"));
   console.log(JSON.stringify(canary(pin,true)));

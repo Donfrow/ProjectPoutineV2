@@ -11,10 +11,35 @@ module.exports = function verifyIngress({docker,id,db}) {
   assert.equal(db,"ppv2_offer_qa_next");
   const tenant=randomUUID(), queue=randomUUID(), admin=randomUUID();
   const sql = input => docker(["exec","-i",id,"psql","-XqAt","-U","postgres","-d",db,"-v","ON_ERROR_STOP=1"],input).trim();
+  // Restore a pre-station tenant using only the old identity columns.
+  // The isolated upgrade rehearsal runs in its own rolled-back transaction.
+  const legacy=randomUUID();
+  const identity=["schema.sql","consoletenants.sql"].map(f=>fs.readFileSync(path.join(__dirname,"../../internal/identity",f),"utf8")).join("\n");
+  const upgraded=sql(`BEGIN;
+    SET LOCAL client_min_messages=warning;
+    INSERT INTO v2_identity.tenants(id,slug,name,provision_digest) VALUES('${legacy}','station-upgrade','Upgrade','x');
+    ALTER TABLE v2_identity.users DISABLE TRIGGER station_sync;
+    INSERT INTO v2_identity.users(tenant_id,email,role,display_name,salt,password_hash,active)
+      SELECT '${legacy}',n::text||'@example.invalid','agent','Legacy','x','x',n>0 FROM generate_series(0,10001) n;
+    ALTER TABLE v2_identity.users ENABLE TRIGGER station_sync;
+    SET LOCAL ROLE v2_schema_owner;
+    ${identity}
+    RESET ROLE;
+    SELECT station_count,station_limit,c.limits->>'capacity.station',
+      (SELECT count(*) FROM v2_identity.agent_stations WHERE tenant_id=t.id)
+    FROM v2_identity.tenants t JOIN v2_identity.console_tenants c ON t.id=c.tenant_id WHERE t.id='${legacy}';
+    ROLLBACK;`);
+  assert.equal(upgraded,"10001|10001|10001|10001","legacy upgrade dropped agents or exceeded occupied seats");
   const run = (name,env=[]) => {
     const dsn="host=/var/run/postgresql dbname="+db+" user=postgres sslmode=disable";
-    const log=docker(["exec","-u","postgres","-e","V2_VOICE_TEST_DSN="+dsn,...env,id,
-      "/tmp/platform","-test.v","-test.timeout=35s","-test.run=^"+name+"$"]);
+    let log;
+    try {
+      log=docker(["exec","-u","postgres","-e","V2_VOICE_TEST_DSN="+dsn,...env,id,
+        "/tmp/platform","-test.v","-test.timeout=35s","-test.run=^"+name+"$"]);
+    } catch (error) {
+      console.error(error.stdout);
+      throw error;
+    }
     console.log(log);
     assert.ok(log.includes("--- PASS: "+name+" (")&&!log.includes("--- SKIP:"));
   };
@@ -49,4 +74,15 @@ module.exports = function verifyIngress({docker,id,db}) {
   }
   run("TestTelephonyIngress");
   assert.equal(sql("SELECT count(*) FROM v2_voice.bindings WHERE enabled OR NOT drained"),"0");
+  const ids=()=>sql(`SELECT user_id,id FROM v2_identity.agent_stations WHERE tenant_id='${tenant}' ORDER BY user_id`);
+  const before=ids();
+  assert.equal(before.split("\n").length,2);
+  for (const end of ["ROLLBACK","COMMIT","COMMIT"]) {
+    sql("BEGIN; SET LOCAL client_min_messages=warning; SET LOCAL ROLE v2_schema_owner;\n"+identity+"\n"+end+";");
+    assert.equal(ids(),before,"station identity changed during migration");
+    assert.equal(sql(`SELECT station_count FROM v2_identity.tenants WHERE id='${tenant}'`),"2");
+  }
+  run("TestDialAuthorityPostgres");
+  run("TestStationPolicyHTTP");
+  run("TestAgentStationsPostgres");
 };

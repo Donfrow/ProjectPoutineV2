@@ -62,7 +62,7 @@ if (recovery) {
       "TestPublishedVoiceRoutingPostgres","TestVoiceWorkflowEffectsPostgres","TestTimedVoiceParkPostgres",
       "TestVoicemailExpiryPostgres","TestVoicemailExactUploadPostgres","TestQueueCallbackPostgres",
       "TestCallbackNextBookingVoicePostgres","TestCallbackNextSurveyPostgres");
-    if (telephony) packages.unshift("cmd/platform");
+    if (telephony) packages.unshift("cmd/tenantadmin","cmd/platform");
   }
 }
 const dockerEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
@@ -77,7 +77,7 @@ const binaryName = pkg => pkg === "internal/statebackup" ? "statebackup-storage"
 function run() {
   for (const pkg of packages) {
     const binary = path.join(dir,binaryName(pkg));
-    if (!kit) builder.compile(pkg,binary,telephony && pkg==="cmd/platform" ? "callbackstationqa" : "");
+    if (!kit) builder.compile(pkg,binary,telephony && pkg.startsWith("cmd/") ? "callbackstationqa" : "");
     console.log(pkg, "SHA256", createHash("sha256").update(fs.readFileSync(binary)).digest("hex"));
   }
   const installedAlerts=!kit&&!digital&&!extended;
@@ -87,8 +87,8 @@ function run() {
     // Exercise the same FORCE RLS and security-definer ownership as the installed DID route.
     ddl = "CREATE ROLE v2_callback_alert NOLOGIN NOINHERIT; CREATE ROLE v2_tenant_admin NOLOGIN; GRANT CREATE ON DATABASE "+db+
       " TO v2_schema_owner; SET ROLE v2_schema_owner;\n"+ddl+"\n"+
-      fs.readFileSync(path.join(root,"internal/identity/consoletelecom.sql"),"utf8")+"\nRESET ROLE;\n"+
-      ["tenant-admin.sql","tenant-inbound.sql"].map(f=>fs.readFileSync(path.join(__dirname,f),"utf8")).join("\n");
+      ["system_accounts.sql","console.sql","consoletelecom.sql"].map(f=>fs.readFileSync(path.join(root,"internal/identity",f),"utf8")).join("\n")+"\nRESET ROLE;\n"+
+      ["tenant-admin.sql","tenant-dial-cleanup.sql","tenant-profile.sql","tenant-inbound.sql"].map(f=>fs.readFileSync(path.join(__dirname,f),"utf8")).join("\n");
   }
   const schema = createHash("sha256").update(ddl).digest("hex");
   console.log("PostgreSQL",image,"schema SHA256",schema);
@@ -113,6 +113,8 @@ function run() {
       const binary = binaryName(pkg);
       docker(["cp",path.join(dir,binary),id+":/tmp/"+binary]);
       docker(["exec",id,"chmod","755","/tmp/"+binary]);
+      // The signed-in Platform suite starts this handler on its private socket.
+      if (telephony && pkg==="cmd/tenantadmin") continue;
       if (telephony && pkg==="cmd/platform") {
         require("./TelephonyIngress.cjs")({docker,id,db});
         continue;

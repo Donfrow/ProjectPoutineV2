@@ -1,5 +1,30 @@
 # ProjectPoutine V2 implementation plan
 
+## O4 digital workflow expressions
+
+O4 v1, iteration 1. VAR-4, VKD-1/4/5, EXP-1–5, REF-1–5 and GUI-3.
+The Workflow owner accepts the following additive configuration on standard
+digital drafts, previews, publications and synthetic runs. Other contexts
+retain their existing grammar. No new table, grant, worker or event is needed.
+
+* Each Condition branch may use a single `formula` string in place of
+  `literal`, `variable` or the original integer `expression`. Evaluate branches
+  in order. A formula must yield a boolean.
+* Set Variable takes `variable`, `operation` and string `value`. Operation
+  `expression` also requires `resultKind` of `string`, `int` or `bool`.
+  Operations `template` and `concatenate` expand `{{name}}` in text.
+  An error leaves the target unchanged. Disallow implicit clock reads.
+* The settings owner can post `Section=expressionPreview` with the current
+  `Revision` to `/api/admin/setup`. The `Value` object carries `operation`
+  (`condition`, `expression`, `template` or `concatenate`), `value`,
+  and `variables` (synthetic scalar inputs). Include `variable` for every
+  assignment and `resultKind` only for `expression`. Return `result` as
+  JSON text, or a bounded
+  `typeProblem` code. No defaults, customer input, changes or audit payloads.
+  The stateless graph preview has no registry access. Check declarations
+  under the existing tenant fence on save, publication, new runs and
+  changes affecting active or head revisions. Replay prior requests first.
+
 ## O2 interaction search and tenant settings
 
 O2 v1, iteration 1. Reporting owns typed optional criteria on the signed

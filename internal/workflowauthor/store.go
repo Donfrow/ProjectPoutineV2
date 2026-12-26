@@ -220,7 +220,7 @@ func appendRevision(ctx context.Context, tx *sql.Tx, tenant, actor string, summa
 	if err := json.Unmarshal(data, &graph); err != nil {
 		return Detail{}, err
 	}
-	if err := validateDeclarations(ctx, tx, tenant, graph); err != nil {
+	if err := validateDeclarations(ctx, tx, tenant, graph, nil); err != nil {
 		return Detail{}, err
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO v2_workflow.revisions
@@ -345,6 +345,11 @@ func (s *Store) publish(ctx context.Context, tenant, actor, id string, expectedH
 		}
 		if issues := validate(item.Graph); len(issues) != 0 {
 			return Detail{}, &InvalidGraph{Issues: issues}
+		}
+		if workflow.HasFormulas(item.Graph) {
+			if err := validateDeclarations(ctx, tx, tenant, item.Graph, nil); err != nil {
+				return Detail{}, err
+			}
 		}
 		if err := checkVoiceQueueTargets(ctx, tx, tenant, workflow.VoiceQueueTargets(item.Graph)); err != nil {
 			return Detail{}, err

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"projectpoutinev2/internal/wirejson"
+	"projectpoutinev2/internal/workflow/expr"
 )
 
 const (
@@ -65,20 +66,26 @@ type previewBranch struct {
 	Variable   json.RawMessage `json:"variable,omitempty"`
 	Literal    json.RawMessage `json:"literal,omitempty"`
 	Expression json.RawMessage `json:"expression,omitempty"`
+	Formula    json.RawMessage `json:"formula,omitempty"`
 	variable   string
 	literal    *bool
 	comparison *integerComparison
+	formula    *expr.Expr
 }
 
 type assignment struct {
-	Variable  string          `json:"variable"`
-	Operation json.RawMessage `json:"operation,omitempty"`
-	Value     json.RawMessage `json:"value"`
+	Variable   string          `json:"variable"`
+	Operation  json.RawMessage `json:"operation,omitempty"`
+	Value      json.RawMessage `json:"value"`
+	ResultKind json.RawMessage `json:"resultKind,omitempty"`
 }
 
 type syntheticAssignment struct {
 	variable, operation string
 	value               any
+	resultKind          string
+	formula             *expr.Expr
+	parts               []textPart
 }
 
 type integerComparison struct {
@@ -122,6 +129,10 @@ func preview(ctx context.Context, input PreviewInput, booking *CallbackBookingPr
 	if issues := validate(graph); len(issues) != 0 {
 		return PreviewResult{Status: "invalid_graph", Issues: issues}
 	}
+	formulas := HasFormulas(graph)
+	if len(input.VoiceSecureVariables) > 0 && formulas {
+		return PreviewResult{Status: "invalid_input", Issues: []Issue{{Code: "invalid_input", Message: formulaContextProblem}}}
+	}
 	digest, err := Digest(graph)
 	if err != nil {
 		return PreviewResult{Status: "invalid_graph", Issues: []Issue{{Code: "invalid_snapshot", Message: "Provide a valid JSON graph snapshot."}}}
@@ -152,16 +163,25 @@ func preview(ctx context.Context, input PreviewInput, booking *CallbackBookingPr
 		result.Issues = []Issue{{Code: "variable_limit", Message: "Preview accepts up to 128 synthetic variables."}}
 		return finish("invalid_input")
 	}
-	for name, raw := range input.Variables {
-		if _, isSecure := input.VoiceSecureVariables[name]; isSecure {
-			continue
-		}
-		value, valid := primitive(raw)
-		if !writableVariable(name) || !valid {
+	if formulas {
+		var valid bool
+		variables, valid = FormulaSamples(nil, input.Variables)
+		if !valid {
 			result.Issues = []Issue{{Code: "invalid_input", Message: "Use synthetic variables with ordinary names and text, true/false or whole-number values."}}
 			return finish("invalid_input")
 		}
-		variables[name] = value
+	} else {
+		for name, raw := range input.Variables {
+			if _, isSecure := input.VoiceSecureVariables[name]; isSecure {
+				continue
+			}
+			value, valid := primitive(raw)
+			if !writableVariable(name) || !valid {
+				result.Issues = []Issue{{Code: "invalid_input", Message: "Use synthetic variables with ordinary names and text, true/false or whole-number values."}}
+				return finish("invalid_input")
+			}
+			variables[name] = value
+		}
 	}
 	for name, kind := range input.VoiceSecureVariables {
 		if !writableVariable(name) || !identifier.MatchString(kind) {
@@ -296,12 +316,12 @@ func preview(ctx context.Context, input PreviewInput, booking *CallbackBookingPr
 			if len(result.Issues) < maxIssues {
 				result.Issues = append(result.Issues, Issue{Code: "evaluation_error", NodeID: node.ID, Field: "config", Message: problem})
 			}
-			// A connected technical error takes priority. Otherwise fall
-			// through only where the node has a standard next exit.
+			// Preserve legacy recovery. A failed digital computation needs
+			// an explicit error path or the run must stop at this step.
 			exit = "error"
 			if node.Kind == "schedule" && node.Exits["evaluationError"] != "" {
 				exit = "evaluationError"
-			} else if node.Exits[exit] == "" {
+			} else if node.Exits[exit] == "" && !formulaNode(node) {
 				exit = "next"
 			}
 			if node.Exits[exit] == "" {
@@ -334,11 +354,11 @@ func step(node Node, variables map[string]any, voiceReceivedAt *time.Time) (exit
 		if !supported || problem != "" {
 			return "", problem, supported
 		}
-		current, exists := variables[assignment.variable]
+		_, exists := variables[assignment.variable]
 		if !exists && len(variables) >= maxVariables {
 			return "", "The synthetic variable limit was reached.", true
 		}
-		value, problem := assignment.apply(current, exists)
+		value, problem := assignment.apply(variables)
 		if problem != "" {
 			return "", problem, true
 		}
@@ -358,6 +378,17 @@ func parseAssignment(node Node) (syntheticAssignment, string, bool) {
 	if !writableVariable(config.Variable) {
 		return syntheticAssignment{}, "Set Variable requires a writable synthetic name.", true
 	}
+	if len(config.Operation) > 0 {
+		if json.Unmarshal(config.Operation, &parsed.operation) != nil || parsed.operation == "" {
+			return syntheticAssignment{}, "Choose increment or decrement for a synthetic counter.", true
+		}
+	}
+	if computedOperation(parsed.operation) {
+		return parseComputedAssignment(config, parsed)
+	}
+	if len(config.ResultKind) > 0 {
+		return syntheticAssignment{}, formulaProblem, true
+	}
 	if len(config.Operation) == 0 {
 		value, valid := primitive(config.Value)
 		if !valid {
@@ -366,8 +397,7 @@ func parseAssignment(node Node) (syntheticAssignment, string, bool) {
 		parsed.value = value
 		return parsed, "", true
 	}
-	if err := json.Unmarshal(config.Operation, &parsed.operation); err != nil ||
-		(parsed.operation != "increment" && parsed.operation != "decrement") {
+	if parsed.operation != "increment" && parsed.operation != "decrement" {
 		return syntheticAssignment{}, "Choose increment or decrement for a synthetic counter.", true
 	}
 	var amount string
@@ -382,10 +412,14 @@ func parseAssignment(node Node) (syntheticAssignment, string, bool) {
 	return parsed, "", true
 }
 
-func (assignment syntheticAssignment) apply(current any, exists bool) (any, string) {
+func (assignment syntheticAssignment) apply(variables map[string]any) (any, string) {
 	if assignment.operation == "" {
 		return assignment.value, ""
 	}
+	if computedOperation(assignment.operation) {
+		return assignment.compute(variables)
+	}
+	current, exists := variables[assignment.variable]
 	var number int64
 	if exists {
 		var valid bool
@@ -457,7 +491,15 @@ func parseCondition(node Node) ([]previewBranch, string, bool) {
 		if configured[branch.Exit] || !isDynamicExit("branch", branch.Exit) || node.Exits[branch.Exit] == "" {
 			return nil, uniqueTest, true
 		}
-		if len(branch.Expression) != 0 {
+		if len(branch.Formula) != 0 {
+			if len(branch.Variable) != 0 || len(branch.Literal) != 0 || len(branch.Expression) != 0 {
+				return nil, formulaProblem, true
+			}
+			branch.formula = parseFormula(branch.Formula, "bool")
+			if branch.formula == nil {
+				return nil, formulaProblem, true
+			}
+		} else if len(branch.Expression) != 0 {
 			if len(branch.Variable) != 0 || len(branch.Literal) != 0 {
 				return nil, uniqueTest, true
 			}
@@ -491,6 +533,16 @@ func chooseBranch(node Node, variables map[string]any) (string, string, bool) {
 		return "", problem, supported
 	}
 	for _, branch := range branches {
+		if branch.formula != nil {
+			match, err := branch.formula.EvalBool(formulaLookup(variables))
+			if err != nil {
+				return "", formulaValueProblem, true
+			}
+			if match {
+				return branch.Exit, "", true
+			}
+			continue
+		}
 		if branch.comparison != nil {
 			value, found := variables[branch.comparison.variable].(int64)
 			if !found {

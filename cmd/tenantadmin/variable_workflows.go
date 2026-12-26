@@ -7,6 +7,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"slices"
 	"strconv"
 	"time"
 
@@ -18,9 +20,13 @@ type VariableUse struct {
 	WorkflowID, Name, Step, Field, Kind string
 	Revision                            int64
 	Active, Head                        bool
+	AllowedKinds                        []string `json:"AllowedKinds,omitempty"`
 }
 
 func compatibleVariable(kind string, use VariableUse) bool {
+	if use.Kind == "any" {
+		return slices.Contains(use.AllowedKinds, kind)
+	}
 	return workflow.KindCompatible(kind, use.Kind)
 }
 
@@ -61,24 +67,37 @@ func savedGraphs(ctx context.Context, tx *sql.Tx, id any, visit func(VariableUse
 	return nil
 }
 
-func variableUses(ctx context.Context, tx *sql.Tx, tenant string) (map[string][]VariableUse, error) {
+func variableUses(ctx context.Context, tx *sql.Tx, kinds map[string]string) (map[string][]VariableUse, error) {
 	// The transaction is already tenant-scoped and fenced by service.ServeHTTP.
 	result := map[string][]VariableUse{}
 	err := savedGraphs(ctx, tx, nil, func(use VariableUse, g workflow.Graph) error {
-		refs, issues := workflow.VariableReferences(g)
-		if len(issues) > 0 {
-			return errVariableWorkflow
-		}
-		for _, ref := range refs {
-			use.Step, use.Field, use.Kind = ref.Step, ref.Field, ref.Kind
-			result[ref.Name] = append(result[ref.Name], use)
-		}
-		return nil
+		return collectUses(result, use, g, kinds)
 	})
 	return result, err
 }
 
-func previewVariables(ctx context.Context, tx *sql.Tx, tenant string, cfg Config, value json.RawMessage) (any, error) {
+// REF-1, VKD-1. Re-evaluate both sides of a comparison, including a
+// declaration made after a workflow first read an untyped variable.
+func collectUses(result map[string][]VariableUse, use VariableUse, g workflow.Graph, kinds map[string]string) error {
+	refs, choices, issues := workflow.DeclarationChoices(g, kinds)
+	if len(issues) > 0 {
+		if issues[0].Code == "formula_type" || issues[0].Code == "variable_type" {
+			return fmt.Errorf("%w in %s at step %s. Update that workflow before saving.", errVariableUsage, use.Name, issues[0].NodeID)
+		}
+		return errVariableWorkflow
+	}
+	for _, ref := range refs {
+		link := use
+		link.Step, link.Field, link.Kind = ref.Step, ref.Field, ref.Kind
+		if ref.Kind == "any" {
+			link.AllowedKinds = choices[ref.Step][ref.Name]
+		}
+		result[ref.Name] = append(result[ref.Name], link)
+	}
+	return nil
+}
+
+func previewVariables(ctx context.Context, tx *sql.Tx, cfg Config, value json.RawMessage) (any, error) {
 	var req struct {
 		WorkflowID string                     `json:"WorkflowID"`
 		Variables  map[string]json.RawMessage `json:"Variables"`
@@ -105,9 +124,9 @@ func previewSaved(ctx context.Context, g workflow.Graph, cfg Config, inputs map[
 	for _, ref := range refs {
 		used[ref.Name] = true
 	}
-	kinds := map[string]string{}
+	kinds := cfg.declarations()
+	formulas := workflow.HasFormulas(g)
 	for _, v := range cfg.Variables {
-		kinds[v.Name] = v.Kind
 		if !used[v.Name] {
 			continue
 		}
@@ -116,7 +135,7 @@ func previewSaved(ctx context.Context, g workflow.Graph, cfg Config, inputs map[
 			raw = v.Default
 			inputs[v.Name] = raw
 		}
-		if len(raw) > 0 {
+		if len(raw) > 0 && !formulas {
 			valid := workflow.ScalarKind(raw) == v.Kind
 			if v.Kind == "date_time" {
 				var text string
@@ -127,6 +146,11 @@ func previewSaved(ctx context.Context, g workflow.Graph, cfg Config, inputs map[
 			if !valid {
 				return workflow.PreviewResult{}, errors.New("Check the input type for " + v.Name + ".")
 			}
+		}
+	}
+	if formulas {
+		if _, ok := workflow.FormulaSamples(kinds, inputs); !ok {
+			return workflow.PreviewResult{}, errors.New("Check the sample values and the size and type of the result.")
 		}
 	}
 	for name := range inputs {

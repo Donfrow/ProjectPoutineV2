@@ -3,6 +3,7 @@ package workflowauthor
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 
 	"projectpoutinev2/internal/workflow"
@@ -11,7 +12,7 @@ import (
 // VKD-4. Setup holds the same tenant lock while scanning active and draft
 // graphs. Use a new statement snapshot after waiting on the lock. Only
 // standalone installations without Tenant Admin have no registry.
-func validateDeclarations(ctx context.Context, tx *sql.Tx, tenant string, g workflow.Graph) error {
+func validateDeclarations(ctx context.Context, tx *sql.Tx, tenant string, g workflow.Graph, inputs map[string]json.RawMessage) error {
 	var enabled bool
 	if err := tx.QueryRowContext(ctx, "SELECT to_regrole('v2_tenant_admin') IS NOT NULL").Scan(&enabled); err != nil {
 		return err
@@ -42,6 +43,11 @@ func validateDeclarations(ctx context.Context, tx *sql.Tx, tenant string, g work
 	}
 	if issues := workflow.CheckDeclarations(g, kinds); len(issues) > 0 {
 		return &InvalidGraph{Issues: issues}
+	}
+	if inputs != nil {
+		if _, ok := workflow.FormulaSamples(kinds, inputs); !ok {
+			return ErrInput
+		}
 	}
 	return nil
 }

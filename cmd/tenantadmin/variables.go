@@ -180,11 +180,11 @@ func (cfg *Config) changeVariable(raw json.RawMessage, uses map[string][]Variabl
 
 // A missing or unavailable workflow owner blocks declaration edits but
 // must not abort an unrelated settings read or save during an upgrade.
-func (out *snapshot) loadVariableUses(ctx context.Context, tx *sql.Tx, tenant string) error {
+func (out *snapshot) loadVariableUses(ctx context.Context, tx *sql.Tx) error {
 	if _, err := tx.ExecContext(ctx, "SAVEPOINT variable_usage"); err != nil {
 		return err
 	}
-	uses, err := variableUses(ctx, tx, tenant)
+	uses, err := variableUses(ctx, tx, out.Config.declarations())
 	if err != nil {
 		out.VariableUsesUnavailable = true
 		if _, err = tx.ExecContext(ctx, "ROLLBACK TO SAVEPOINT variable_usage"); err != nil {

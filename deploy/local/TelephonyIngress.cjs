@@ -87,6 +87,7 @@ module.exports = function verifyIngress({docker,id,db}) {
   run("TestAgentStationsPostgres");
   run("TestStationControlHTTP");
   run("TestTenantVariablesHTTP");
+  run("TestDigitalFormulasHTTP");
   // Rehearse rollback and reapplication with an existing extension, setup
   // history and a completed operator release. Never reset observation fences.
   const contracts = ["phone.sql","console_stations.sql"].map(file =>

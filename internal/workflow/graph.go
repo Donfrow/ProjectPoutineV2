@@ -83,9 +83,8 @@ func walk(frontier []string, edges func(string) []string) map[string]bool {
 	return seen
 }
 
-// Validate checks the graph and palette contract. Node-specific live settings,
-// expressions, referenced resources and publication policy belong to the
-// owning services and are outside this entry point.
+// Validate checks the graph, palette and digital formula contracts.
+// Referenced resources and publication policy belong to the owning services.
 func Validate(graph Graph) []Issue {
 	var issues []Issue
 	add := func(code, id, field, message string) {
@@ -105,6 +104,11 @@ func Validate(graph Graph) []Issue {
 	if len(graph.Nodes) == 0 || len(graph.Nodes) > maxNodes {
 		add("node_limit", "", "nodes", "A workflow must contain 1 to 256 nodes.")
 		return issues
+	}
+	if HasFormulas(graph) {
+		if problems := CheckDeclarations(graph, nil); len(problems) > 0 {
+			return problems
+		}
 	}
 
 	index := graphIndex{nodes: make(map[string]Node, len(graph.Nodes)), kinds: make(map[string]NodeType, len(nodeTypes))}

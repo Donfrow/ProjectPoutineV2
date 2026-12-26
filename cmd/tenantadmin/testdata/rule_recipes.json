@@ -1,0 +1,18 @@
+[
+  {"request":{"operation":"condition","value":"vip && (attempts < 3 || urgent)","variables":{"vip":true,"attempts":1,"urgent":false}},"result":true},
+  {"request":{"operation":"condition","value":"time(arrival) < time(deadline)","variables":{"arrival":"2026-12-07T15:00:00Z","deadline":"2026-12-07T16:00:00Z"}},"result":true},
+  {"request":{"operation":"condition","value":"number(rate) + 0.2 == 0.3","variables":{"rate":"0.1"}},"result":true},
+  {"request":{"operation":"condition","value":"length(json(items)) >= 2 && has(json(items), \"A\")","variables":{"items":"[\"A\",\"B\"]"}},"result":true},
+  {"request":{"operation":"condition","value":"weekday(time(arrival), \"America/Toronto\") == \"Monday\" && hour(time(arrival), \"America/Toronto\") < 12","variables":{"arrival":"2026-12-07T15:00:00Z"}},"result":true},
+  {"request":{"operation":"expression","value":"attempts + 1","variables":{"attempts":2},"variable":"nextAttempt","resultKind":"int"},"result":3},
+  {"request":{"operation":"expression","value":"default(nickname, \"Guest\")","variables":{},"variable":"greeting","resultKind":"string"},"result":"Guest"},
+  {"request":{"operation":"expression","value":"upper(trim(code))","variables":{"code":" qa-123 "},"variable":"cleanCode","resultKind":"string"},"result":"QA-123"},
+  {"request":{"operation":"expression","value":"replace(substring(code, 3), \"-\", \"\")","variables":{"code":"QA-123-ABC"},"variable":"reference","resultKind":"string"},"result":"123ABC"},
+  {"request":{"operation":"expression","value":"join(split(tags, \",\"), \" / \")","variables":{"tags":"A,B,C"},"variable":"tagLine","resultKind":"string"},"result":"A / B / C"},
+  {"request":{"operation":"expression","value":"get(split(tags, \",\"), -1)","variables":{"tags":"A,B,C"},"variable":"lastTag","resultKind":"string"},"result":"C"},
+  {"request":{"operation":"expression","value":"get(json(info), \"tier\", \"Basic\")","variables":{"info":"{\"region\":\"CA\"}"},"variable":"tier","resultKind":"string"},"result":"Basic"},
+  {"request":{"operation":"expression","value":"toJson(json(info))","variables":{"info":"{\"order\":{\"items\":[1,2]}}"},"variable":"summary","resultKind":"string"},"result":"{\"order\":{\"items\":[1,2]}}"},
+  {"request":{"operation":"expression","value":"formatTime(time(arrival) + minutes(30), \"America/Toronto\")","variables":{"arrival":"2026-12-07T15:00:00Z"},"variable":"deadlineText","resultKind":"string"},"result":"2026-12-07T10:30:00-05:00"},
+  {"request":{"operation":"template","value":"#{{code}}","variables":{"code":"QA-123"},"variable":"summary"},"result":"#QA-123"},
+  {"request":{"operation":"concatenate","value":"#{{code}}","variables":{"code":"QA-123","summary":"Ticket "},"variable":"summary"},"result":"Ticket #QA-123"}
+]

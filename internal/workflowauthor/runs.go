@@ -193,6 +193,13 @@ func (s *Store) Run(ctx context.Context, tenant, actor, workflowID, requestID st
 		if issues := workflow.ValidateSynthetic(revision.Graph); len(issues) != 0 {
 			return RunRecord{}, &InvalidGraph{Issues: issues}
 		}
+		// VKD-1. Only a new decision reads current declarations. A duplicate
+		// request above must return the original trace after a type change.
+		if workflow.HasFormulas(revision.Graph) {
+			if err := validateDeclarations(ctx, tx, tenant, revision.Graph, variables); err != nil {
+				return RunRecord{}, err
+			}
+		}
 		result := workflow.Preview(ctx, workflow.PreviewInput{Graph: revision.Graph, Variables: variables, ExpectedDigest: revision.Digest})
 		if ctx.Err() != nil {
 			return RunRecord{}, ctx.Err()

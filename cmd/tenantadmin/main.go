@@ -192,13 +192,15 @@ func (s service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Only the settings owner may inspect declarations and model
 	// overrides. Existing group grants never confer these capabilities.
 	registry := in.Section == "variables" || in.Section == "defaults"
-	model := in.Section == "variablePreview" || in.Section == "settingPreview"
+	model := in.Section == "variablePreview" || in.Section == "settingPreview" || in.Section == "expressionPreview"
 	if (registry || model) && out.Actor != out.Owner {
 		fail(403, "Only the settings owner may manage variables and system defaults.")
 		return
 	}
-	if out.Actor == out.Owner {
-		if err = out.loadVariableUses(ctx, tx, tenant); err != nil {
+	// A single expression uses only the current declaration types. Avoid
+	// scanning all saved workflows for each sample the editor tries.
+	if out.Actor == out.Owner && in.Section != "expressionPreview" {
+		if err = out.loadVariableUses(ctx, tx); err != nil {
 			unavailable(err)
 			return
 		}
@@ -251,9 +253,15 @@ func (s service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if model {
 			var result any
-			if in.Section == "variablePreview" {
-				result, err = previewVariables(ctx, tx, tenant, out.Config, in.Value)
-			} else {
+			// No setup row is normal for a new tenant at revision zero.
+			// Never propagate a previous database lookup into a trial.
+			var err error
+			switch in.Section {
+			case "expressionPreview":
+				result = out.Config.previewExpression(in.Value)
+			case "variablePreview":
+				result, err = previewVariables(ctx, tx, out.Config, in.Value)
+			default:
 				result, err = out.Config.previewSetting(in.Value)
 			}
 			if !authorized() {
@@ -273,6 +281,15 @@ func (s service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		switch in.Section {
 		case "variables":
 			err = out.Config.changeVariable(in.Value, out.VariableUses)
+			// A newly typed operand can constrain other inputs. Return fresh
+			// choices and recheck the resulting state before committing.
+			if err == nil {
+				out.VariableUses, err = variableUses(ctx, tx, out.Config.declarations())
+				if err != nil && !errors.Is(err, errVariableUsage) {
+					unavailable(err)
+					return
+				}
+			}
 		case "defaults":
 			err = out.Config.changeDefault(in.Value)
 		default:

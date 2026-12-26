@@ -21,6 +21,8 @@
   el(raw,"summary","Advanced graph JSON");
   label.before(host,raw);
   raw.append(label,find("workflow-graph-help"),field);
+  const publicationIssue=el(raw,"p","","vf-warning");
+  publicationIssue.setAttribute("role","status");
   const library = find("create-workflow");
   el(library,"p","Choose Voice / Standard to design a call flow.","hint");
   const names = {start:"Incoming call",menu:"Keypad menu",audio:"Audio cue",musicOnHold:"Hold",enqueue:"Queue",voicemail:"Voicemail",callback:"Callback",disconnect:"End call",schedule:"Business hours",transferToAgent:"Extension",condition:"Overflow"};
@@ -88,6 +90,11 @@
       if(branches)n.exits=branches;
       nodes.push(n);return n;
     };
+    if(mode==="combined"){
+      g.nodes=combinedIVR.nodes(q);
+      layout(g,true);
+      return;
+    }
     add("start","start",{next:mode==="direct"?"queue":"menu"});
     if(mode==="callback"){
       add("menu","menu",{"digit:1":"request",noInput:"queue",error:"queue"}).config={digit:"1"};
@@ -111,7 +118,7 @@
     el(bar,"span",null,"vf-space");
     const select=el(bar,"select");
     select.setAttribute("aria-label","Flow template");
-    for(const [key,text] of [["","Use template…"],["direct","Direct queue"],["menu","Two keys"],["nested","Nested menus"],["mail","Queue or voicemail"],["callback","Request callback"]])select.add(new Option(text,key));
+    for(const [key,text] of [["","Use template…"],["direct","Direct queue"],["menu","Two keys"],["nested","Nested menus"],["mail","Queue or voicemail"],["callback","Request callback"],["combined","Queue, callback or voicemail"]])select.add(new Option(text,key));
     select.onchange=()=>{
       const key=select.value;select.value="";
       if(!key||!s.graph)return;
@@ -232,8 +239,12 @@
     s.undoBtn.disabled=!s.undo.length;
     s.redoBtn.disabled=!s.redo.length;
     const list=issues(s.graph);
+    if(s.mixedIssue)list.unshift(s.mixedIssue);
+    const combined=s.graph.nodes.some(n=>n.kind==="callback")&&s.graph.nodes.some(n=>n.kind==="voicemail");
+    s.blocked=combined&&!!list.length;
     s.note.textContent=list.length?list[0]+(list.length>1?" · "+(list.length-1)+" more":""):
       s.graph.nodes.some(planning)?"Simulation only · This draft includes steps the voice engine cannot publish.":
+      combined?"Disposable local IVR only. Callbacks enter the test queue without dialing or agent delivery. Use Simulate to check each route.":
       "All paths connected · Check the flow with Simulate before publishing.";
     s.note.classList.toggle("vf-warning",!!list.length||s.graph.nodes.some(planning));
     flowCanvas(s.canvas,ui);
@@ -274,7 +285,7 @@
   function sync(){
     restore.disabled=busy||!history.elements.revision.value;
     if(!workflow||workflow.channel!=="voice"||workflow.role!=="standard"||session?.role!=="admin"){
-      state=null;host.hidden=true;host.replaceChildren();raw.open=true;return;
+      state=null;host.hidden=true;host.replaceChildren();raw.open=true;publicationIssue.hidden=true;return;
     }
     if(!state||state.owner!==session||state.id!==workflow.id){build();raw.open=false;}
     const s=state;
@@ -288,6 +299,10 @@
       try{g=JSON.parse(field.value);}catch{}
       s.graph=null;
       const nodes=g?.nodes;
+      s.blocked=false;
+      s.mixedIssue=Array.isArray(nodes)?combinedIVR.mixedIssue(nodes,queues):"";
+      publicationIssue.textContent=s.mixedIssue;
+      publicationIssue.hidden=!s.mixedIssue;
       const supported=Array.isArray(nodes)&&nodes.length<=256&&nodes.filter(n=>n?.kind==="start").length===1&&
         new Set(nodes.map(n=>n?.id)).size===nodes.length&&
         nodes.every(n=>n&&typeof n.id==="string"&&Object.hasOwn(names,n.kind)&&
@@ -306,7 +321,7 @@
       }
       s.planning=Array.isArray(nodes)&&nodes.some(n=>n&&planning(n));
     }
-    if(s.planning)for(const id of ["workflow-publish","workflow-publish-voice"])find(id).disabled=true;
+    if(s.planning||s.blocked||s.mixedIssue)for(const id of ["workflow-publish","workflow-publish-voice"])find(id).disabled=true;
   }
   const original=updateWorkflowControls;
   updateWorkflowControls=function(){original();sync();};

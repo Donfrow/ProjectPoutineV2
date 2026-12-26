@@ -37,6 +37,8 @@ param(
     [Parameter(ParameterSetName = 'Enable')]
     [switch] $EnableCallback,
     [Parameter(ParameterSetName = 'Enable')]
+    [switch] $EnableLocalMixedIVR,
+    [Parameter(ParameterSetName = 'Enable')]
     [switch] $EnableLocalCallbackStation,
     [Parameter(ParameterSetName = 'Enable')]
     [ValidatePattern('\A(?-i:[a-f0-9]{10})\z')]
@@ -82,8 +84,15 @@ if ($workflowEnabled -and (!$WorkflowId -or !$WorkflowRevision)) {
 }
 if ($EnableIVR -and !$workflowEnabled) { throw 'IVR requires an exact published voice workflow.' }
 if ($EnableVoicemail -and !$EnableIVR) { throw 'Voicemail requires a pinned local IVR workflow.' }
-if ($EnableCallback -and (!$EnableIVR -or $EnableVoicemail)) {
-    throw 'Queue callback requires a pinned local IVR workflow on a separate binding from voicemail.'
+if ($EnableCallback -and !$EnableIVR) { throw 'Queue callback requires a pinned local IVR workflow.' }
+if ($EnableLocalMixedIVR -ne ($EnableVoicemail -and $EnableCallback)) {
+    throw 'A combined route requires EnableLocalMixedIVR, EnableIVR, EnableVoicemail and EnableCallback together.'
+}
+if ($EnableLocalMixedIVR -and ($EnableLocalCallbackStation -or $ReplacementScope -or $transferEnabled)) {
+    throw 'Use a dedicated local route without station offers, station replacement or transfer grants for a combined IVR.'
+}
+if ($EnableLocalMixedIVR -and !$hasMedia) {
+    throw 'Enable Media or Browser Media so the combined IVR can route callers to an answering agent.'
 }
 if ($EnableLocalCallbackStation -and (!$EnableCallback -or !$EnableBrowserMedia)) {
     throw 'Local Station offers require callback IVR and Browser media on the same route.'
@@ -348,6 +357,11 @@ COMMIT;
         $platform.spec.template.metadata.annotations.'projectpoutine.voice-callback' -ne 'v1')) {
         throw 'Wait for the V2 callback workflow platform and observer to roll out.'
     }
+    if ($EnableLocalMixedIVR) {
+        . (Join-Path $PSScriptRoot 'LocalMixedIVR.ps1')
+        Assert-LocalMixedIVRPlatform $platform $TenantId
+        Write-Warning 'Disposable tenant only. Confirmed callbacks consume test queue capacity without dialing or agent delivery.'
+    }
     if ($EnableLocalCallbackStation) {
         $profile = @{
             V2_CALLBACK_ENROLLMENT_PROFILE='installed-local'; V2_CALLBACK_ENROLLMENT_PROMOTION_PATHS='true'
@@ -493,7 +507,9 @@ SELECT pg_advisory_xact_lock(7468827104);
 SELECT pg_advisory_xact_lock(hashtextextended('V2_TENANT_ID'::uuid::text,963634)) WHERE V2_LOCAL_STATION;
 DO $route$
 BEGIN
-    IF V2_LOCAL_STATION AND (
+    IF V2_LOCAL_STATION THEN
+      -- Parse optional station catalog checks only when commissioned.
+      IF (
         current_database()<>'poutine_v2' OR SESSION_USER<>'v2_bootstrap' OR current_user<>'v2_bootstrap'
         OR (SELECT system_identifier FROM pg_control_system())<>7714077369538420775
         OR (SELECT oid FROM pg_database WHERE datname=current_database())<>16384
@@ -503,6 +519,7 @@ BEGIN
         OR EXISTS (SELECT FROM v2_voice.callback_browser_link_epochs WHERE tenant_id='V2_TENANT_ID'::uuid
                    AND (epoch<>0 OR control_role_oid<>'v2_callback_browser_link_control'::regrole::oid))) THEN
         RAISE EXCEPTION 'Local Station requires its original unclaimed tenant and installed operator catalog';
+      END IF;
     END IF;
     -- TENANT_INBOUND_BEFORE
     IF EXISTS (SELECT FROM v2_voice.bindings WHERE NOT enabled AND NOT drained) THEN
@@ -513,6 +530,8 @@ BEGIN
             OR b.tenant_id <> 'V2_TENANT_ID'::uuid OR b.queue_id <> 'V2_QUEUE_ID'::uuid
             OR b.media_enabled <> V2_MEDIA_ENABLED OR b.browser_enabled <> V2_BROWSER_ENABLED OR b.hold_enabled <> V2_HOLD_ENABLED
             OR b.local_callback_offers <> V2_LOCAL_STATION OR b.local_callback_reservations <> V2_LOCAL_STATION
+            OR coalesce((to_jsonb(b)->>'local_mixed_ivr')::boolean,false) <> V2_MIXED
+            OR coalesce((to_jsonb(p)->>'local_mixed_ivr')::boolean,false) <> V2_MIXED
             OR b.transfer_agent_id IS DISTINCT FROM V2_XFER_AGENT OR b.transfer_queue_id IS DISTINCT FROM V2_XFER_QUEUE
             OR p.workflow_id IS DISTINCT FROM V2_WORKFLOW_ID OR p.revision IS DISTINCT FROM V2_WORKFLOW_REVISION
             OR coalesce(p.effects_enabled,false) <> V2_IVR_ENABLED OR coalesce(p.voicemail_enabled,false) <> V2_VM_ENABLED
@@ -527,18 +546,21 @@ BEGIN
         RAISE EXCEPTION 'The transfer grant requires an active source member and a target in the same tenant';
     END IF;
     INSERT INTO v2_voice.bindings (generation,tenant_id,queue_id,enabled,media_enabled,browser_enabled,hold_enabled,transfer_agent_id,
-        transfer_queue_id,local_callback_offers,local_callback_reservations)
+        transfer_queue_id,local_callback_offers,local_callback_reservations /*MIXED_COLUMN*/)
         SELECT gen_random_uuid(),'V2_TENANT_ID'::uuid,'V2_QUEUE_ID'::uuid,true,V2_MEDIA_ENABLED,V2_BROWSER_ENABLED,V2_HOLD_ENABLED,
-               V2_XFER_AGENT,V2_XFER_QUEUE,V2_LOCAL_STATION,V2_LOCAL_STATION
+               V2_XFER_AGENT,V2_XFER_QUEUE,V2_LOCAL_STATION,V2_LOCAL_STATION /*MIXED_VALUE*/
         WHERE NOT EXISTS (SELECT FROM v2_voice.bindings WHERE enabled);
     IF V2_WORKFLOW_ID IS NOT NULL THEN
-        INSERT INTO v2_voice.workflow_bindings (tenant_id,binding,queue_id,workflow_id,revision,digest,snapshot,effects_enabled,voicemail_enabled,callback_enabled)
-        SELECT b.tenant_id,b.generation,b.queue_id,r.workflow_id,r.number,r.digest,r.snapshot,V2_IVR_ENABLED,V2_VM_ENABLED,V2_CB_ENABLED
+        INSERT INTO v2_voice.workflow_bindings (tenant_id,binding,queue_id,workflow_id,revision,digest,snapshot,effects_enabled,voicemail_enabled,callback_enabled /*MIXED_COLUMN*/)
+        SELECT b.tenant_id,b.generation,b.queue_id,r.workflow_id,r.number,r.digest,r.snapshot,V2_IVR_ENABLED,V2_VM_ENABLED,V2_CB_ENABLED /*MIXED_VALUE*/
         FROM v2_voice.bindings b
         JOIN v2_workflow.workflows w ON w.tenant_id=b.tenant_id AND w.id=V2_WORKFLOW_ID
         JOIN v2_workflow.publications p ON p.tenant_id=w.tenant_id AND p.workflow_id=w.id AND p.number=V2_WORKFLOW_REVISION
         JOIN v2_workflow.revisions r ON r.tenant_id=p.tenant_id AND r.workflow_id=p.workflow_id AND r.number=p.number
         WHERE b.enabled AND w.channel='voice' AND w.role='standard'
+          AND (NOT V2_MIXED OR (w.active=r.number AND encode(sha256(r.snapshot),'hex')=r.digest
+            AND EXISTS (SELECT FROM jsonb_array_elements(convert_from(r.snapshot,'UTF8')::jsonb->'nodes') n
+              WHERE n->>'kind'='voicemail')))
           AND NOT EXISTS (SELECT FROM jsonb_array_elements(convert_from(r.snapshot,'UTF8')::jsonb->'nodes') n
             WHERE n->>'kind' IN ('enqueue','voicemail','callback') AND n->'config'->>'queueId' IS DISTINCT FROM b.queue_id::text)
           AND (V2_IVR_ENABLED OR NOT EXISTS (SELECT FROM jsonb_array_elements(convert_from(r.snapshot,'UTF8')::jsonb->'nodes') n
@@ -636,6 +658,12 @@ $noAnswerSeal
     $ivrSql = if ($EnableIVR) { 'true' } else { 'false' }
     $voicemailSql = if ($EnableVoicemail) { 'true' } else { 'false' }
     $callbackSql = if ($EnableCallback) { 'true' } else { 'false' }
+    # Omit the optional columns entirely for legacy, single-purpose deployments.
+    if ($EnableLocalMixedIVR) {
+        $routeSql = $routeSql.Replace('/*MIXED_COLUMN*/', ',local_mixed_ivr').Replace('/*MIXED_VALUE*/', ',true').Replace('V2_MIXED', 'true')
+    } else {
+        $routeSql = $routeSql.Replace('V2_MIXED', 'false')
+    }
     $localStationSql = if ($EnableLocalCallbackStation) { 'true' } else { 'false' }
     if ($TenantDIDId) {
         # Bind only a fresh generation, atomically with the workflow snapshot. Existing

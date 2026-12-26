@@ -5,7 +5,9 @@ param(
     [string[]]$ImapsIP = @(),
     [string[]]$SmtpsIP = @(),
     [string[]]$WhatsAppIP = @(),
-    [switch]$EnableTenantInbound
+    [switch]$EnableTenantInbound,
+    [ValidatePattern('\A[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\z')]
+    [string]$DisposableIVRTenant
 )
 
 $ErrorActionPreference = 'Stop'
@@ -540,6 +542,10 @@ ENTRYPOINT ["/platform"]
     if ([regex]::Matches($template, [regex]::Escape($placeholder)).Count -ne 2 -or
         [regex]::Matches($template, 'resolve-local-ca').Count -ne 2) {
         throw 'The platform manifest must contain one image and TLS placeholder per mode.'
+    }
+    if ($DisposableIVRTenant) {
+        . (Join-Path $PSScriptRoot 'LocalMixedIVR.ps1')
+        $template = Set-LocalMixedIVRTenant $template $DisposableIVRTenant
     }
     & (Join-Path $PSScriptRoot 'Start-Matcher.ps1')
     Initialize-Database

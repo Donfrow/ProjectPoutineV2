@@ -162,7 +162,7 @@
         break;
     }
     if (["callback","voicemail"].includes(node.kind) && nodes.some(n => n.kind === (node.kind === "callback" ? "voicemail" : "callback"))) {
-      hint("Callbacks and voicemail require separate voice workflows.");
+      hint("Use one queue and a disposable local binding with media. Callback requests stay queued without dialing or station delivery. Managed numbers are unavailable.");
     }
     const exits = [...new Set([...ui.exits(node),...Object.keys(node.exits || {})])];
     if (exits.length) {

@@ -48,12 +48,6 @@ func callbackNodeIssue(node Node, nodes []Node, bookingPreview bool) *Issue {
 		return &Issue{Code: "callback_confirmation_required", NodeID: node.ID, Field: "exits",
 			Message: "Connect Callback only to digit:1 from a one-choice local Menu."}
 	}
-	for _, target := range nodes {
-		if target.Kind == VoiceVoicemail {
-			return &Issue{Code: "callback_voicemail_mixed", NodeID: node.ID, Field: "kind",
-				Message: "Publish Callback and Voicemail in separate local voice workflows."}
-		}
-	}
 	if len(node.Exits) == 1 && node.Exits["failure"] != "" {
 		fallback := node.Exits["failure"]
 		for _, target := range nodes {
@@ -72,6 +66,56 @@ func callbackNodeIssue(node Node, nodes []Node, bookingPreview bool) *Issue {
 	}
 	return &Issue{Code: "callback_failure_enqueue_required", NodeID: node.ID, Field: "exits",
 		Message: "Connect only Failure to an Enqueue for the same fixed queue."}
+}
+
+// MixedVoice reports whether a publication needs the separate, explicitly
+// enabled local route. Inspect all branches, even those a caller never visits.
+func MixedVoice(graph Graph) bool {
+	var callback, voicemail bool
+	for _, node := range graph.Nodes {
+		callback = callback || node.Kind == VoiceCallback
+		voicemail = voicemail || node.Kind == VoiceVoicemail
+	}
+	return callback && voicemail
+}
+
+// WF-4, CB-1. The one-key confirmation Menu reserves a queue position.
+// Neither an invalid input nor a denied conversion may divert that position
+// to a second destination. Ordinary callbackNodeIssue and voiceEffectIssue
+// still require the dedicated confirmation and an Audio cue before capture.
+func mixedVoiceIssue(graph Graph, booking bool) *Issue {
+	var callbacks, mailboxes int
+	var fallback, queue string
+	for _, n := range graph.Nodes {
+		switch n.Kind {
+		case VoiceCallback:
+			callbacks++
+			fallback = n.Exits["failure"]
+		case VoiceVoicemail:
+			mailboxes++
+		}
+	}
+	if booking || callbacks != 1 || mailboxes != 1 {
+		return &Issue{Code: "mixed_voice_targets", Field: "nodes",
+			Message: "Use one immediate Callback and one Voicemail. Publish scheduled callbacks separately."}
+	}
+	for _, n := range graph.Nodes {
+		switch n.Kind {
+		case "enqueue", VoiceCallback, VoiceVoicemail:
+			target, problem := parseFixedQueue(n)
+			if problem != "" || queue != "" && target != queue {
+				return &Issue{Code: "mixed_voice_queue", NodeID: n.ID, Field: "config.queueId",
+					Message: "Use the same fixed queue for every Enqueue, Callback and Voicemail."}
+			}
+			queue = target
+		case VoiceMenu:
+			if n.Exits["noInput"] != fallback || n.Exits["error"] != fallback {
+				return &Issue{Code: "callback_voicemail_mixed", NodeID: n.ID, Field: "exits",
+					Message: "Connect every Menu No input and Invalid key to the same Enqueue as Callback Failure."}
+			}
+		}
+	}
+	return nil
 }
 
 // EncodeCallbackVariables enforces the storage boundary even if callers

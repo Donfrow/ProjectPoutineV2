@@ -18,20 +18,24 @@ import (
 func routePublishedVoice(ctx context.Context, tx *sql.Tx, b binding, call string, deadline time.Time, media, browser bool, proof *voicewire.Event) (bool, error) {
 	var snapshot []byte
 	var digest, status string
-	var effectsEnabled, voicemailEnabled, callbackEnabled bool
+	var pinned, effectsEnabled, voicemailEnabled, callbackEnabled, mixed bool
 	var customerZone, businessZone string
 	var now time.Time
-	err := tx.QueryRowContext(ctx, `SELECT p.snapshot,p.digest,coalesce(r.status,''),p.effects_enabled,p.voicemail_enabled,p.callback_enabled,
-		coalesce(p.booking_customer_zone,''),p.booking_business_zone,clock_timestamp()
-		FROM v2_voice.workflow_bindings p
+	err := tx.QueryRowContext(ctx, `SELECT p.binding IS NOT NULL,p.snapshot,coalesce(p.digest,''),coalesce(r.status,''),
+		coalesce(p.effects_enabled,false),coalesce(p.voicemail_enabled,false),coalesce(p.callback_enabled,false),
+		coalesce((to_jsonb(b)->>'local_mixed_ivr')::boolean,false),
+		coalesce(p.booking_customer_zone,''),coalesce(p.booking_business_zone,''),clock_timestamp()
+		FROM v2_voice.bindings b
+		LEFT JOIN v2_voice.workflow_bindings p ON b.tenant_id=p.tenant_id AND b.generation=p.binding AND b.queue_id=p.queue_id
 		LEFT JOIN v2_voice.workflow_runs r ON r.tenant_id=p.tenant_id AND r.binding=p.binding AND r.call_id=$3
-		WHERE p.tenant_id=$1 AND p.binding=$2 AND p.queue_id=$4`, b.tenant, b.id, call, b.queue).
-		Scan(&snapshot, &digest, &status, &effectsEnabled, &voicemailEnabled, &callbackEnabled, &customerZone, &businessZone, &now)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
+		WHERE b.tenant_id=$1 AND b.generation=$2 AND b.queue_id=$4`, b.tenant, b.id, call, b.queue).
+		Scan(&pinned, &snapshot, &digest, &status, &effectsEnabled, &voicemailEnabled, &callbackEnabled, &mixed, &customerZone, &businessZone, &now)
 	if err != nil || (status != "" && status != "running") {
 		return true, err
+	}
+	if !pinned {
+		// Missing mixed publication must never bypass the IVR into a queue.
+		return mixed, nil
 	}
 	var live bool
 	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM v2_voice.calls c
@@ -49,6 +53,20 @@ func routePublishedVoice(ctx context.Context, tx *sql.Tx, b binding, call string
 	trace := []workflow.Visit{}
 	var graph workflow.Graph
 	if json.Unmarshal(snapshot, &graph) == nil && graph.Channel == "voice" {
+		// Do not run even the live queue arm of a mixed publication unless
+		// this generation explicitly opted in. A private recipient is never
+		// interchangeable with the local fixture, including after restart.
+		if workflow.MixedVoice(graph) != mixed ||
+			mixed && (!effectsEnabled || !callbackEnabled || !voicemailEnabled || b.privateCallback) {
+			return true, saveWorkflowRun(ctx, tx, b, call, status, trace)
+		}
+		if mixed {
+			for _, target := range workflow.VoiceQueueTargets(graph) {
+				if target.QueueID != b.queue {
+					return true, saveWorkflowRun(ctx, tx, b, call, "queue_unavailable", trace)
+				}
+			}
+		}
 		validate := workflow.ValidateSynthetic
 		var outcomes map[string]workflow.VoiceOutcome
 		if effectsEnabled {

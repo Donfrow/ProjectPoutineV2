@@ -117,3 +117,57 @@ func TestVoiceCallbackGraphRejectsUnsafeBranches(t *testing.T) {
 		})
 	}
 }
+
+func TestMixedVoiceBranches(t *testing.T) {
+	newGraph := func() Graph {
+		g := callbackGraph()
+		g.Nodes[0].Exits["next"] = "choose"
+		g.Nodes = append(g.Nodes,
+			Node{ID: "choose", Kind: VoiceMenu, Config: json.RawMessage(`{"digits":["1","2"]}`),
+				Exits: map[string]string{"digit:1": "prepare", "digit:2": "cue", "noInput": "fallback", "error": "fallback"}},
+			Node{ID: "cue", Kind: VoiceAudio, Config: json.RawMessage(`{}`), Exits: map[string]string{"next": "mail"}},
+			Node{ID: "mail", Kind: VoiceVoicemail, Config: g.Nodes[4].Config})
+		return g
+	}
+	g := newGraph()
+	if !MixedVoice(g) || len(ValidateBookedVoiceGraph(g)) == 0 || len(ValidateSynthetic(g)) == 0 {
+		t.Fatal("mixed voice must use standard voice publication")
+	}
+	input := PreviewInput{Graph: g, VoiceEffects: true, VoiceOutcomes: map[string]VoiceOutcome{"choose": VoiceChosen}}
+	if p := Preview(t.Context(), input); p.Status != VoiceEffectPending || p.PendingVoiceEffect.NodeID != "confirm" ||
+		p.PendingVoiceEffect.CallbackQueueID != fixtureQueue || p.CallbackQueueID != "" {
+		t.Fatalf("confirmation required before conversion: %+v", p)
+	}
+	input.VoiceOutcomes["confirm"] = VoiceChosen
+	input.CallbackFailed = true
+	if p := Preview(t.Context(), input); p.Status != EnqueuePlanned || p.EnqueueQueueID != fixtureQueue {
+		t.Fatalf("denied conversion must preserve queue position: %+v", p)
+	}
+	input.CallbackFailed = false
+	input.VoiceOutcomes = map[string]VoiceOutcome{"choose": VoiceAlternative, "cue": VoicePlayed, "mail": VoiceRecorded}
+	if p := Preview(t.Context(), input); p.Status != VoicemailPlanned || p.VoicemailQueueID != fixtureQueue {
+		t.Fatalf("voicemail branch: %+v", p)
+	}
+	input.VoiceOutcomes["confirm"] = VoiceChosen
+	if p := Preview(t.Context(), input); p.Status != "invalid_input" || p.CallbackQueueID != "" || p.VoicemailQueueID != "" {
+		t.Fatalf("cross-branch confirmation: %+v", p)
+	}
+	for name, change := range map[string]func(Graph){
+		"other mailbox queue": func(g Graph) {
+			g.Nodes[7].Config = json.RawMessage(`{"queueId":"11111111-2222-3333-4444-555555555555"}`)
+		},
+		"ungreeted mailbox":  func(g Graph) { g.Nodes[5].Exits["digit:2"] = "mail" },
+		"implicit voicemail": func(g Graph) { g.Nodes[5].Exits["noInput"] = "cue" },
+		"booked callback": func(g Graph) {
+			g.Nodes[3].Config = json.RawMessage(`{"queueId":"` + fixtureQueue + `","callAtVariable":"when"}`)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			g := newGraph()
+			change(g)
+			if len(ValidateVoiceGraph(g)) == 0 || len(ValidateBookedVoiceGraph(g)) == 0 {
+				t.Fatal("accepted an unsafe mixed voice graph")
+			}
+		})
+	}
+}

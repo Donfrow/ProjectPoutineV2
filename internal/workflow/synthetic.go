@@ -32,6 +32,11 @@ func validateExecutionGraph(graph Graph, voiceEffects, bookingPreview bool) []Is
 
 	nonCuePredecessors := make(map[string]bool)
 	if voiceEffects {
+		if MixedVoice(graph) {
+			if issue := mixedVoiceIssue(graph, bookingPreview); issue != nil {
+				return []Issue{*issue}
+			}
+		}
 		for _, node := range graph.Nodes {
 			if node.Kind != VoiceAudio {
 				for _, target := range node.Exits {

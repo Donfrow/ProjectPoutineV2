@@ -24,6 +24,28 @@ ALTER TABLE v2_voice.bindings ADD COLUMN IF NOT EXISTS local_callback_reservatio
 ALTER TABLE v2_voice.bindings ADD COLUMN IF NOT EXISTS hold_enabled boolean NOT NULL DEFAULT false;
 ALTER TABLE v2_voice.bindings ADD COLUMN IF NOT EXISTS transfer_agent_id uuid;
 ALTER TABLE v2_voice.bindings ADD COLUMN IF NOT EXISTS transfer_queue_id uuid;
+-- WF-4, CB-1. A mixed route is dedicated to the local fixture for the
+-- lifetime of the generation. The optional tenant migration can be installed
+-- before or after this schema. Neither order may allow a later DID promotion.
+ALTER TABLE v2_voice.bindings ADD COLUMN IF NOT EXISTS local_mixed_ivr boolean NOT NULL DEFAULT false;
+CREATE UNIQUE INDEX IF NOT EXISTS binding_ivr_mode ON v2_voice.bindings(generation,local_mixed_ivr);
+CREATE OR REPLACE FUNCTION v2_voice.guard_mixed_ivr() RETURNS trigger
+LANGUAGE plpgsql SET search_path=pg_catalog AS $$
+BEGIN
+    IF (TG_OP='UPDATE' AND NEW.local_mixed_ivr <> OLD.local_mixed_ivr)
+       OR (NEW.local_mixed_ivr AND ((NEW.enabled AND NOT NEW.media_enabled)
+           OR NEW.local_callback_offers OR NEW.local_callback_reservations
+           OR NEW.transfer_agent_id IS NOT NULL OR NEW.transfer_queue_id IS NOT NULL
+           OR to_jsonb(NEW)->>'tenant_did_id' IS NOT NULL)) THEN
+        RAISE EXCEPTION 'Use a fresh local mixed IVR generation with media and without DID, station or transfer grants'
+            USING ERRCODE='23514';
+    END IF;
+    RETURN NEW;
+END $$;
+REVOKE ALL ON FUNCTION v2_voice.guard_mixed_ivr() FROM PUBLIC;
+DROP TRIGGER IF EXISTS guard_mixed_ivr ON v2_voice.bindings;
+CREATE TRIGGER guard_mixed_ivr BEFORE INSERT OR UPDATE ON v2_voice.bindings
+    FOR EACH ROW EXECUTE FUNCTION v2_voice.guard_mixed_ivr();
 ALTER TABLE v2_voice.bindings DROP CONSTRAINT IF EXISTS binding_transfer_grant;
 ALTER TABLE v2_voice.bindings ADD CONSTRAINT binding_transfer_grant CHECK (
     (transfer_agent_id IS NULL AND transfer_queue_id IS NULL) OR
@@ -262,12 +284,68 @@ CREATE TABLE IF NOT EXISTS v2_voice.workflow_bindings (
 ALTER TABLE v2_voice.workflow_bindings ADD COLUMN IF NOT EXISTS effects_enabled boolean NOT NULL DEFAULT false;
 ALTER TABLE v2_voice.workflow_bindings ADD COLUMN IF NOT EXISTS voicemail_enabled boolean NOT NULL DEFAULT false;
 ALTER TABLE v2_voice.workflow_bindings ADD COLUMN IF NOT EXISTS callback_enabled boolean NOT NULL DEFAULT false;
+ALTER TABLE v2_voice.workflow_bindings ADD COLUMN IF NOT EXISTS local_mixed_ivr boolean NOT NULL DEFAULT false;
 -- Fixed local fixture identity. Zone settings belong to the operator, never to workflow text.
 ALTER TABLE v2_voice.workflow_bindings ADD COLUMN IF NOT EXISTS booking_business_zone text NOT NULL DEFAULT 'UTC';
 ALTER TABLE v2_voice.workflow_bindings ADD COLUMN IF NOT EXISTS booking_customer_zone text;
 ALTER TABLE v2_voice.workflow_bindings DROP CONSTRAINT IF EXISTS workflow_callback_binding;
 ALTER TABLE v2_voice.workflow_bindings ADD CONSTRAINT workflow_callback_binding
-    CHECK (NOT callback_enabled OR (effects_enabled AND NOT voicemail_enabled));
+    CHECK ((NOT callback_enabled OR effects_enabled) AND local_mixed_ivr=(callback_enabled AND voicemail_enabled));
+ALTER TABLE v2_voice.workflow_bindings DROP CONSTRAINT IF EXISTS workflow_ivr_mode;
+ALTER TABLE v2_voice.workflow_bindings ADD CONSTRAINT workflow_ivr_mode FOREIGN KEY(binding,local_mixed_ivr)
+    REFERENCES v2_voice.bindings(generation,local_mixed_ivr);
+
+-- Match the immutable publication byte for byte. The operator and workflow
+-- validator both check *all* targets, including branches not taken at runtime.
+CREATE OR REPLACE FUNCTION v2_voice.guard_mixed_publication() RETURNS trigger
+LANGUAGE plpgsql SET search_path=pg_catalog AS $$
+DECLARE nodes jsonb;
+BEGIN
+    IF TG_OP='UPDATE' AND NEW IS NOT DISTINCT FROM OLD THEN RETURN NEW; END IF;
+    IF TG_OP<>'INSERT' AND OLD.local_mixed_ivr AND
+        (SELECT enabled OR NOT drained FROM v2_voice.bindings WHERE generation=OLD.binding FOR UPDATE) THEN
+        RAISE EXCEPTION 'Drain the mixed IVR generation before removing its publication' USING ERRCODE='23514';
+    END IF;
+    IF TG_OP='DELETE' THEN RETURN OLD; END IF;
+    IF NOT NEW.local_mixed_ivr THEN RETURN NEW; END IF;
+    SELECT convert_from(r.snapshot,'UTF8')::jsonb->'nodes' INTO nodes
+      FROM v2_workflow.revisions r JOIN v2_workflow.workflows w ON w.tenant_id=r.tenant_id AND w.id=r.workflow_id
+      WHERE r.tenant_id=NEW.tenant_id AND r.workflow_id=NEW.workflow_id AND r.number=NEW.revision
+        AND w.channel='voice' AND w.role='standard' AND w.active=r.number
+        AND r.snapshot=NEW.snapshot AND r.digest=NEW.digest AND r.digest=encode(sha256(r.snapshot),'hex')
+      FOR SHARE OF w;
+    IF nodes IS NULL OR jsonb_typeof(nodes)<>'array' OR NOT (
+        SELECT count(*) FILTER (WHERE n->>'kind'='callback')=1
+            AND count(*) FILTER (WHERE n->>'kind'='voicemail')=1
+            AND count(*) FILTER (WHERE n->>'kind'='enqueue')>0
+            AND bool_and(n->'config' IS NOT DISTINCT FROM jsonb_build_object('queueId',NEW.queue_id))
+        FROM jsonb_array_elements(nodes) n WHERE n->>'kind' IN ('callback','voicemail','enqueue')
+    ) THEN
+        RAISE EXCEPTION 'Pin the published mixed IVR and its single fixed queue' USING ERRCODE='23514';
+    END IF;
+    RETURN NEW;
+END $$;
+REVOKE ALL ON FUNCTION v2_voice.guard_mixed_publication() FROM PUBLIC;
+DROP TRIGGER IF EXISTS guard_mixed_publication ON v2_voice.workflow_bindings;
+CREATE TRIGGER guard_mixed_publication BEFORE INSERT OR UPDATE OR DELETE ON v2_voice.workflow_bindings
+    FOR EACH ROW EXECUTE FUNCTION v2_voice.guard_mixed_publication();
+
+-- The route tool inserts the generation first, and the pin in the same
+-- transaction. A partial configuration must never admit a direct queue call.
+CREATE OR REPLACE FUNCTION v2_voice.require_mixed_publication() RETURNS trigger
+LANGUAGE plpgsql SET search_path=pg_catalog AS $$
+BEGIN
+    IF EXISTS (SELECT FROM v2_voice.bindings WHERE generation=NEW.generation AND enabled)
+       AND NOT EXISTS (SELECT FROM v2_voice.workflow_bindings WHERE binding=NEW.generation AND local_mixed_ivr) THEN
+        RAISE EXCEPTION 'The local mixed IVR requires a published workflow' USING ERRCODE='23514';
+    END IF;
+    RETURN NULL;
+END $$;
+REVOKE ALL ON FUNCTION v2_voice.require_mixed_publication() FROM PUBLIC;
+DROP TRIGGER IF EXISTS require_mixed_publication ON v2_voice.bindings;
+CREATE CONSTRAINT TRIGGER require_mixed_publication AFTER INSERT OR UPDATE OF enabled ON v2_voice.bindings
+    DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.enabled AND NEW.local_mixed_ivr)
+    EXECUTE FUNCTION v2_voice.require_mixed_publication();
 
 CREATE TABLE IF NOT EXISTS v2_voice.workflow_runs (
     tenant_id uuid NOT NULL,

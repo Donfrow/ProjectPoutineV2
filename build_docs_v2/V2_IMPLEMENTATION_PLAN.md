@@ -7,6 +7,10 @@ gateway and the existing owners. Every request checks current role and
 tenant. Workspace requests pin the displayed account. The historical
 range is a half-open interval of up to 31 civil days in an IANA zone.
 
+The [deployment and checks](evidence/core-services-2026-12-26/workspaces.md)
+qualify ten workflows in isolated Linux. Outcome 7 also passed with
+projected review facts but awaits continuous Quality synchronization.
+
 | Outcome | Contract and owner |
 |---|---|
 | 1, 2, 5, 6, 7, 8. Size queue demand, compare handled work by agent, investigate abandonment, trace transfers, assess review coverage and measure disposition mix | Reporting, `GET /api/reporting/analysis` with `from`, `to`, `zone`, `view` and interval for trends. REP-1/2, HRP-2/3/5. |

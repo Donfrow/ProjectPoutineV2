@@ -2,6 +2,17 @@
 
 **Standing direction for all builds and updates.** Local Docker and production share [one V2 architecture](V2_ARCHITECTURE.md#architecture-parity). Docker Desktop hosts local V2 only. The production Kubernetes cluster runs the same tested application images. Follow the [production implementation standard](SYSTEM_BUILD_SPEC.md#production-implementation-standard), record configuration differences and keep unverified production requirements open. Limit disposable resources to isolated tests.
 
+**December 26, O1.** [Ten workspace workflows](evidence/core-services-2026-12-26/workspaces.md)
+passed in isolated Linux. Reporting has seven new operational views under
+**Explore this period**. Supervisor can inspect waiting work and individual
+assignments. Agent can find their own pickups in **My handled work**.
+The additional review coverage view requires explicitly projected review
+facts. Continuous review synchronization is open. See the
+[contracts](V2_IMPLEMENTATION_PLAN.md#o1-reporting-agent-history-and-live-supervision),
+[decision](CORE_SERVICE_WORK.md#o1-reporting-and-work-history) and
+[upgrade procedure](../deploy/local/core-services.md#reporting-and-live-work).
+The installed cluster is unchanged.
+
 **December 26, architecture review.** The [V2 architecture and resilience audit](V2_ARCHITECTURE.md)
 maps the service profiles, shared stores and worker startup paths at `b5831f0f`.
 Before expanding capacity, review the [prioritized findings](V2_ARCHITECTURE.md#findings-and-owners)

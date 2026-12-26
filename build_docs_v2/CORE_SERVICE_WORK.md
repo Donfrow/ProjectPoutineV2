@@ -1,5 +1,36 @@
 # Core service implementation and verification
 
+## O1 reporting and work history
+
+December 26, 2026. The independent decision approved O1 v1, iteration 1
+at **86/100** for isolated deployment. The proposal covered eight
+Reporting views, two Supervisor views and personal history. The
+[verification record](evidence/core-services-2026-12-26/workspaces.md)
+counts ten outcomes and records the additional Quality dependency.
+
+| Dimension | Points | Basis and remaining uncertainty |
+|---|---:|---|
+| Security | 22/25 | Session pinning, narrow grants and forced row security. A privileged function requires separate tests for missing scope and excess access. |
+| Scalability | 15/20 | Bounded civil dates, page seeks and indexed task reads. Large historical aggregations and concurrent polling still need load measurements. |
+| Architecture | 23/25 | Current owners provide immutable pickup and receipt facts. Reporting depends on the shared database and projector freshness. |
+| User experience | 13/15 | Separate intake and handling times, visible denominators, and recovery from stale results. Very busy periods require narrower filters. |
+| Functionality | 13/15 | Eleven distinct questions can be answered from available facts. Missing older records cannot be inferred. |
+
+The [contracts](V2_IMPLEMENTATION_PLAN.md#o1-reporting-agent-history-and-live-supervision)
+keep assignment history with Routing and aggregate reads with Reporting.
+This avoids copying contact data into History or granting general access
+to Routing, Identity or the export service. The tradeoff is an indexed
+owner lookup for each selected stage that needs metadata. Current names
+can change. The original disposition label comes from the receipt.
+
+Independent challenge identified late arrivals, ties at the last displayed
+row, stale queue membership and reopened evaluations. Lead review added
+fresh session checks after slow reads, a stricter routine privilege check,
+and explicit labeling of review coverage. The acceptance tests exercise
+the two repeated local hours separately. The [upgrade and rollback guide](../deploy/local/core-services.md#reporting-and-live-work)
+covers the existing profiles. No change to live voice or the hosted
+release decision follows from this work.
+
 ## C15 to C17 station control decisions
 
 December 26, 2026. Independent review approved **T3 v1, iteration 1, at

@@ -26,6 +26,8 @@ node deploy/local/Test-TaskRouter.cjs
 node deploy/local/Test-TaskRouter.cjs --callback-service
 node deploy/local/Test-CallbackNext.cjs --digital
 node deploy/local/Test-ReportingChrome.cjs
+node cmd/platform/records.chrome.cjs
+node cmd/platform/work-history.chrome.cjs
 $tests = Get-ChildItem cmd/platform -File -Filter '*.test.*' | ForEach-Object { $_.FullName }
 node --test --test-isolation=none $tests deploy/local/CoreServices.test.cjs deploy/local/ConnectorLab.test.cjs deploy/local/StandaloneConnectors.test.cjs deploy/local/FreeSwitchTopology.test.cjs
 node postman/collection.mjs
@@ -176,6 +178,45 @@ connections. The default sixteen profiles use up to 82 connections across
 connections across 25 pods. Budget one more connection per monitored pod,
 plus gateway and host capacity. Verify the actual site limits first.
 Each replica admits 16 concurrent API requests.
+
+## Reporting and live work
+
+The [O1 reads](../../build_docs_v2/V2_IMPLEMENTATION_PLAN.md#o1-reporting-agent-history-and-live-supervision)
+use the existing Reporting and Live Supervision profiles and the tenant
+Router. There is no extra worker or credential. Confirm the enabled service
+selection before a site upgrade. Keep the restrictions on callback
+lifecycle and private profile combinations.
+
+1. Follow [Before rollout](#before-rollout). Use the normal schema owner
+   migrations in [Start-Platform](Start-Platform.ps1) and
+   [Start-History](Start-History.ps1). Verify Identity, the
+   [Routing schema](../../internal/routing/schema.sql), the
+   [session check](../../internal/voice/callback_position.sql) and History
+   before the [reporting grants](../../internal/operations/history_grants.sql).
+   On first install the grants wait for History. Schedule the index builds
+   for a maintenance window. Keep the existing upgrade guards in place.
+2. Check Reporting readiness with its non-owner login. The stage function
+   needs forced row security and only the owner and Reporting may execute
+   it. Restore the migration and remove any extra grants if readiness fails.
+   Do not grant table access to resolve a missing label.
+3. Roll the selected private readers, Tenant Portal and tenant Platform
+   together with matching application versions. Confirm the portal serves
+   both new scripts. Use fresh synthetic work in the authorized site.
+   Sign in as Reporting and select **Routing report → Explore this period**.
+   Compare an intake receipt with its queue visit, then check the agent,
+   disposition and measured intervals. Allow time for event delivery.
+   **Download fresh CSV** still exports the summary only.
+4. In Supervisor, choose an assigned queue under **Waiting work and offers**
+   and an agent under **Current assignments**. Verify the work moves
+   from an offer to an assignment. Remove queue access and confirm the
+   rows disappear. In Agent, open **My handled work**, search the pickup
+   date, then check the same reference is absent for a different agent.
+5. After a process replacement, rerun the reads and check new work too.
+   If results lag, check the relay, stream and projector before assuming
+   the customer abandoned. If rollback is necessary, restore the previous
+   portal, gateway and reader images and service selection together.
+   Leave the additive indexes and function in place until no dependent
+   reader remains. No historical rows need rewriting.
 
 ## Report exports
 

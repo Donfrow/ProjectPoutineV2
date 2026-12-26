@@ -15,7 +15,7 @@ func lifecycleError(w http.ResponseWriter, err error) {
 		return
 	}
 	if errors.Is(err, identity.ErrConflict) {
-		write(w, 409, map[string]string{"error": "Lifecycle change unavailable. Check current access, active work and revision."})
+		write(w, 409, map[string]string{"error": "Check owner access, active work and revision. Reconcile pending calls and drain any transfer route for this agent."})
 		return
 	}
 	writeError(w, err)

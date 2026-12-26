@@ -198,3 +198,121 @@ END;
 $$;
 REVOKE ALL ON FUNCTION v2_identity.routing_presence(uuid,bytea,text,uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION v2_identity.routing_presence(uuid,bytea,text,uuid) TO v2_routing;
+
+-- OPC-6 / PHN-1. A station identifies one active agent account. It is
+-- independent of an operator extension, SIP registrations and tab leases.
+ALTER TABLE v2_identity.tenants
+    ADD COLUMN IF NOT EXISTS station_limit integer NOT NULL DEFAULT 10000 CHECK (station_limit BETWEEN 0 AND 100000),
+    ADD COLUMN IF NOT EXISTS station_count integer NOT NULL DEFAULT 0 CHECK (station_count BETWEEN 0 AND station_limit);
+GRANT SELECT(station_count,station_limit) ON v2_identity.tenants TO v2_operator;
+
+-- Recheck the creating administrator after password hashing and any wait
+-- for a seat. A concurrent logout cannot pass this point until commit.
+CREATE OR REPLACE FUNCTION v2_identity.lock_admin_session(fingerprint bytea)
+RETURNS boolean LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+SET search_path=pg_catalog SET lock_timeout='500ms' AS $$
+DECLARE t uuid:=nullif(current_setting('app.current_tenant',true),'')::uuid;
+BEGIN
+    IF t IS NULL OR octet_length(fingerprint) IS DISTINCT FROM 32 THEN RETURN false; END IF;
+    PERFORM FROM v2_identity.sessions s WHERE s.tenant_id=t AND s.token_hash=fingerprint FOR KEY SHARE;
+    IF NOT FOUND THEN RETURN false; END IF;
+    RETURN EXISTS(SELECT FROM v2_identity.sessions s
+        JOIN v2_identity.users u ON (u.tenant_id,u.id)=(s.tenant_id,s.user_id)
+        JOIN v2_identity.tenants a ON a.id=s.tenant_id
+        WHERE s.tenant_id=t AND s.token_hash=fingerprint AND s.expires_at>clock_timestamp()
+          AND a.active AND u.active AND u.role='admin');
+END;
+$$;
+REVOKE ALL ON FUNCTION v2_identity.lock_admin_session(bytea) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION v2_identity.lock_admin_session(bytea) TO v2_identity;
+
+CREATE TABLE IF NOT EXISTS v2_identity.agent_stations (
+    tenant_id uuid NOT NULL,
+    user_id uuid NOT NULL,
+    id uuid NOT NULL DEFAULT gen_random_uuid(),
+    PRIMARY KEY (tenant_id,user_id),
+    UNIQUE (tenant_id,id),
+    FOREIGN KEY (tenant_id,user_id) REFERENCES v2_identity.users(tenant_id,id) ON DELETE CASCADE
+);
+ALTER TABLE v2_identity.agent_stations ENABLE ROW LEVEL SECURITY;
+ALTER TABLE v2_identity.agent_stations FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS station_scope ON v2_identity.agent_stations;
+CREATE POLICY station_scope ON v2_identity.agent_stations TO v2_schema_owner,v2_identity
+    USING (tenant_id=nullif(current_setting('app.current_tenant',true),'')::uuid)
+    WITH CHECK (tenant_id=nullif(current_setting('app.current_tenant',true),'')::uuid);
+REVOKE ALL ON v2_identity.agent_stations FROM PUBLIC,v2_identity,v2_operator,v2_routing;
+GRANT SELECT ON v2_identity.agent_stations TO v2_identity;
+
+CREATE OR REPLACE FUNCTION v2_identity.station_capacity()
+RETURNS TABLE(used integer, maximum integer) LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path=pg_catalog AS $$
+    SELECT station_count,station_limit FROM v2_identity.tenants
+    WHERE id=nullif(current_setting('app.current_tenant',true),'')::uuid AND active
+$$;
+REVOKE ALL ON FUNCTION v2_identity.station_capacity() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION v2_identity.station_capacity() TO v2_identity;
+
+CREATE OR REPLACE FUNCTION v2_identity.maintain_station() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog SET lock_timeout='2s' AS $$
+DECLARE
+    had boolean := TG_OP<>'INSERT' AND OLD.active AND OLD.role='agent';
+    needs boolean := TG_OP<>'DELETE' AND NEW.active AND NEW.role='agent';
+    t uuid := coalesce(NEW.tenant_id,OLD.tenant_id);
+    prev text := current_setting('app.current_tenant',true);
+BEGIN
+    IF TG_OP='UPDATE' AND (had OR needs) AND (OLD.tenant_id,OLD.id)<>(NEW.tenant_id,NEW.id) THEN
+        RAISE EXCEPTION 'agent identity cannot change' USING ERRCODE='23514';
+    END IF;
+    IF had<>needs THEN
+        IF TG_WHEN='BEFORE' THEN
+            -- Take the lifecycle lock before the INSERT's tenant FK lock.
+            -- Charge only in AFTER so a duplicate DO NOTHING is harmless.
+            PERFORM pg_advisory_xact_lock(hashtextextended(t::text,963634));
+        ELSE
+            PERFORM set_config('app.current_tenant',t::text,true);
+            IF needs THEN
+                UPDATE v2_identity.tenants SET station_count=station_count+1
+                WHERE id=t AND active AND station_count<station_limit;
+                IF NOT FOUND THEN RAISE EXCEPTION 'agent station unavailable' USING ERRCODE='P7147'; END IF;
+                INSERT INTO v2_identity.agent_stations(tenant_id,user_id) VALUES(t,NEW.id);
+            ELSE
+                DELETE FROM v2_identity.agent_presence WHERE tenant_id=t AND user_id=OLD.id;
+                -- A physical user delete can already have cascaded.
+                DELETE FROM v2_identity.agent_stations WHERE tenant_id=t AND user_id=OLD.id;
+                UPDATE v2_identity.tenants SET station_count=station_count-1 WHERE id=t;
+            END IF;
+            PERFORM set_config('app.current_tenant',coalesce(prev,''),true);
+        END IF;
+    END IF;
+    IF TG_OP='DELETE' THEN RETURN OLD; END IF;
+    RETURN NEW;
+END;
+$$;
+REVOKE ALL ON FUNCTION v2_identity.maintain_station() FROM PUBLIC;
+DROP TRIGGER IF EXISTS station_lock ON v2_identity.users;
+CREATE TRIGGER station_lock BEFORE INSERT OR UPDATE OF active,role,id,tenant_id OR DELETE ON v2_identity.users
+    FOR EACH ROW EXECUTE FUNCTION v2_identity.maintain_station();
+DROP TRIGGER IF EXISTS station_sync ON v2_identity.users;
+CREATE TRIGGER station_sync AFTER INSERT OR UPDATE OF active,role,id,tenant_id OR DELETE ON v2_identity.users
+    FOR EACH ROW EXECUTE FUNCTION v2_identity.maintain_station();
+
+-- Upgrade existing accounts, including retained accounts of suspended
+-- tenants. Reapplying preserves every station id and reconciles counts.
+DO $$
+DECLARE t uuid; n integer; prev text:=current_setting('app.current_tenant',true);
+BEGIN
+    FOR t IN SELECT id FROM v2_identity.tenants ORDER BY id LOOP
+        PERFORM set_config('app.current_tenant',t::text,true);
+        INSERT INTO v2_identity.agent_stations(tenant_id,user_id)
+          SELECT tenant_id,id FROM v2_identity.users WHERE tenant_id=t AND active AND role='agent'
+          ON CONFLICT(tenant_id,user_id) DO NOTHING;
+        SELECT count(*) INTO n FROM v2_identity.agent_stations WHERE tenant_id=t;
+        -- Grandfather a legacy directory above the default without granting
+        -- extra seats. An already configured lower ceiling must still fail.
+        UPDATE v2_identity.tenants SET station_count=n,
+            station_limit=CASE WHEN station_count=0 AND station_limit=10000 THEN greatest(n,station_limit) ELSE station_limit END
+            WHERE id=t AND station_count<>n;
+    END LOOP;
+    PERFORM set_config('app.current_tenant',coalesce(prev,''),true);
+END;
+$$;

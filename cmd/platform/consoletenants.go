@@ -8,20 +8,23 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+
+	"projectpoutinev2/internal/identity"
 )
 
 type consoleTenant struct {
-	ID        string           `json:"id"`
-	Name      string           `json:"name"`
-	Slug      string           `json:"slug"`
-	Active    bool             `json:"active"`
-	WorkClear bool             `json:"workClear"`
-	Archived  bool             `json:"archived"`
-	Revision  int64            `json:"revision,string"`
-	Lifecycle int64            `json:"lifecycle,string"`
-	Quality   *bool            `json:"quality"`
-	Channels  []string         `json:"channels"`
-	Limits    map[string]int64 `json:"limits"`
+	ID           string           `json:"id"`
+	Name         string           `json:"name"`
+	Slug         string           `json:"slug"`
+	Active       bool             `json:"active"`
+	WorkClear    bool             `json:"workClear"`
+	Archived     bool             `json:"archived"`
+	Revision     int64            `json:"revision,string"`
+	Lifecycle    int64            `json:"lifecycle,string"`
+	Quality      *bool            `json:"quality"`
+	Channels     []string         `json:"channels"`
+	Limits       map[string]int64 `json:"limits"`
+	StationCount int              `json:"stationCount"`
 }
 
 type consoleTenantChange struct {
@@ -88,7 +91,7 @@ func (app *application) consoleListTenants(w http.ResponseWriter, r *http.Reques
 	}
 	rows, err := app.systemAccounts.db.QueryContext(r.Context(), `SELECT t.id::text,t.name,t.slug,t.active,
  coalesce(c.archived,false),coalesce(c.revision,0),v2_identity.console_lifecycle_revision(t.id),
- c.quality,coalesce(c.channels,'[]'),coalesce(c.limits,'{}'),v2_identity.console_work_clear(t.id)
+ c.quality,coalesce(c.channels,'[]'),coalesce(c.limits,'{}'),v2_identity.console_work_clear(t.id),t.station_count
  FROM v2_identity.tenants t LEFT JOIN v2_identity.console_tenants c ON c.tenant_id=t.id ORDER BY t.slug`)
 	if err != nil {
 		writeError(w, err)
@@ -99,7 +102,7 @@ func (app *application) consoleListTenants(w http.ResponseWriter, r *http.Reques
 	for rows.Next() {
 		var t consoleTenant
 		var channels, limits []byte
-		if err := rows.Scan(&t.ID, &t.Name, &t.Slug, &t.Active, &t.Archived, &t.Revision, &t.Lifecycle, &t.Quality, &channels, &limits, &t.WorkClear); err != nil {
+		if err := rows.Scan(&t.ID, &t.Name, &t.Slug, &t.Active, &t.Archived, &t.Revision, &t.Lifecycle, &t.Quality, &channels, &limits, &t.WorkClear, &t.StationCount); err != nil {
 			writeError(w, err)
 			return
 		}
@@ -147,6 +150,10 @@ func (app *application) consoleChangeTenant(w http.ResponseWriter, r *http.Reque
 	}
 	defer tx.Rollback()
 	removed, err := applyConsoleTenant(ctx, tx, id, in)
+	if identity.StationUnavailable(err) {
+		write(w, 409, map[string]string{"error": "Station limit is below current usage. Refresh and increase the limit or retire unused agent accounts first."})
+		return
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		write(w, 409, map[string]string{"error": "Change unavailable. Refresh the tenant and check its status, active work and remaining sessions."})
 		return
@@ -218,7 +225,8 @@ var tenantLimitCatalogue = []tenantLimitDefinition{
 	{"Telephony and messaging", "capacity.domain", "SIP domains", "count", 1000, 0, 10000},
 	{"Telephony and messaging", "capacity.trunk", "SIP trunks", "count", 1000, 0, 10000},
 	{"Telephony and messaging", "capacity.extension", "Extensions", "count", 10000, 0, 100000},
-	{"Telephony and messaging", "capacity.plan", "Dial plans", "count", 1000, 0, 10000},
+	{"Telephony and messaging", "capacity.station", "Agent stations", "count", 10000, 0, 100000},
+	{"Telephony and messaging", "capacity.plan", "Switch dial plans", "count", 1000, 0, 10000},
 	{"Telephony and messaging", "capacity.did", "DIDs", "count", 10000, 0, 100000},
 	{"Telephony and messaging", "capacity.callerid", "Caller ID rules", "count", 1000, 0, 10000},
 	{"Telephony and messaging", "capacity.smsprovider", "SMS providers", "count", 1000, 0, 10000},

@@ -504,7 +504,7 @@ AND rolname NOT IN ('v2_callback_deferral_scan_runtime','v2_callback_deferral_mu
     $routeSql = @'
 BEGIN;
 SELECT pg_advisory_xact_lock(7468827104);
-SELECT pg_advisory_xact_lock(hashtextextended('V2_TENANT_ID'::uuid::text,963634)) WHERE V2_LOCAL_STATION;
+SELECT pg_advisory_xact_lock(hashtextextended('V2_TENANT_ID'::uuid::text,963634)) WHERE V2_LOCAL_STATION OR V2_XFER_AGENT IS NOT NULL;
 DO $route$
 BEGIN
     IF V2_LOCAL_STATION THEN

@@ -11,6 +11,43 @@ REVOKE ALL ON v2_identity.console_tenants FROM PUBLIC, v2_identity, v2_routing;
 GRANT SELECT, INSERT, UPDATE ON v2_identity.console_tenants TO v2_operator;
 GRANT UPDATE(name) ON v2_identity.tenants TO v2_operator;
 
+-- A console save and a concurrent agent creation must spend the same
+-- capacity. Only the trigger can change the effective limit in Identity.
+CREATE OR REPLACE FUNCTION v2_identity.set_station_limit() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog SET lock_timeout='2s' AS $$
+DECLARE
+    t uuid:=coalesce(NEW.tenant_id,OLD.tenant_id);
+    capacity integer:=10000;
+BEGIN
+    IF TG_OP='UPDATE' AND NEW.tenant_id<>OLD.tenant_id THEN
+        RAISE EXCEPTION 'tenant identity cannot change' USING ERRCODE='23514';
+    END IF;
+    PERFORM pg_advisory_xact_lock(hashtextextended(t::text,963634));
+    IF TG_OP<>'DELETE' AND NEW.limits ? 'capacity.station' THEN
+        IF jsonb_typeof(NEW.limits->'capacity.station')<>'number' THEN
+            RAISE EXCEPTION 'invalid station limit' USING ERRCODE='23514';
+        END IF;
+        capacity:=(NEW.limits->>'capacity.station')::integer;
+    END IF;
+    UPDATE v2_identity.tenants SET station_limit=capacity WHERE id=t AND station_count<=capacity;
+    IF NOT FOUND AND EXISTS(SELECT FROM v2_identity.tenants WHERE id=t) THEN
+        RAISE EXCEPTION 'station limit below current usage' USING ERRCODE='P7147';
+    END IF;
+    RETURN NULL;
+END;
+$$;
+REVOKE ALL ON FUNCTION v2_identity.set_station_limit() FROM PUBLIC;
+DROP TRIGGER IF EXISTS station_limit ON v2_identity.console_tenants;
+CREATE TRIGGER station_limit AFTER INSERT OR UPDATE OF limits,tenant_id OR DELETE ON v2_identity.console_tenants
+    FOR EACH ROW EXECUTE FUNCTION v2_identity.set_station_limit();
+
+-- Preserve the exact upgrade ceiling for a large pre-station directory.
+INSERT INTO v2_identity.console_tenants(tenant_id,limits)
+ SELECT id,jsonb_build_object('capacity.station',station_limit)
+ FROM v2_identity.tenants WHERE station_limit>10000 AND NOT EXISTS (
+    SELECT FROM v2_identity.console_tenants c WHERE c.tenant_id=tenants.id AND c.limits ? 'capacity.station')
+ ON CONFLICT(tenant_id) DO UPDATE SET limits=v2_identity.console_tenants.limits || excluded.limits;
+
 -- Expose only the CAS revision, not user identities or session data.
 CREATE OR REPLACE FUNCTION v2_identity.console_lifecycle_revision(t uuid)
 RETURNS bigint LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog

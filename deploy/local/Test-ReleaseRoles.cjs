@@ -200,10 +200,13 @@ function restore(){
  run([...exec,"pg_restore","--exit-on-error","-d",restored,"/tmp/roles.dump"]);
  assert.equal(sql(restored,"SELECT count(*) "+target+" AND u.active"),"1");
  assert.ok(Number(sql(restored,"SELECT count(*) FROM v2_identity.sessions WHERE tenant_id='"+t+"'"))>0);
- sql(restored,"BEGIN; DELETE FROM v2_identity.sessions; INSERT INTO v2_identity.lifecycle_deny(tenant_id,user_id) VALUES ('"+t+"','"+u+"') ON CONFLICT DO NOTHING; UPDATE v2_identity.users SET active=false WHERE tenant_id='"+t+"' AND id='"+u+"'; COMMIT;");
+ // Release the stale assignment before retiring its station, in the same
+ // transaction that restores the deny record and clears old sessions.
+ assert.equal(sql(restored,"BEGIN; DELETE FROM v2_identity.sessions; "+fence+"; INSERT INTO v2_identity.lifecycle_deny(tenant_id,user_id) VALUES ('"+t+"','"+u+"') ON CONFLICT DO NOTHING; UPDATE v2_identity.users SET active=false WHERE tenant_id='"+t+"' AND id='"+u+"'; COMMIT;"),"2");
  assert.equal(sql(restored,"SELECT count(*) "+target+" AND u.active"),"0");
  assert.equal(sql(restored,"SELECT count(*) FROM v2_identity.sessions"),"0");
- assert.equal(sql(restored,fence),"2");
+ assert.equal(sql(restored,fence),"");
+ if(!canary)assert.equal(sql(restored,"SELECT count(*) FROM v2_identity.agent_stations WHERE tenant_id='"+t+"' AND user_id='"+u+"'"),"0");
  assert.equal(sql(restored,`UPDATE v2_routing.interactions SET state='active',revision=revision+1,
  offer_expires_at=NULL WHERE tenant_id='${t}' AND id='${offer}' AND state='offered'
  AND assigned_agent_id='${u}' AND revision=1 RETURNING revision`),"");

@@ -4,10 +4,11 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const vm = require("node:vm");
 
-async function tenant(role, active, installed) {
+async function tenant(role, active, installed, stationCount) {
   class Item {
     children = [];
     isConnected = true;
+    validity = {valid:true};
     append(...items) { this.children.push(...items); }
     replaceChildren(...items) { this.children = items; }
     addEventListener(key, handler) { this[key] = handler; }
@@ -24,8 +25,10 @@ async function tenant(role, active, installed) {
   }
   const root = new Item(), actions = [];
   const ui = {pin(){},run:fn=>fn(),can:()=>role==="owner",async api(path, body) {
-    if (!body) return {operatorServices:installed, catalogue:[], channels:[], tenants:[{
-      name:"Example",slug:"example",id:"tenant",active,archived:false
+    if (!body) return {operatorServices:installed, catalogue:stationCount === undefined ? [] : [{
+      area:"Telephony and messaging",key:"capacity.station",label:"Agent stations",unit:"count",default:10000,min:0,max:100000
+    }], channels:[], tenants:[{
+      name:"Example",slug:"example",id:"tenant",active,archived:false,stationCount,limits:{}
     }]};
     assert.equal(path,"/api/console/tenants/tenant/services");
     actions.push(JSON.parse(JSON.stringify(body)));
@@ -38,6 +41,20 @@ async function tenant(role, active, installed) {
   await context.renderTenants(root,ui,"tenant");
   return {root,actions};
 }
+
+test("OPC-6 station usage also fences a reset to a default below current usage",async()=>{
+  const {root}=await tenant("owner",true,false,12000);
+  const input=root.find("Agent stations (count)").children[0];
+  const save=root.find("Save changes");
+  assert.equal(save.disabled,true);
+  for (const [value,blocked] of [[11999,true],[12000,false],[13000,false],["",true]]) {
+    input.value=String(value);
+    input.valueAsNumber=Number(value);
+    input.oninput();
+    assert.equal(save.disabled,blocked);
+  }
+  assert.ok(root.find("Enter a whole number from 12000 to 100000 for agent stations. Remove unused agent accounts first to lower the limit further."));
+});
 
 test("service actions require an active tenant, explicit installation and the owner role",async()=>{
   for (const args of [["auditor",true,true],["owner",false,true],["owner",true,false]]) {

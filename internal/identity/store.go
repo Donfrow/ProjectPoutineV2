@@ -14,6 +14,8 @@ import (
 	"regexp"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 var (
@@ -63,6 +65,8 @@ type User struct {
 	ID          string `json:"id"`
 	Email       string `json:"email"`
 	DisplayName string `json:"displayName"`
+	StationID   string `json:"stationId,omitempty"`
+	Removable   bool   `json:"removable,omitempty"`
 }
 
 type Staff struct {
@@ -208,18 +212,33 @@ func (s *Store) Tenants(ctx context.Context) ([]Tenant, error) {
 }
 
 func (s *Store) CreateAgent(ctx context.Context, tenant string, input AccountInput) (User, error) {
-	return s.createUser(ctx, tenant, input, "agent")
+	return s.createUser(ctx, tenant, input, "agent", nil)
+}
+
+// CreateAgentForAdmin binds the station write to a live signed-in admin.
+func (s *Store) CreateAgentForAdmin(ctx context.Context, token string, input AccountInput) (User, error) {
+	tenant, fingerprint, ok := sessionKey(token)
+	if !ok {
+		return User{}, ErrSession
+	}
+	return s.createUser(ctx, tenant, input, "agent", fingerprint[:])
+}
+
+// StationUnavailable also covers a quota decrease racing the last seat.
+func StationUnavailable(err error) bool {
+	var pg *pgconn.PgError
+	return errors.As(err, &pg) && pg.Code == "P7147"
 }
 
 func (s *Store) CreateStaff(ctx context.Context, tenant string, input AccountInput, role string) (Staff, error) {
 	if role != "supervisor" && role != "reporting" && role != "quality" {
 		return Staff{}, ErrInvalid
 	}
-	user, err := s.createUser(ctx, tenant, input, role)
+	user, err := s.createUser(ctx, tenant, input, role, nil)
 	return Staff{User: user, Role: role}, err
 }
 
-func (s *Store) createUser(ctx context.Context, tenant string, input AccountInput, role string) (User, error) {
+func (s *Store) createUser(ctx context.Context, tenant string, input AccountInput, role string, adminFingerprint []byte) (User, error) {
 	if !validAccount(&input) {
 		return User{}, ErrInvalid
 	}
@@ -235,6 +254,20 @@ func (s *Store) createUser(ctx context.Context, tenant string, input AccountInpu
 	if err := setTenant(ctx, tx, tenant); err != nil {
 		return User{}, err
 	}
+	if adminFingerprint != nil {
+		// Hashing and a concurrent lifecycle change can outlast a session.
+		// Recheck after the tenant lock, then keep logout behind the insert.
+		if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,963634))`, tenant); err != nil {
+			return User{}, err
+		}
+		var authorized bool
+		if err = tx.QueryRowContext(ctx, `SELECT v2_identity.lock_admin_session($1)`, adminFingerprint).Scan(&authorized); err != nil {
+			return User{}, err
+		}
+		if !authorized {
+			return User{}, ErrSession
+		}
+	}
 	u := User{Email: input.Email, DisplayName: input.DisplayName}
 	err = tx.QueryRowContext(ctx, `INSERT INTO v2_identity.users (tenant_id,email,display_name,role,salt,password_hash)
 		VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (tenant_id,email) DO NOTHING RETURNING id::text`,
@@ -244,6 +277,13 @@ func (s *Store) createUser(ctx context.Context, tenant string, input AccountInpu
 	}
 	if err != nil {
 		return User{}, err
+	}
+	if role == "agent" {
+		err = tx.QueryRowContext(ctx, `SELECT id FROM v2_identity.agent_stations WHERE tenant_id=$1 AND user_id=$2`,
+			tenant, u.ID).Scan(&u.StationID)
+		if err != nil {
+			return User{}, err
+		}
 	}
 	return u, tx.Commit()
 }
@@ -281,18 +321,85 @@ func (s *Store) Agents(ctx context.Context, tenant string) ([]User, error) {
 	return s.agents(ctx, tenant, nil)
 }
 
+type AgentDirectory struct {
+	Agents           []User `json:"agents"`
+	StationCount     int    `json:"stationCount"`
+	StationLimit     int    `json:"stationLimit"`
+	LifecycleEnabled bool   `json:"lifecycleEnabled"`
+}
+
+// Read the total and visible page at one snapshot. A full page of agents
+// must not be mistaken for a full tenant, or a partial page for free seats.
+func (s *Store) AgentDirectory(ctx context.Context, session Session, lifecycle bool, ids []string) (AgentDirectory, error) {
+	if session.Role != "admin" {
+		return AgentDirectory{}, ErrSession
+	}
+	tenant := session.TenantID
+	if ids != nil && !validAgentPage(ids) {
+		return AgentDirectory{}, ErrInvalid
+	}
+	out := AgentDirectory{Agents: []User{}}
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	if err != nil {
+		return out, err
+	}
+	defer tx.Rollback()
+	if err = setTenant(ctx, tx, tenant); err != nil {
+		return out, err
+	}
+	if err = tx.QueryRowContext(ctx, `SELECT used, maximum FROM v2_identity.station_capacity()`).Scan(&out.StationCount, &out.StationLimit); err != nil {
+		return out, err
+	}
+	ready := "false"
+	if lifecycle {
+		if err = tx.QueryRowContext(ctx, `SELECT v2_identity.can_retire_agent($1)`, session.UserID).Scan(&out.LifecycleEnabled); err != nil {
+			return out, err
+		}
+		if out.LifecycleEnabled {
+			ready = "v2_identity.station_removal_ready(u.id)"
+		}
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT u.id,u.email,u.display_name,s.id,`+ready+`
+		FROM v2_identity.users u LEFT JOIN v2_identity.agent_stations s ON (u.tenant_id,u.id)=(s.tenant_id,s.user_id)
+		WHERE u.tenant_id=$1 AND u.role='agent' AND u.active
+		AND ($2::text[] IS NULL OR u.id=ANY($2::text[]::uuid[]))
+		ORDER BY u.display_name,u.id LIMIT $3`, tenant, ids, AgentPageSize)
+	if err != nil {
+		return out, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var u User
+		if err = rows.Scan(&u.ID, &u.Email, &u.DisplayName, &u.StationID, &u.Removable); err != nil {
+			return out, err
+		}
+		out.Agents = append(out.Agents, u)
+	}
+	if err = rows.Err(); err != nil {
+		return out, err
+	}
+	return out, tx.Commit()
+}
+
 // CAP-1. Resolve a bounded set of policy members beyond the first directory
 // page without granting any additional identity columns to Routing.
 const AgentPageSize = 100
 
-func (s *Store) AgentsByID(ctx context.Context, tenant string, ids []string) ([]User, error) {
+func validAgentPage(ids []string) bool {
 	if len(ids) == 0 || len(ids) > AgentPageSize {
-		return nil, ErrInvalid
+		return false
 	}
 	for _, id := range ids {
 		if !idPattern.MatchString(id) {
-			return nil, ErrInvalid
+			return false
 		}
+	}
+	return true
+}
+
+func (s *Store) AgentsByID(ctx context.Context, tenant string, ids []string) ([]User, error) {
+	if !validAgentPage(ids) {
+		return nil, ErrInvalid
 	}
 	return s.agents(ctx, tenant, ids)
 }

@@ -112,6 +112,10 @@ async function renderTenants(root, ui, selectedID) {
     const quality = checkbox("Quality Management", t.quality !== false);
     const channels = data.channels.map(channel => [channel, checkbox(channel, t.quality === null || t.channels.includes(channel))]);
     form.append(make("h3", "Tenant limits"), hint("Leave a field blank to use its catalogue default."));
+    const save = make("button", "Save changes");
+    const stationUsage = hint("");
+    stationUsage.setAttribute("role", "status");
+    form.append(stationUsage);
     const limits = [];
     let previous, group;
     for (const entry of data.catalogue) {
@@ -132,6 +136,19 @@ async function renderTenants(root, ui, selectedID) {
       input.value = t.limits[entry.key] ?? "";
       input.placeholder = "Default " + entry.default;
       input.oninvalid = () => { input.closest("details").open = true; };
+      if (entry.key === "capacity.station") {
+        input.oninput = () => {
+          const capacity = input.value === "" ? entry.default : input.valueAsNumber;
+          const used = t.stationCount;
+          const known = Number.isSafeInteger(used) && used >= 0;
+          const valid = known && capacity >= used && input.validity.valid;
+          save.disabled = !valid;
+          stationUsage.textContent = !known ? "Refresh to check station usage before saving."
+            : valid ? used + " of " + capacity + " agent stations in use with these settings."
+            : "Enter a whole number from " + used + " to " + entry.max + " for agent stations. Remove unused agent accounts first to lower the limit further.";
+        };
+        input.oninput();
+      }
       item.append(input, make("span", entry.min + " to " + entry.max, "hint"));
       group.append(item);
       limits.push([entry.key, input]);
@@ -149,7 +166,7 @@ async function renderTenants(root, ui, selectedID) {
     }
     form.onsubmit = event => {
       event.preventDefault();
-      if (!enabled) return;
+      if (!enabled || save.disabled) return;
       ui.run(async () => {
         const value = name.value.trim();
         if (!value || new TextEncoder().encode(value).length > 120) throw new Error("Enter a tenant name of 1 to 120 bytes.");
@@ -160,7 +177,7 @@ async function renderTenants(root, ui, selectedID) {
         });
       });
     };
-    if (enabled) form.append(make("button", "Save changes"));
+    if (enabled) form.append(save);
     container.append(top);
     const health = data.serviceHealth && ui.can("auditor") ? make("section", undefined, "panel health-panel") : null;
     if (health) container.append(health);

@@ -58,6 +58,10 @@ func (s *Store) RemoveWorkspace(ctx context.Context, token, user, workspace stri
 	}
 	if err = tx.QueryRowContext(ctx, "SELECT v2_identity.remove_workspace($1,$2,$3,$4)", tenant, hash[:], user, workspace).Scan(&ok); err != nil {
 		var pg *pgconn.PgError
+		if errors.As(err, &pg) && pg.Code == "23514" {
+			// A concurrent manual call can fence retirement after preflight.
+			return ErrConflict
+		}
 		if errors.As(err, &pg) && pg.Code == "P7146" {
 			left, right, found := strings.Cut(pg.Detail, ",")
 			disputes, first := strconv.ParseInt(left, 10, 64)

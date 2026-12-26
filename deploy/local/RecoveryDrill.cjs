@@ -134,7 +134,7 @@ pg_ctl -D /tmp/dr/base -l /tmp/dr/recovery.log -w -t 50 start || { tail -20 /tmp
   const reconcileStart=performance.now();
   assert.ok(Number(restored("SELECT count(*) FROM v2_identity.sessions"))>0);
   const actor=journal.split("|")[1];
-  assert.equal(restored("BEGIN; DELETE FROM v2_identity.sessions; INSERT INTO v2_identity.lifecycle_deny(tenant_id,user_id) VALUES('"+t+"','"+u+"'); INSERT INTO v2_identity.lifecycle_events(tenant_id,revision,actor,action,target) VALUES('"+t+"',1,'"+actor+"','remove_workspace','"+u+"'); UPDATE v2_identity.users SET active=false WHERE tenant_id='"+t+"' AND id='"+u+"' AND active RETURNING 1; "+reset+"; COMMIT;"),"1\n2");
+  assert.equal(restored("BEGIN; DELETE FROM v2_identity.sessions; "+reset+"; INSERT INTO v2_identity.lifecycle_deny(tenant_id,user_id) VALUES('"+t+"','"+u+"'); INSERT INTO v2_identity.lifecycle_events(tenant_id,revision,actor,action,target) VALUES('"+t+"',1,'"+actor+"','remove_workspace','"+u+"'); UPDATE v2_identity.users SET active=false WHERE tenant_id='"+t+"' AND id='"+u+"' AND active RETURNING 1; COMMIT;"),"2\n1");
   assert.equal(restored("SELECT count(*) FROM v2_identity.sessions"),"0");
   assert.equal(restored("UPDATE v2_routing.interactions SET state='active',offer_expires_at=NULL WHERE tenant_id='"+t+"' AND assigned_agent_id='"+u+"' AND state='offered' AND revision=1 RETURNING revision"),"");
   restored("DO $$ BEGIN UPDATE v2_identity.users SET active=true WHERE tenant_id='"+t+"' AND id='"+u+"'; RAISE EXCEPTION 'resurrected'; EXCEPTION WHEN raise_exception THEN IF SQLERRM <> 'workspace removed' THEN RAISE; END IF; END $$;");

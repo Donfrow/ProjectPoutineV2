@@ -26,7 +26,7 @@ func TestConsoleTenantValidation(t *testing.T) {
 		}
 		base.Limits[entry.Key] = &entry.Default
 	}
-	if len(seen) != 83+len(telecomFields) || !base.valid() {
+	if len(seen) != 83+len(telecomFields)+1 || !seen["capacity.station"] || !base.valid() {
 		t.Fatal("Appendix B mismatch")
 	}
 	for _, change := range []func(*consoleTenantChange){

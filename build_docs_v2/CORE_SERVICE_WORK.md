@@ -1,5 +1,32 @@
 # Core service implementation and verification
 
+## C11 and C12 telephony
+
+T1 v1, iteration 1, December 25, 2026. Independent design review approved
+isolated deployment at **85/100**. Security scored 22/25 for role checks,
+tenant isolation and private binding refusal. Scalability scored 16/20 for
+selecting runnable calls before limiting the batch. Architecture scored
+22/25 for transactional outcomes and explicit migration guards. Experience
+scored 12/15 for the combined script and recovery messages. Functionality
+scored 13/15 for workflow admission, transfer recovery and recording evidence.
+
+The design keeps Workflow, Voice, Routing and the tenant gateway responsible
+for their existing data. A new service or network hop would split the
+transaction that decides the call outcome. The private profile count stays
+at 16. Admin can test one queue, callback and voicemail journey. Quality
+reviewers can have separate grants for voicemail and call recordings.
+The tradeoff is one fixed queue and a disposable binding for the combined
+script. Its callbacks consume test capacity without station delivery.
+
+The review required a separate confirmation menu, no private or managed
+binding promotion, matching receipt windows, safe unclaimed transfer expiry
+and exact recording acknowledgements. Follow-up review added media and
+listener checks, a disposable tenant pin and paged grant reads. See the
+[service contracts](V2_IMPLEMENTATION_PLAN.md#c11-and-c12-telephony-contracts),
+[local verification](evidence/core-services-2026-12-25/telephony.md) and
+[operator guide](../deploy/local/TelephonyRouting.md). Installed FreeSWITCH,
+media quality, station commissioning, scale and failover remain release gates.
+
 ## C10 digital channel capacity
 
 C10 v1, iteration 1, December 25, 2026. Independent review approved isolated

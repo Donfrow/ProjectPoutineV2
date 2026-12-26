@@ -1,5 +1,19 @@
 # ProjectPoutine V2 handoff
 
+**December 25, C11 and C12.** Two [telephony milestones](evidence/core-services-2026-12-25/telephony.md)
+passed in disposable Linux Docker. Admin can publish a combined queue,
+callback and voicemail IVR for one disposable tenant. Agent and Quality
+have stricter recording controls and separate playback permissions. The
+[operator guide](../deploy/local/TelephonyRouting.md) covers prerequisites,
+verification and rollback. Synthetic callback requests stay queued without
+dialing or station delivery. Never use that route for customers.
+
+The read-only station diagnosis still reported five terminal launchers and
+an unverified predecessor retirement. Keep installed delivery disabled.
+No installed workload, tenant data, provider account or station was changed.
+The [remaining acceptance work](evidence/core-services-2026-12-25/telephony.md#release-gates)
+includes actual SIP, audio, outbound delivery and recovery.
+
 **December 25, C10.** The [digital channel capacity milestone](evidence/core-services-2026-12-25/channel-capacity.md)
 passed in a disposable Linux Docker deployment. Admin can set per-agent
 limits and pause individual digital channels across queues. Agent shows

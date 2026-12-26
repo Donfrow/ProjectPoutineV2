@@ -1,5 +1,49 @@
 # ProjectPoutine V2 implementation plan
 
+## C11 and C12 telephony contracts
+
+**C11, combined local IVR and routing recovery** (WF-1/2/4, ACD-14, CB-1,
+INV-3/10/11). Admin saves a standard voice revision and publishes it through
+`POST /api/admin/workflows/{id}/publish-voice`. The operator pins a single
+active revision, digest, tenant, generation and queue. Both Voice binding
+rows must opt in to `local_mixed_ivr`. The database checks media, pin
+integrity, exclusive mode and the fixed targets. Voice rejects mismatched
+private runtime configuration and keeps terminal cleanup available.
+The existing switch event, workflow claim and voicemail upload endpoints
+use mutual TLS. Agent pickup requires a separate bridge proof. Voicemail
+becomes an asynchronous task only after a sealed upload. Immediate callback
+conversion creates a linked, non-delivering test request on this route.
+
+The sweep selects runnable calls ahead of its 16-row limit. Unsettled
+voicemail receives 1,250 ms after the effect deadline and other effects
+receive 750 ms, subject to the native call lifetime. Menus reject input
+before activation. The earlier of three seconds after a transfer request
+and the media deadline ends the claim window. Expiry can release an
+unclaimed request. A claimed transfer stays fenced until reconciliation.
+
+**C12, recording and voicemail review access** (REC-4/5, INV-3/10).
+Only the current active Agent can change a recording. An acknowledgement
+must match the requested mode and revision. Final receipts bind the two
+ordered input streams and the stopping revision. A terminal event may
+overtake one outstanding mode change. Legacy mixed WAV digests remain
+readable. Withdrawal removes the sealed recording and blocks late saves.
+
+An active Admin can manage the two grant types separately. The existing
+`GET /api/admin/voicemail/quality-queues` returns `grants`, `recordingGrants`
+and an optional `nextCursor`. Follow it verbatim as `?cursor=<nextCursor>`
+until absent. Each page has at most 2,000 entries across both types.
+Each request rechecks the tenant and role. The UI waits for every page
+before enabling edits. Grant writes require an active Quality reviewer
+and matching queue. Stale grants remain removable. Playback rechecks
+current access. These pages do not provide a point-in-time snapshot across
+concurrent edits.
+
+Both outcomes passed in the [isolated deployment](evidence/core-services-2026-12-25/telephony.md).
+See [rollout and rollback](../deploy/local/TelephonyRouting.md) and the
+[design decision](CORE_SERVICE_WORK.md#c11-and-c12-telephony).
+These increments cover parts of the cited requirements. The installed
+voice and callback release gates remain open.
+
 ## C10 digital channel capacity contract
 
 CAP-1/2, ACD-2/3/5/6 and QPW-2/10. The tenant gateway forwards the existing

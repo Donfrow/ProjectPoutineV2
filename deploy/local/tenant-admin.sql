@@ -105,8 +105,8 @@ BEGIN
  PERFORM set_config('app.current_tenant',OLD.tenant_id::text,true);
  PERFORM pg_advisory_xact_lock(hashtextextended(OLD.tenant_id::text,963634));
  IF EXISTS (SELECT FROM v2_identity.manual_calls WHERE tenant_id=OLD.tenant_id
-            AND station_id=OLD.id AND state='pending') THEN
-   RAISE EXCEPTION 'Reconcile the pending manual call before retiring this station' USING ERRCODE='23514';
+            AND station_id=OLD.id AND state IN ('pending','submitted')) THEN
+   RAISE EXCEPTION 'Reconcile the pending or submitted manual call before retiring this station' USING ERRCODE='23514';
  END IF;
  PERFORM set_config('app.current_tenant',coalesce(prev,''),true);
  IF TG_OP='DELETE' THEN RETURN OLD; END IF;

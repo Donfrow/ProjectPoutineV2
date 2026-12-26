@@ -234,6 +234,7 @@ function welcome(moveFocus = false) {
   operatorAccount = null;
   find("system-user-rows").replaceChildren();
   for (const id of ["operator-login", "provision", "system-create-user", "system-change-password"]) find(id).reset();
+  window.agentPhone?.stop();
   session = null;
   window.agentDial?.clear();
   agentLease = null;
@@ -5370,6 +5371,7 @@ async function openTenant(account, moveFocus) {
     throw new RequestError(403, "The signed-in account does not match this link. Use the matching account in a separate browser profile or open general sign-in.");
   }
   stopCallbackBrowser();
+  if (session !== account) window.agentPhone?.stop();
   session = account;
   void window.workspaceStream?.connect();
   find("tenant-label").textContent = session.tenantName || session.tenantSlug;
@@ -6045,6 +6047,7 @@ find("assignment-next").addEventListener("click", ({currentTarget}) => {
 
 find("signout").addEventListener("click", () => void operation(async () => {
   window.workspaceStream?.stop();
+  window.agentPhone?.stop();
   if (session?.role === "reporting") invalidateReport();
   stopBrowserRecovery();
   stopBrowserVoice();

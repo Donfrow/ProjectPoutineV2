@@ -44,7 +44,7 @@ func (app *application) dialRequest(action string) signedHandler {
 			writeError(w, errAccess)
 			return
 		}
-		var digits, subject, operation, country string
+		var digits, subject, operation, country, holder, generation string
 		switch action {
 		case "admin":
 			var in struct {
@@ -69,9 +69,11 @@ func (app *application) dialRequest(action string) signedHandler {
 			digits = in.Digits
 		case "manual", "transfer":
 			var in struct {
-				Operation string `json:"operationId"`
-				Digits    string `json:"digits"`
-				Country   string `json:"countryCode"`
+				Operation  string `json:"operationId"`
+				Digits     string `json:"digits"`
+				Country    string `json:"countryCode"`
+				Holder     string `json:"holder"`
+				Generation string `json:"generation"`
 			}
 			if !decodeBounded(w, r, &in, 1024) {
 				return
@@ -81,6 +83,7 @@ func (app *application) dialRequest(action string) signedHandler {
 				return
 			}
 			digits, operation, country = in.Digits, in.Operation, in.Country
+			holder, generation = in.Holder, in.Generation
 		default:
 			writeError(w, errAccess)
 			return
@@ -113,11 +116,11 @@ func (app *application) dialRequest(action string) signedHandler {
 			return
 		}
 		binding, err := app.manualPhone.Resolve(r.Context(), sha256.Sum256([]byte(token)), d, digits, country)
-		if err != nil || binding.Decision != d || binding.CountryCode != country || !binding.Current() {
+		if err != nil || binding.Decision != d || binding.CountryCode != country || !binding.Current() || generation != binding.Lease {
 			dialError(w, identity.ErrDialDenied)
 			return
 		}
-		leg, err := app.identity.SubmitManual(r.Context(), token, operation, digits, binding, func(ctx context.Context) (string, error) {
+		leg, err := app.identity.SubmitManual(r.Context(), token, operation, digits, holder, binding, func(ctx context.Context) (string, error) {
 			// This is the only place a manual destination is constructed. It runs
 			// after the final, fenced check on exactly what the agent typed.
 			destination := digits

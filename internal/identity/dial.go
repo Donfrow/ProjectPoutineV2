@@ -99,7 +99,7 @@ func ValidCountryChoice(digits, code string) bool {
 // submission. A duplicate, timeout or unknown switch outcome never redials.
 // submit must atomically verify the binding and accept a bounded local handoff.
 // An empty setup leg without error means the handoff definitively refused.
-func (s *Store) SubmitManual(ctx context.Context, token, operation, digits string, b ManualBinding, submit func(context.Context) (string, error)) (string, error) {
+func (s *Store) SubmitManual(ctx context.Context, token, operation, digits, holder string, b ManualBinding, submit func(context.Context) (string, error)) (string, error) {
 	if !idPattern.MatchString(operation) || !ValidCountryChoice(digits, b.CountryCode) {
 		return "", ErrInvalid
 	}
@@ -119,6 +119,13 @@ func (s *Store) SubmitManual(ctx context.Context, token, operation, digits strin
 	if current != d || !b.Current() {
 		return "", ErrDialDenied
 	}
+	owned, err := ownsPhone(ctx, tx, token, holder, b)
+	if err != nil {
+		return "", err
+	}
+	if !owned {
+		return "", ErrDialDenied
+	}
 
 	// A different session or changed digits cannot reuse the same intent.
 	// The secret MAC key (the caller's token) is never persisted.
@@ -127,7 +134,9 @@ func (s *Store) SubmitManual(ctx context.Context, token, operation, digits strin
 	digest := mac.Sum(nil)
 	res, err := tx.ExecContext(ctx, `INSERT INTO v2_identity.manual_calls
     (tenant_id,user_id,operation_id,station_id,lease_id,route_id,policy_revision,request_mac)
-    VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING`,
+    SELECT $1,$2,$3,$4,$5,$6,$7,$8
+    WHERE NOT EXISTS(SELECT FROM v2_identity.manual_calls WHERE tenant_id=$1 AND user_id=$2 AND state IN ('pending','submitted'))
+    ON CONFLICT DO NOTHING`,
 		d.Tenant, d.Agent, operation, d.Station, b.Lease, b.Route, d.Revision, digest)
 	if err != nil {
 		return "", err
@@ -173,7 +182,14 @@ func (s *Store) SubmitManual(ctx context.Context, token, operation, digits strin
 		return "", ErrDialPending
 	}
 	state, leg := "rejected", ""
+	owned = false
 	if err == nil && current == d && b.Current() {
+		owned, err = ownsPhone(ctx, final, token, holder, b)
+		if err != nil {
+			return "", ErrDialPending
+		}
+	}
+	if owned && b.Current() {
 		bounded, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
 		defer cancel()
 		leg, err = submit(bounded)

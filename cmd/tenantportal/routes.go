@@ -16,6 +16,7 @@ var routes = func() *http.ServeMux {
 		"POST /api/admin/setup/preview",
 		"POST /api/admin/dial/check",
 		"POST /api/agent/dial/check",
+		"POST /api/agent/phone/lease",
 		"POST /api/agent/dial/manual",
 		"POST /api/agent/dial/transfer",
 		"GET /api/admin/callback-policy",
@@ -178,7 +179,7 @@ func workspaceRoleAllowed(resource, role string) bool {
 
 func allowedRoute(r *http.Request) bool {
 	// DPL-4. Phone inputs are body-only, never forward a dial query string.
-	if r.URL.RawQuery != "" && strings.Contains(r.URL.Path, "/dial/") {
+	if (r.URL.RawQuery != "" || r.URL.ForceQuery) && (strings.Contains(r.URL.Path, "/dial/") || r.URL.Path == "/api/agent/phone/lease") {
 		return false
 	}
 	if r.Method != "GET" && r.Method != "POST" && r.Method != "PUT" {

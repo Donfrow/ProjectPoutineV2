@@ -10,8 +10,9 @@ func TestDialWorkspaceAsset(t *testing.T) {
 	app := application{host: "localhost", origin: "https://localhost"}
 	handler := app.routes()
 	for path, marker := range map[string]string{
-		"/":               `<script src="/assets/dial.js" defer>`,
-		"/assets/dial.js": `request("/api/agent/dial/check",`,
+		"/":                `<script src="/assets/dial.js" defer>`,
+		"/assets/dial.js":  `request("/api/agent/dial/check",`,
+		"/assets/phone.js": `"/api/agent/phone/lease"`,
 	} {
 		r := httptest.NewRequest("GET", app.origin+path, nil)
 		w := httptest.NewRecorder()

@@ -163,7 +163,15 @@ func TestAgentStationsPostgres(t *testing.T) {
 		t.Fatal("pending dial not shown as blocking retirement")
 	}
 	want(remove(), 409)
-	exec(`UPDATE v2_identity.manual_calls SET state='rejected',settled_at=clock_timestamp() WHERE tenant_id=$1`, tid)
+	exec(`UPDATE v2_identity.manual_calls SET state='submitted',setup_leg=gen_random_uuid(),settled_at=clock_timestamp() WHERE tenant_id=$1`, tid)
+	if directory().Agents[0].Removable {
+		t.Fatal("unreconciled setup leg permitted retirement")
+	}
+	want(remove(), 409)
+	if _, err = db.ExecContext(ctx, "DELETE FROM v2_identity.agent_stations WHERE tenant_id=$1 AND id=$2", tid, agent.StationID); err == nil {
+		t.Fatal("direct station removal bypassed submitted call")
+	}
+	exec(`UPDATE v2_identity.manual_calls SET state='rejected',setup_leg=NULL,settled_at=clock_timestamp() WHERE tenant_id=$1`, tid)
 	want(remove(), 204)
 	want(remove(), 409)
 	if s := directory(); s.StationCount != 0 || len(s.Agents) != 0 {

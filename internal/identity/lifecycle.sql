@@ -161,7 +161,7 @@ BEGIN
        AND state NOT IN ('completed','abandoned','voice_timed_out','interrupted','transferred','callback_converted','callback_completed'))
  THEN RETURN false; END IF;
  IF to_regclass('v2_identity.manual_calls') IS NOT NULL THEN
-    IF EXISTS(SELECT FROM v2_identity.manual_calls WHERE tenant_id=t AND user_id=who AND state='pending')
+    IF EXISTS(SELECT FROM v2_identity.manual_calls WHERE tenant_id=t AND user_id=who AND state IN ('pending','submitted'))
     THEN RETURN false; END IF;
  END IF;
  IF to_regclass('v2_quality.feedback') IS NOT NULL THEN

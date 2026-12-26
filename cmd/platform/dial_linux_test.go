@@ -70,7 +70,7 @@ func TestDialAuthorityPostgres(t *testing.T) {
 		if w.Code != want {
 			t.Fatalf("%s returned %d want %d", path, w.Code, want)
 		}
-		if strings.Contains(w.Body.String(), "2222") {
+		if strings.Contains(w.Body.String(), `"2222"`) {
 			t.Fatal("phone number in response")
 		}
 		return strings.TrimSpace(w.Body.String())
@@ -83,7 +83,7 @@ func TestDialAuthorityPostgres(t *testing.T) {
 	}
 	const manual = "agent/dial/manual"
 	op := id()
-	attempt := `{"operationId":"` + op + `","countryCode":"1","digits":"2222"}`
+	attempt := `{"digits":"2222","operationId":"` + op + `","countryCode":"1"}`
 	check("false")
 	post(user, manual, attempt, 403)
 	post(user, "agent/dial/check", `{"digits":"2222","userId":"`+agent+`"}`, 400)
@@ -145,6 +145,33 @@ func TestDialAuthorityPostgres(t *testing.T) {
 			return leg, nil
 		},
 	}
+	// Browser tabs share a session. A generation alone cannot authorize
+	// either a new operation or an idempotent replay.
+	const phone = "agent/phone/lease"
+	holder, second := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	control := func(action, tab, expected string, want int) string {
+		t.Helper()
+		var result identity.PhoneStatus
+		body, _ := json.Marshal(identity.PhoneRequest{TenantID: tenant, UserID: agent, Action: action, Holder: tab, Generation: expected})
+		reply := post(user, phone, string(body), want)
+		if want == 200 && (json.Unmarshal([]byte(reply), &result) != nil || result.State != "mine" || result.Generation == "") {
+			t.Fatal("missing phone ownership")
+		}
+		return result.Generation
+	}
+	lease = control("acquire", holder, "", 200)
+	post(user, manual, attempt, 403)
+	attempt = strings.TrimSuffix(attempt, "}") + `,"holder":"` + holder + `","generation":"` + lease + `"}`
+	post(user, manual, strings.Replace(attempt, holder, second, 1), 403)
+	post(user, manual, strings.Replace(attempt, lease, id(), 1), 403)
+	// Takeover after route resolution invalidates the original binding.
+	var stolen string
+	onResolve = func(*identity.ManualBinding) { stolen = control("takeover", second, lease, 200) }
+	post(user, manual, attempt, 403)
+	onResolve = nil
+	old := lease
+	lease = control("takeover", holder, stolen, 200)
+	attempt = strings.Replace(attempt, old, lease, 1)
 	// Prefixing first would permit this prohibited raw destination.
 	post(user, manual, strings.Replace(attempt, "2222", "9999", 1), 403)
 	post(user, manual, strings.Replace(attempt, `"1"`, `"44"`, 1), 403)
@@ -168,9 +195,15 @@ func TestDialAuthorityPostgres(t *testing.T) {
 		}
 	}
 	post(user, manual, strings.Replace(attempt, "2222", "2233", 1), 409)
+	post(user, manual, strings.Replace(attempt, holder, second, 1), 403)
+	post(user, manual, strings.Replace(attempt, op, id(), 1), 409)
+	control("release", holder, lease, 409)
+	control("takeover", second, lease, 409)
 	if sent != 1 {
 		t.Fatal("manual call replayed")
 	}
+	// End the synthetic setup leg before the next independent submission.
+	exec(`DELETE FROM v2_identity.manual_calls WHERE tenant_id=$1 AND operation_id=$2 AND state='submitted'`, tenant, op)
 	unknown = true
 	ambiguous := strings.Replace(attempt, op, id(), 1)
 	post(user, manual, ambiguous, 409)

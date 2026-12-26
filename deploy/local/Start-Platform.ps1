@@ -269,6 +269,10 @@ SET LOCAL ROLE v2_schema_owner;
     $qualityMigration = Get-Content -LiteralPath (Join-Path $root 'internal/quality/schema.sql') -Encoding utf8 -Raw
     $smsMigration = Get-Content -LiteralPath (Join-Path $root 'internal/sms/schema.sql') -Encoding utf8 -Raw
     $voiceMigration = Get-Content -LiteralPath (Join-Path $root 'internal/voice/schema.sql') -Encoding utf8 -Raw
+    # PHN-1 and OPC-6 depend on both the interaction and identity catalogues.
+    foreach ($stationSchema in 'phone') {
+        $voiceMigration += "`n" + (Get-Content -LiteralPath (Join-Path $root "internal/identity/$stationSchema.sql") -Encoding utf8 -Raw)
+    }
     $positionMigration = Get-Content -LiteralPath (Join-Path $root 'internal/voice/callback_position.sql') -Encoding utf8 -Raw
     "$roleSetup`n$identity`n$routing`n$authorship`n$digital`n$operations`n$reporting`n$qualityMigration`n$smsMigration`n$voiceMigration`n$positionMigration`nCOMMIT;" | & $kubectl --kubeconfig $kubeconfig --context $context -n $namespace `
         exec -i postgres-0 -- psql -Xq -U v2_bootstrap -d poutine_v2 -v ON_ERROR_STOP=1
@@ -549,10 +553,16 @@ ENTRYPOINT ["/platform"]
     }
     & (Join-Path $PSScriptRoot 'Start-Matcher.ps1')
     Initialize-Database
-    if ($EnableTenantInbound) {
-        # Opt in only on a platform built with admission support. The normal
-        # base installer compatibility checks also apply to this mode.
+    # Refresh station evidence and retirement guards on existing Tenant
+    # Admin sites even if this deployment does not opt in to DID admission.
+    $hasSetup = & $kubectl --kubeconfig $kubeconfig --context $context -n $namespace `
+        exec postgres-0 -- psql -XqAt -U v2_bootstrap -d poutine_v2 -v ON_ERROR_STOP=1 `
+        -c "SELECT to_regclass('v2_tenantadmin.setup') IS NOT NULL"
+    if ($LASTEXITCODE -ne 0 -or $hasSetup -notin 't','f') { throw 'Could not determine whether Tenant Admin is installed.' }
+    if ($EnableTenantInbound -or $hasSetup -eq 't') {
         & (Join-Path $PSScriptRoot 'Initialize-TenantAdmin.ps1')
+    }
+    if ($EnableTenantInbound) {
         Get-Content -LiteralPath (Join-Path $PSScriptRoot 'tenant-inbound.sql') -Encoding utf8 -Raw |
             & $kubectl --kubeconfig $kubeconfig --context $context -n $namespace exec -i postgres-0 -- psql -Xq -U v2_bootstrap -d poutine_v2 -v ON_ERROR_STOP=1
         if ($LASTEXITCODE) { throw 'Could not install tenant inbound admission.' }

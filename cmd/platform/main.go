@@ -655,6 +655,7 @@ func (app *application) routes() http.Handler {
 		mux.HandleFunc("GET /assets/whatsapp.js", serveAsset("whatsapp.js", "text/javascript; charset=utf-8"))
 		mux.HandleFunc("GET /assets/quality-feedback.js", serveAsset("quality-feedback.js", "text/javascript; charset=utf-8"))
 		mux.HandleFunc("GET /assets/dial.js", serveAsset("dial.js", "text/javascript; charset=utf-8"))
+		mux.HandleFunc("GET /assets/phone.js", serveAsset("phone.js", "text/javascript; charset=utf-8"))
 	}
 	mux.HandleFunc("GET /assets/recording.js", serveAsset("recording.js", "text/javascript; charset=utf-8"))
 	if app.lifecycleEnabled {
@@ -904,6 +905,7 @@ func jsonMutation[T any](status int, run func(*http.Request, identity.Session, T
 
 func (app *application) tenantRoutes(mux *http.ServeMux) {
 	app.dialRoutes(mux)
+	mux.HandleFunc("POST /api/agent/phone/lease", app.authorized("agent", app.phoneLease))
 	app.coreRoutes(mux, "")
 	if app.updatesEnabled {
 		app.updateRoutes(mux)

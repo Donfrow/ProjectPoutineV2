@@ -16,6 +16,7 @@
   <script src="/assets/whatsapp.js" defer></script>
   <script src="/assets/quality-feedback.js" defer></script>
   <script src="/assets/dial.js" defer></script>
+  <script src="/assets/phone.js" defer></script>
   <script src="/assets/app.js" defer></script>
   <script src="/assets/recording.js" defer></script>
 </head>
@@ -604,6 +605,18 @@
               <button type="submit">Check current estimate</button>
               <p id="position-result" role="status" class="hint"></p>
             </form>
+          </details>
+          <details class="panel" id="agent-phone">
+            <summary>Phone control</summary>
+            <div class="form-stack">
+              <p class="hint">Only one tab can control your phone. Selecting a tab does not register a device or place a call.</p>
+              <p class="hint" id="agent-phone-state" role="status">Refresh to check phone control.</p>
+              <div class="actions">
+                <button type="button" id="agent-phone-use" disabled>Use my phone here</button>
+                <button type="button" class="secondary" id="agent-phone-release" disabled>Release phone</button>
+                <button type="button" class="secondary" id="agent-phone-refresh">Refresh status</button>
+              </div>
+            </div>
           </details>
           <details class="panel" id="agent-dial">
             <summary>Check dialing permission</summary>

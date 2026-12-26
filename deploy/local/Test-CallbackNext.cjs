@@ -20,7 +20,9 @@ const image = "postgres@sha256:f1c3376c26f2609ab9f29f71f824103fe2fcd8ee0346485cb
 const packages = ["internal/routing", "internal/voice", "cmd/platform","cmd/callbackalerts"];
 const digital = joint || process.argv.includes("--digital");
 const recovery = (kit && !joint) || process.argv.includes("--recovery");
-const nativeOnly = !kit && process.argv[2]==="--native";
+const telephony = !kit && process.argv[2]==="--telephony";
+if (telephony && process.argv.length!==3) throw Error("Run --telephony on its own");
+const nativeOnly = !kit && (telephony || process.argv[2]==="--native");
 const extended = process.argv.includes("--extended") || recovery || nativeOnly;
 if ((digital && extended) || (recovery && process.argv.includes("--extended"))) throw Error("Run each suite against its own database");
 const required = {
@@ -53,6 +55,14 @@ if (recovery) {
     packages.push("internal/voice");
     if(nativeOnly) packages.splice(0,packages.length-1);
     required["internal/voice"]=["TestRecordingPostgres","TestNativeVoiceControlsPostgres","TestReturnPostgres"];
+    if (telephony) required["internal/voice"].push(
+      "TestVoiceProgressPostgres","TestVoiceInputPostgres","TestVoiceTransferExpiryPostgres",
+      "TestMixedVoiceRoutingPostgres","TestMixedVoiceBindingPostgres",
+      "TestTenantInboundPostgres","TestVoiceSettlementPostgres","TestHoldSettlementPostgres","TestVoiceTransferPostgres",
+      "TestPublishedVoiceRoutingPostgres","TestVoiceWorkflowEffectsPostgres","TestTimedVoiceParkPostgres",
+      "TestVoicemailExpiryPostgres","TestVoicemailExactUploadPostgres","TestQueueCallbackPostgres",
+      "TestCallbackNextBookingVoicePostgres","TestCallbackNextSurveyPostgres");
+    if (telephony) packages.unshift("cmd/platform");
   }
 }
 const dockerEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
@@ -67,12 +77,19 @@ const binaryName = pkg => pkg === "internal/statebackup" ? "statebackup-storage"
 function run() {
   for (const pkg of packages) {
     const binary = path.join(dir,binaryName(pkg));
-    if (!kit) builder.compile(pkg,binary);
+    if (!kit) builder.compile(pkg,binary,telephony && pkg==="cmd/platform" ? "callbackstationqa" : "");
     console.log(pkg, "SHA256", createHash("sha256").update(fs.readFileSync(binary)).digest("hex"));
   }
   const installedAlerts=!kit&&!digital&&!extended;
-  const ddl = kit ? fs.readFileSync(path.join(dir,"schema.sql"),"utf8") : builder.schema(digital,extended)+
+  let ddl = kit ? fs.readFileSync(path.join(dir,"schema.sql"),"utf8") : builder.schema(digital,extended)+
     (installedAlerts?"\nALTER ROLE v2_routing NOINHERIT;\n"+fs.readFileSync(path.join(__dirname,"CallbackAlerts.sql"),"utf8")+"\n"+fs.readFileSync(path.join(root,"internal/voice/callback_private_hours.sql"),"utf8"):"");
+  if (telephony) {
+    // Exercise the same FORCE RLS and security-definer ownership as the installed DID route.
+    ddl = "CREATE ROLE v2_callback_alert NOLOGIN NOINHERIT; CREATE ROLE v2_tenant_admin NOLOGIN; GRANT CREATE ON DATABASE "+db+
+      " TO v2_schema_owner; SET ROLE v2_schema_owner;\n"+ddl+"\n"+
+      fs.readFileSync(path.join(root,"internal/identity/consoletelecom.sql"),"utf8")+"\nRESET ROLE;\n"+
+      ["tenant-admin.sql","tenant-inbound.sql"].map(f=>fs.readFileSync(path.join(__dirname,f),"utf8")).join("\n");
+  }
   const schema = createHash("sha256").update(ddl).digest("hex");
   console.log("PostgreSQL",image,"schema SHA256",schema);
   const id = docker(["run","--pull=never","--rm","-d","--network","none","--name","ppv2-next-"+randomUUID(),
@@ -96,6 +113,10 @@ function run() {
       const binary = binaryName(pkg);
       docker(["cp",path.join(dir,binary),id+":/tmp/"+binary]);
       docker(["exec",id,"chmod","755","/tmp/"+binary]);
+      if (telephony && pkg==="cmd/platform") {
+        require("./TelephonyIngress.cjs")({docker,id,db});
+        continue;
+      }
       if (recovery) {
         const digest=createHash("sha256").update(fs.readFileSync(path.join(dir,binary))).digest("hex");
         return require("./RecoveryDrill.cjs").run({docker,id,db,image,schema,digest});
@@ -104,6 +125,11 @@ function run() {
         id,"/tmp/"+binary,"-test.v","-test.timeout=120s",digital || extended ? "-test.run=^("+required[pkg].join("|")+")$" : "-test.run=^(TestCallbackOffersPostgres|TestCallbackNext.*)$"];
       if (vault) args.splice(1,0,"-e","V2_VAULT=1");
       if (!kit && extended && pkg==="internal/voice") args.splice(1,0,"-e","V2_NATIVE_CONTROLS_TEST=1");
+      if (telephony) {
+        const dsn="host=/var/run/postgresql dbname="+db+" user=postgres sslmode=disable";
+        args.splice(1,0,"-e","V2_VOICE_TEST_DSN="+dsn,"-e","V2_INBOUND_TEST_DSN="+dsn);
+        args[args.length-1]="-test.run=^Test.*Postgres$";
+      }
       if(installedAlerts && pkg==="cmd/platform"){
         args[args.length-1]="-test.run=^(TestCallbackNext.*|TestInstalledCallbackAlertRules)$";
         required[pkg].push("TestInstalledCallbackAlertRules");

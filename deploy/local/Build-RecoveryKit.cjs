@@ -9,8 +9,8 @@ const env = {...process.env, GOOS:"linux", GOARCH:"amd64", CGO_ENABLED:"0",
   GOMODCACHE:path.join(cache,"go-module-cache"), GOCACHE:path.join(cache,"go-cache"),
   GOPROXY:"off", GOSUMDB:"off", GOTOOLCHAIN:"local", GOENV:"off", GOWORK:"off", GOFLAGS:""};
 
-function compile(pkg,binary) {
-  execFileSync("go",["test","-mod=readonly","-trimpath","-c","-o",binary,"./"+pkg],
+function compile(pkg,binary,tags="") {
+  execFileSync("go",["test","-mod=readonly","-trimpath",...(tags?["-tags="+tags]:[]),"-c","-o",binary,"./"+pkg],
     {cwd:root, env, windowsHide:true, stdio:"inherit"});
 }
 

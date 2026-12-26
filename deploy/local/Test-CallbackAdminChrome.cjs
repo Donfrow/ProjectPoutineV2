@@ -5,7 +5,9 @@ const fs = require("node:fs");
 const path = require("node:path");
 const {execFileSync} = require("node:child_process");
 const {pathToFileURL} = require("node:url");
-const dir = fs.mkdtempSync(path.join(require("node:os").tmpdir(),"ppv2-callback-admin-"));
+const cache=path.resolve(__dirname,"../../.cache");
+fs.mkdirSync(cache,{recursive:true});
+const dir = fs.mkdtempSync(path.join(cache,"ppv2-callback-admin-"));
 const web = path.resolve(__dirname,"../../cmd/platform/web");
 
 function exercise(){
@@ -111,12 +113,17 @@ function exercise(){
 }
 try {
  const html=fs.readFileSync(path.join(web,"index.html"),"utf8")
-   .replace('<link rel="stylesheet" href="/assets/app.css">',()=>"<style>"+fs.readFileSync(path.join(web,"app.css"),"utf8")+"</style>")
-   .replace('<script src="/assets/app.js" defer></script>',()=>"<script>("+exercise.toString()+")()</script>")
-   .replace("</body>",()=>"<script>"+fs.readFileSync(path.join(web,"app.js"),"utf8")+"</script></body>");
+   .replace(/<script src="[^"]+" defer><\/script>/g,"")
+   .replace('<link rel="stylesheet" href="/assets/app.css">',()=>
+     '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\'; style-src \'unsafe-inline\'">'+
+     "<style>"+fs.readFileSync(path.join(web,"app.css"),"utf8")+"</style>")
+   .replace("</body>",()=>"<script>("+exercise.toString()+")()</script>"+
+     ["core-tools.js","app.js"].map(name=>"<script>"+fs.readFileSync(path.join(web,name),"utf8")+"</script>").join("")+"</body>");
+ if(!html.includes("default-src 'none'")||/<script\s+src=|<link\s+rel="stylesheet"/.test(html))throw Error("Expected offline Admin");
  const file=path.join(dir,"test.html");
  fs.writeFileSync(file,'<body><iframe width="390" height="844" srcdoc="'+html.replaceAll("&","&amp;").replaceAll('"',"&quot;")+'"></iframe></body>');
  const out=execFileSync("C:/Program Files/Google/Chrome/Application/chrome.exe",["--headless=new","--disable-background-networking","--disable-sync","--no-first-run",
+ "--host-resolver-rules=MAP * ~NOTFOUND","--disable-extensions","--disable-component-update","--no-proxy-server",
  "--user-data-dir="+path.join(dir,"profile"),"--virtual-time-budget=2800","--dump-dom",pathToFileURL(file).href],
  {windowsHide:true,encoding:"utf8",timeout:20000,maxBuffer:2<<20});
  if(!out.includes('<body data-admin="passed">')) throw Error("Admin callback UI failed "+out.slice(0,140));

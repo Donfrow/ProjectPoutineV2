@@ -109,27 +109,8 @@ func serveVoice(ctx context.Context, app *application) (<-chan struct{}, error) 
 	if err != nil {
 		return nil, errors.New("voice receiver could not bind")
 	}
-	mux := http.NewServeMux()
-	mux.HandleFunc("POST "+voicewire.Path, voiceEventHandler(app.voice))
-	mux.HandleFunc("POST "+voicewire.MonitorPath, app.monitorIngress)
-	mux.HandleFunc("POST /internal/voice/v1/position", app.ivrPosition)
-	mux.HandleFunc("POST "+voicewire.ClaimPath, voiceClaimHandler(app.voice))
-	mux.HandleFunc("POST "+voicewire.EndClaimPath, voiceEndClaimHandler(app.voice))
-	mux.HandleFunc("POST "+voicewire.TransferClaimPath, transferClaimHandler(app.voice))
-	mux.HandleFunc("POST "+voicewire.HoldClaimPath, holdClaimHandler(app.voice))
-	app.recordingIngress(mux)
-	mux.HandleFunc("POST "+voicewire.WorkflowClaimPath, workflowEffectClaimHandler(app.voice))
-	mux.HandleFunc("POST "+voicewire.VoicemailUploadPath, voicemailUploadHandler(app.voice))
-	app.privateReturnRoutes(mux)
-	for _, path := range []string{voicewire.BrowserClaimPath, voicewire.BrowserResultPath, voicewire.BrowserLeasePath} {
-		mux.HandleFunc("POST "+path, app.browserSidecar(path))
-	}
-	for _, path := range []string{voicewire.BrowserRecoveryLostPath, voicewire.BrowserRecoveryClaimPath,
-		voicewire.BrowserRecoveryResultPath, voicewire.BrowserRecoveryAttachPath} {
-		mux.HandleFunc("POST "+path, app.browserRecoverySidecar(path))
-	}
 	server := &http.Server{
-		Handler: app.privateVoiceHandler(mux), ReadHeaderTimeout: 2 * time.Second, ReadTimeout: 4 * time.Second,
+		Handler: app.voiceIngressHandler(), ReadHeaderTimeout: 2 * time.Second, ReadTimeout: 4 * time.Second,
 		WriteTimeout: 5 * time.Second, IdleTimeout: 10 * time.Second, MaxHeaderBytes: 4 << 10,
 		TLSConfig: &tls.Config{
 			MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{keypair},
@@ -155,6 +136,29 @@ func serveVoice(ctx context.Context, app *application) (<-chan struct{}, error) 
 		}
 	}()
 	return drained, nil
+}
+
+func (app *application) voiceIngressHandler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST "+voicewire.Path, voiceEventHandler(app.voice))
+	mux.HandleFunc("POST "+voicewire.MonitorPath, app.monitorIngress)
+	mux.HandleFunc("POST /internal/voice/v1/position", app.ivrPosition)
+	mux.HandleFunc("POST "+voicewire.ClaimPath, voiceClaimHandler(app.voice))
+	mux.HandleFunc("POST "+voicewire.EndClaimPath, voiceEndClaimHandler(app.voice))
+	mux.HandleFunc("POST "+voicewire.TransferClaimPath, transferClaimHandler(app.voice))
+	mux.HandleFunc("POST "+voicewire.HoldClaimPath, holdClaimHandler(app.voice))
+	app.recordingIngress(mux)
+	mux.HandleFunc("POST "+voicewire.WorkflowClaimPath, workflowEffectClaimHandler(app.voice))
+	mux.HandleFunc("POST "+voicewire.VoicemailUploadPath, voicemailUploadHandler(app.voice))
+	app.privateReturnRoutes(mux)
+	for _, path := range []string{voicewire.BrowserClaimPath, voicewire.BrowserResultPath, voicewire.BrowserLeasePath} {
+		mux.HandleFunc("POST "+path, app.browserSidecar(path))
+	}
+	for _, path := range []string{voicewire.BrowserRecoveryLostPath, voicewire.BrowserRecoveryClaimPath,
+		voicewire.BrowserRecoveryResultPath, voicewire.BrowserRecoveryAttachPath} {
+		mux.HandleFunc("POST "+path, app.browserRecoverySidecar(path))
+	}
+	return app.privateVoiceHandler(mux)
 }
 
 func (app *application) privateVoiceHandler(mux http.Handler) http.Handler {

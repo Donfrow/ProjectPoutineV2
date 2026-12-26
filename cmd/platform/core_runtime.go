@@ -269,9 +269,10 @@ func corePermissionCheck(mode string) string {
 	case "live-supervision":
 		query += ` AND has_function_privilege('v2_operations.agent_online(uuid)','EXECUTE')`
 	case "reporting":
-		query += ` AND EXISTS (
-		 SELECT FROM pg_proc p JOIN pg_roles owner_role ON owner_role.oid=p.proowner
-		 WHERE p.oid=to_regprocedure('v2_routing.report_task_v1(uuid,bigint,text)')
+		query += ` AND 2=(
+		 SELECT count(*) FROM pg_proc p JOIN pg_roles owner_role ON owner_role.oid=p.proowner
+		 WHERE p.oid IN (to_regprocedure('v2_routing.report_task_v1(uuid,bigint,text)'),
+		                 to_regprocedure('v2_routing.report_people_v1(text,uuid)'))
 		   AND owner_role.rolname='v2_schema_owner' AND NOT (owner_role.rolsuper OR owner_role.rolbypassrls)
 		   AND p.prosecdef AND 'search_path=pg_catalog'=ANY(p.proconfig)
 		   AND has_function_privilege(p.oid,'EXECUTE')
@@ -280,6 +281,7 @@ func corePermissionCheck(mode string) string {
 		   AND NOT EXISTS (
 		    SELECT FROM (VALUES ('v2_history','events','report_stage_owner'),
 		      ('v2_routing','outbox','tenant_scope'),('v2_routing','completion_receipts','tenant_scope'),
+		      ('v2_identity','login_aliases','alias_scope'),
 		      ('v2_identity','users','users_agent_session_owner')) AS needed(ns,rel,policy)
 		    WHERE NOT EXISTS (
 		     SELECT FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace

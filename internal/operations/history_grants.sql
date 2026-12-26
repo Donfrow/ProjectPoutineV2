@@ -74,6 +74,28 @@ BEGIN
     $metadata$;
     REVOKE ALL ON FUNCTION v2_routing.report_task_v1(uuid,bigint,text) FROM PUBLIC;
     GRANT EXECUTE ON FUNCTION v2_routing.report_task_v1(uuid,bigint,text) TO v2_ops_reporting;
+
+    -- REP-2. An exact former login still selects the original UUID. Labels
+    -- and logins shown in reports describe the account today. Keep the
+    -- underlying account and alias tables inaccessible to Reporting.
+    CREATE OR REPLACE FUNCTION v2_routing.report_people_v1(term text, wanted uuid)
+    RETURNS TABLE(id uuid, label text, login text, exact_login boolean)
+    LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog ROWS 21 AS $people$
+        SELECT u.id,u.display_name,coalesce(a.login_id,''),matched.user_id IS NOT NULL AS exact_login
+        FROM v2_identity.users u
+        LEFT JOIN v2_identity.login_aliases a
+          ON a.tenant_id=u.tenant_id AND a.user_id=u.id AND a.is_current
+        LEFT JOIN v2_identity.login_aliases matched
+          ON matched.tenant_id=u.tenant_id AND matched.user_id=u.id AND matched.login_id=lower(term)
+        WHERE u.tenant_id=nullif(current_setting('app.current_tenant',true),'')::uuid AND u.role='agent'
+          AND ((wanted IS NOT NULL AND term IS NULL AND u.id=wanted)
+            OR (wanted IS NULL AND octet_length(btrim(term)) BETWEEN 1 AND 120
+                AND (matched.user_id IS NOT NULL OR strpos(lower(u.display_name),lower(term))>0
+                    OR strpos(a.login_id,lower(term))>0)))
+        ORDER BY exact_login DESC,lower(u.display_name),u.id LIMIT 21
+    $people$;
+    REVOKE ALL ON FUNCTION v2_routing.report_people_v1(text,uuid) FROM PUBLIC;
+    GRANT EXECUTE ON FUNCTION v2_routing.report_people_v1(text,uuid) TO v2_ops_reporting;
     -- This private registry contains only identifiers and the canonical digest
     -- of the accepted leg. The reporting login has no access to it.
     CREATE TABLE IF NOT EXISTS v2_history.review_segments (

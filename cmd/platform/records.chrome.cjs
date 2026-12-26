@@ -7,12 +7,13 @@ function exercise() {
   const userId = "22222222-2222-4222-8222-222222222222";
   const taskId = "33333333-3333-4333-8333-333333333333";
   const queueId = "44444444-4444-4444-8444-444444444444";
+  const agentId = "55555555-5555-4555-8555-555555555555";
   const start = "2026-11-01T05:15:00Z", repeat = "2026-11-01T06:15:00Z";
   const from = "2026-11-01T04:00:00Z", to = "2026-11-02T05:00:00Z";
   const zone = "America/New_York";
   const sample = { measured: 1, averageSeconds: 0 };
   const fact = {
-    start, queue: "West", queueId, visits: 2, pickups: 1, completed: 1, agent: "Lee",
+    start, end: repeat, queue: "West", queueId, visits: 2, pickups: 1, completed: 1, agent: "Lee", agentId, login: "brfewster",
     wait: sample, handling: { measured: 0 }, wrapUp: sample, abandonedPercent: 50, timedOut: 0, abandoned: 1,
     destination: "East", segments: 2, covered: 1, coveragePercent: 50, submitted: 1, average: 85,
     receipt: true, disposition: "<b>Handled</b>", latestAt: repeat, latestKind: "interaction.completed",
@@ -33,7 +34,10 @@ function exercise() {
     }
     if (failure) return Response.json({}, {status: failure});
     const view = query.get("view");
-    const list = view === "visits" || view === "receipts";
+    if (view === "people" && query.get("search") === "bfewster") {
+      return Response.json({ rows: [{ name: "Lee", id: agentId, login: "brfewster", former: true }] });
+    }
+    const list = view === "visits" || view === "receipts" || view === "pickups";
     if (!url.startsWith("/api/reporting/" + (list ? "records" : "analysis") + "?") ||
         list === query.has("interval") || query.get("zone") !== zone ||
         query.get("from") !== "2026-11-01" || query.get("to") !== "2026-11-02") return Response.error();
@@ -70,7 +74,8 @@ function exercise() {
     check(!root.hidden && innerWidth === 390, "open");
     const form = root.querySelector("form");
     const fields = form.elements;
-    const button = form.querySelector("button");
+    const button = form.querySelector("button[type=submit]");
+    const press = text => [...root.querySelectorAll("button")].find(b => b.textContent === text).click();
     const run = async view => {
       edit(fields.view, view);
       form.requestSubmit();
@@ -124,6 +129,55 @@ function exercise() {
     await run("receipts");
     check(!query.has("queueId") && query.get("admission") === "unconfirmed" &&
       !query.has("outcome") && root.textContent.includes("Unconfirmed"), "unconfirmed-receipt");
+    stage("drilldowns");
+    for (const [source, target, title] of [["queues", "visits", "View visits"], ["agents", "pickups", "View pickups"]]) {
+      await run(source);
+      press(title);
+      await wait();
+      const criteria = JSON.parse(query.get("where"))?.[0];
+      check(query.get("view") === target && criteria?.[0].value === "2026-11-01T01:15:00-04:00" &&
+        criteria[1].value === "2026-11-01T01:15:00-05:00" && criteria[2].value === queueId &&
+        (source === "queues" || criteria[3].value === agentId && criteria[4].value === "chat"), "drill-" + source);
+    }
+    stage("criteria");
+    edit(fields.view, "visits");
+    edit(fields.taskId, "");
+    edit(fields.outcome, "");
+    const rows = () => root.querySelectorAll(".criteria-row");
+    press("Add condition");
+    check(button.disabled, "empty-condition");
+    edit(rows()[0].querySelector("input"), "2026-03-08T02:30");
+    check(button.disabled, "spring-gap");
+    edit(rows()[0].querySelector("input"), "2026-11-01T01:15");
+    check(button.disabled, "ambiguous");
+    edit(rows()[0].querySelector(".criteria-values select"), "2026-11-01T01:15:00-04:00");
+    edit(rows()[0].querySelectorAll("select")[1], ">");
+    press("Add AND condition");
+    edit(rows()[1].querySelector("select"), "queueId");
+    edit(rows()[1].querySelector(".criteria-values select"), queueId);
+    press("Add AND condition");
+    edit(rows()[2].querySelector("select"), "agentId");
+    edit(rows()[2].querySelector("input"), "bfewster");
+    press("Find agent");
+    await wait();
+    check(root.textContent.includes("brfewster (matched former login)"), "former");
+    edit(rows()[2].querySelector(".criteria-values select"), agentId);
+    press("Add OR group");
+    edit(rows()[3].querySelector("select"), "waitSeconds");
+    edit(rows()[3].querySelector("input"), "30");
+    form.requestSubmit();
+    await wait();
+    const groups = JSON.parse(query.get("where"));
+    check(groups?.length === 2 && groups[0][0].op === ">" && groups[0][1].value === queueId &&
+      groups[0][2].value === agentId && groups[1][0].value === "30", "combined-search");
+    check(document.documentElement.scrollWidth <= innerWidth, "combined-width");
+    press("Next page");
+    await wait();
+    check(query.get("cursor") === "second" && query.get("where") === JSON.stringify(groups), "criteria-cursor");
+    press("Remove");
+    check(rows().length === 3 && !root.querySelector("tbody"), "remove");
+    press("Clear conditions");
+    check(rows().length === 0 && !button.disabled, "reset");
     failure = 503;
     await run("agents");
     check(!root.querySelector("tbody") && root.textContent.includes("try again") && !button.disabled, "retry");
@@ -143,4 +197,4 @@ function exercise() {
 }
 
 require("./workspace.browser.cjs")(exercise, "reports.js", "records");
-console.log("Passed all eight reporting views at 390px, paging, isolation, freshness, errors and DST");
+console.log("Passed reporting, grouped searches, login lookup, drilldowns, paging and DST at 390px");

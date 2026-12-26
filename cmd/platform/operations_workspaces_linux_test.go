@@ -160,10 +160,11 @@ func testOperationsWorkspaces(t *testing.T, f coreFixture, tenant, password stri
 	const dates = "from=2026-11-01&to=2026-11-02&zone=America%2FToronto"
 	const analysis = "reporting/analysis?" + dates + "&view="
 	const records = "reporting/records?" + dates + "&view="
+	const directory = "reporting/records?view=people&search="
 	const mine = "agent/history?" + dates
 	wait := "supervisor/work?queueId=" + team
 	load := "supervisor/work?agentId=" + agent.ID
-	for _, path := range []string{analysis + "agents", records + "receipts", mine, wait, load} {
+	for _, path := range []string{analysis + "agents", records + "receipts", directory + "Avery", mine, wait, load} {
 		call(admin, path, "", 403, nil)
 		call("", path, "", 401, nil)
 	}
@@ -186,12 +187,38 @@ func testOperationsWorkspaces(t *testing.T, f coreFixture, tenant, password stri
 	call(member, mine+"&agentId="+peer.ID, "", 422, nil)
 	call(supervisor, wait+"&agentId="+agent.ID, "", 422, nil)
 	call(supervisor, "supervisor/work?queueId="+other, "", 404, nil)
+	// O2, REP-2. Reserve the original ID after the pickup. Only the
+	// disposable issuer can manufacture aliases without a profile edit.
+	exec(`INSERT INTO v2_identity.login_aliases(tenant_id,user_id,login_id,is_current)
+	 VALUES ($1,$2,'bfewster',false),($1,$2,'brfewster',true)`, tenant, agent.ID)
+	var private operations.ReportPeople
+	call(foreign, directory+"bfewster", "", 200, &private)
+	if len(private.Rows) != 0 {
+		t.Fatal("foreign tenant agent lookup")
+	}
+	for _, bad := range []string{directory + "Avery&queueId=" + other, records + "receipts&where=%5B%5B%5D%5D", records + "pickups&search=Avery"} {
+		call(analyst, bad, "", 422, nil)
+	}
+	where := func(pattern string, args ...any) string {
+		body, err := json.Marshal(json.RawMessage(fmt.Sprintf(pattern, args...)))
+		coreCheck(t, err)
+		return "&where=" + url.QueryEscape(string(body))
+	}
+	// The only match comes *after* the first 200 tied queue entries.
+	var late operations.RecordPage
+	var tail string
+	coreCheck(t, f.db.QueryRowContext(ctx, `SELECT min(md5('page'||n))::uuid::text FROM generate_series(1,201)n`).Scan(&tail))
+	call(analyst, records+"visits"+where(`[[{"field":"queueId","op":"=","value":"%s"},{"field":"taskId","op":"=","value":"%s"}]]`, other, tail), "", 200, &late)
+	if len(late.Rows) != 1 || late.NextCursor != "" {
+		t.Fatal("criteria were applied after the page limit")
+	}
 	for _, view := range []string{"visits", "receipts"} {
 		var one, two operations.RecordPage
 		path := records + view
 		if view == "visits" {
 			path += "&queueId=" + other
 		}
+		path += where(`[[{"field":"date","op":"<=","value":"2026-11-01T01:31:00-04:00"}]]`)
 		call(analyst, path, "", 200, &one)
 		cursor := "&cursor=" + url.QueryEscape(one.NextCursor)
 		call(analyst, path+cursor, "", 200, &two)
@@ -206,6 +233,7 @@ func testOperationsWorkspaces(t *testing.T, f coreFixture, tenant, password stri
 			seen[row.TaskID] = true
 		}
 		call(analyst, path+cursor+"&taskId="+id(1), "", 422, nil)
+		call(analyst, records+view+cursor, "", 422, nil)
 	}
 	exec(`INSERT INTO v2_routing.interactions(tenant_id,queue_id,external_id,subject,state,assigned_agent_id,offer_expires_at,enqueued_at)
  VALUES ($1,$2,'chat:current','private fixture','active',$3,NULL,now()),
@@ -258,6 +286,30 @@ func testOperationsWorkspaces(t *testing.T, f coreFixture, tenant, password stri
 		check(len(people) == 1 && people[0].Pickups == 2 && people[0].AgentID == agent.ID, "agent and channel filters")
 		read("agents&agent=Jordan", &people)
 		check(len(people) == 0, "offered agent was credited for pickup")
+		for _, login := range []string{"bfewster", "brfewster"} {
+			var lookup operations.ReportPeople
+			call(analyst, directory+login, "", 200, &lookup)
+			check(len(lookup.Rows) == 1 && lookup.Rows[0].ID == agent.ID && lookup.Rows[0].Login == "brfewster" && lookup.Rows[0].Former == (login == "bfewster"), "former and current agent selector")
+			var hits operations.RecordPage
+			path := records + "visits" + where(`[[
+			 {"field":"date","op":">","value":"2026-11-01T01:29:59-04:00"},
+			 {"field":"queueId","op":"=","value":"%s"},
+			 {"field":"login","op":"=","value":"%s"},
+			 {"field":"channel","op":"=","value":"chat"},
+			 {"field":"waitSeconds","op":">=","value":"20"},
+			 {"field":"disposition","op":"=","value":"resolved"}
+			],[
+			 {"field":"date","op":"=","value":"2026-11-01T01:30:00-05:00"},
+			 {"field":"outcome","op":"=","value":"completed"}
+			]]`, team, login)
+			call(analyst, path, "", 200, &hits)
+			check(len(hits.Rows) == 2 && hits.Rows[0].TaskID == id(7) && hits.Rows[1].TaskID == id(1) &&
+				hits.Rows[1].AgentID == agent.ID && hits.Rows[1].Login == "brfewster", "grouped search and historical login")
+		}
+		var byPickup operations.RecordPage
+		call(analyst, records+"pickups"+where(`[[{"field":"agentId","op":"=","value":"%s"},{"field":"date","op":"=","value":"2026-11-01T05:30:20Z"}]]`, agent.ID), "", 200, &byPickup)
+		check(len(byPickup.Rows) == 1 && byPickup.Rows[0].TaskID == id(1) && byPickup.Rows[0].At.Equal(base.Add(20*time.Second)), "pickup drilldown")
+		t.Logf("O2 round %d passed grouped interaction, historical ID, duration, queue, receipt and agent filters", round+1)
 		var lost []operations.Abandonment
 		read("abandonment", &lost)
 		check(len(lost) == 1 && lost[0].Abandoned == 2 && lost[0].LossWait.Measured == 1 && *lost[0].LossWait.AverageSeconds == 10 &&

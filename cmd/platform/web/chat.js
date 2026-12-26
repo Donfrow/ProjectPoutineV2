@@ -1,5 +1,7 @@
 "use strict";
 
+const chatText = globalThis.PoutineUI?.translator("chat") || (s => s);
+
 const form = document.getElementById("chat-form");
 const messageInput = form.elements.text;
 const send = form.querySelector("button[type=submit]");
@@ -8,30 +10,30 @@ const status = document.getElementById("chat-status");
 const messages = document.getElementById("chat-messages");
 const pendingStorage = "poutine-v2.chat-start";
 const states = new Map([
-  ["pending", "Waiting for an agent."],
-  ["queued", "Waiting for an agent."],
-  ["offered", "Waiting for an agent."],
-  ["active", "An agent is available in this conversation."],
-  ["wrap_up", "This conversation has ended."],
-  ["completed", "This conversation has ended."],
-  ["abandoned", "You left the queue."],
-  ["failed", "This conversation could not be routed."],
+  ["pending", chatText("Waiting for an agent.")],
+  ["queued", chatText("Waiting for an agent.")],
+  ["offered", chatText("Waiting for an agent.")],
+  ["active", chatText("An agent is available in this conversation.")],
+  ["wrap_up", chatText("This conversation has ended.")],
+  ["completed", chatText("This conversation has ended.")],
+  ["abandoned", chatText("You left the queue.")],
+  ["failed", chatText("This conversation could not be routed.")],
 ]);
 const changes = {
   leave: {
     button: document.getElementById("chat-leave"),
-    label: "Leave queue", retry: "Retry leaving queue", busy: "Leaving queue.",
-    uncertain: "Leaving the queue may have succeeded. Retry to confirm.",
+    label: chatText("Leave queue"), retry: chatText("Retry leaving queue"), busy: chatText("Leaving queue."),
+    uncertain: chatText("Leaving the queue may have succeeded. Retry to confirm."),
     from: ["pending", "queued", "offered"], to: ["abandoned"],
   },
   end: {
     button: document.getElementById("chat-end"),
-    label: "End chat", retry: "Retry ending chat", busy: "Ending chat.",
-    uncertain: "Ending the chat may have succeeded. Retry to confirm.",
+    label: chatText("End chat"), retry: chatText("Retry ending chat"), busy: chatText("Ending chat."),
+    uncertain: chatText("Ending the chat may have succeeded. Retry to confirm."),
     from: ["active"], to: ["wrap_up", "completed"],
   },
 };
-const timeFormat = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+const timeFormat = new Intl.DateTimeFormat(globalThis.PoutineUI?.locale, { hour: "numeric", minute: "2-digit" });
 const fragment = new URLSearchParams(location.hash.slice(1));
 const offeredInvite = fragment.get("invite") || "";
 if (fragment.has("invite")) history.replaceState(null, "", location.pathname);
@@ -90,11 +92,11 @@ async function call(path, data) {
       signal: AbortSignal.timeout(10000),
     });
   } catch {
-    throw Object.assign(new Error("Could not reach the chat service."), { status: 0 });
+    throw Object.assign(new Error(chatText("Could not reach the chat service.")), { status: 0 });
   }
   const result = await response.json().catch(() => null);
   if (!response.ok) {
-    const message = typeof result?.error === "string" ? result.error : "This chat request could not be completed.";
+    const message = typeof result?.error === "string" ? (globalThis.PoutineUI?.error?.(result.error) ?? result.error) : chatText("This chat request could not be completed.");
     throw Object.assign(new Error(message), { status: response.status });
   }
   return result;
@@ -106,7 +108,7 @@ function renderMessage(message) {
   item.dataset.own = String(message.author === "visitor");
   const header = document.createElement("header");
   const author = document.createElement("strong");
-  author.textContent = message.author === "visitor" ? "You" : message.author === "agent" ? "Agent" : "System";
+  author.textContent = message.author === "visitor" ? chatText("You") : message.author === "agent" ? chatText("Agent") : chatText("System");
   header.append(author);
   const instant = new Date(message.createdAt);
   if (!Number.isNaN(instant.getTime())) {
@@ -132,7 +134,7 @@ function canChange(change, conversation) {
 function renderControls() {
   form.hidden = !(invite || (view ? !ended() : pending));
   send.disabled = busy || Boolean(changeAttempt) || (stale && !pending);
-  send.textContent = pending ? "Retry same message" : "Send message";
+  send.textContent = pending ? chatText("Retry same message") : chatText("Send message");
   messageInput.readOnly = busy || Boolean(pending) || Boolean(changeAttempt);
   refresh.hidden = Boolean(invite);
   refresh.disabled = busy;
@@ -146,7 +148,7 @@ function renderControls() {
 
 function applyView(data) {
   if (typeof data?.threadId !== "string" || typeof data.state !== "string") {
-    throw Object.assign(new Error("Could not confirm the conversation state."), { status: 0 });
+    throw Object.assign(new Error(chatText("Could not confirm the conversation state.")), { status: 0 });
   }
   const previousThread = view?.threadId;
   view = data;
@@ -178,7 +180,7 @@ function applyView(data) {
     messages.hidden = records.length === 0;
     if (followsLatest) messages.scrollTop = messages.scrollHeight;
   }
-  if (!pending && !changeAttempt) status.textContent = states.get(data.state) || "Conversation open.";
+  if (!pending && !changeAttempt) status.textContent = states.get(data.state) || chatText("Conversation open.");
   renderControls();
 }
 
@@ -191,7 +193,7 @@ function requireInvite() {
   messages.replaceChildren();
   messages.hidden = true;
   messageInput.value = "";
-  const text = "Open a valid invitation link to start a conversation.";
+  const text = chatText("Open a valid invitation link to start a conversation.");
   if (status.textContent !== text) status.textContent = text;
 }
 
@@ -213,8 +215,8 @@ async function readChat() {
     } else if (!pending && !changeAttempt) {
       stale = true;
       status.textContent = view
-        ? "Messages may be stale. Refresh to try again."
-        : "Could not load the conversation. Refresh to try again.";
+        ? chatText("Messages may be stale. Refresh to try again.")
+        : chatText("Could not load the conversation. Refresh to try again.");
     }
   } finally {
     polling = false;
@@ -239,7 +241,7 @@ async function changeConversation(operation) {
   try {
     const result = await call("/api/chat/" + operation, { expectedThreadId });
     if (result?.threadId !== expectedThreadId || !change.to.includes(result.state)) {
-      throw Object.assign(new Error("Could not confirm the conversation state."), { status: 0 });
+      throw Object.assign(new Error(chatText("Could not confirm the conversation state.")), { status: 0 });
     }
     applyView(result);
   } catch (error) {
@@ -254,14 +256,14 @@ async function changeConversation(operation) {
         applyView(current);
         if (pending && current.state === "active") {
           status.textContent = operation === "leave"
-            ? "An agent accepted the chat. You can retry the pending message."
-            : "The chat is still active. You can retry the pending message.";
+            ? chatText("An agent accepted the chat. You can retry the pending message.")
+            : chatText("The chat is still active. You can retry the pending message.");
         }
       } catch (refreshError) {
         if (accessLost(refreshError)) requireInvite();
         else {
           stale = true;
-          status.textContent = "The conversation changed. Refresh to check its current state.";
+          status.textContent = chatText("The conversation changed. Refresh to check its current state.");
         }
       }
     } else {
@@ -279,7 +281,7 @@ form.addEventListener("submit", async (event) => {
   if (busy || changeAttempt || (!invite && !view && !pending) || ended()) return;
   const text = messageInput.value.trim();
   if (!pending && !text) {
-    status.textContent = "Enter a message before sending.";
+    status.textContent = chatText("Enter a message before sending.");
     return;
   }
   if (!pending) {
@@ -289,7 +291,7 @@ form.addEventListener("submit", async (event) => {
   saveAttempt();
   busy = true;
   generation += 1;
-  status.textContent = "Sending message.";
+  status.textContent = chatText("Sending message.");
   renderControls();
   try {
     const data = await call(pending.inviteToken ? "/api/chat/start" : "/api/chat/messages", pending);
@@ -300,7 +302,7 @@ form.addEventListener("submit", async (event) => {
     applyView(data);
   } catch (error) {
     if (uncertain(error)) {
-      status.textContent = "The message may have been received. Retry the same message to confirm.";
+      status.textContent = chatText("The message may have been received. Retry the same message to confirm.");
     } else {
       pending = null;
       saveAttempt();
@@ -320,8 +322,8 @@ for (const [operation, change] of Object.entries(changes)) {
 if (invite) {
   if (pending) messageInput.value = pending.text;
   status.textContent = pending
-    ? "Retry your first message to resume the same conversation."
-    : "Send a message to start your conversation.";
+    ? chatText("Retry your first message to resume the same conversation.")
+    : chatText("Send a message to start your conversation.");
   renderControls();
 } else {
   void readChat();

@@ -245,7 +245,7 @@ func TestPortalHistoryReads(t *testing.T) {
 func TestPortalWorkspaceAssetsAndActions(t *testing.T) {
 	const shared = "acme.portal.localhost:28445"
 	f := fakeTenantService{t: t, tenant: "acme", role: "agent"}
-	for _, asset := range []string{"workspace-stream", "whatsapp", "quality-feedback", "reports", "work-history"} {
+	for _, asset := range []string{"locale", "workspace-stream", "whatsapp", "quality-feedback", "reports", "work-history"} {
 		f.execute(portalRequest(shared, "/assets/"+asset+".js", ""), 200)
 	}
 	for _, tc := range []struct{ role, path string }{

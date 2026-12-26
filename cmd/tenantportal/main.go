@@ -322,7 +322,7 @@ func (p portal) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Write(data)
 		return
 	}
-	if read && (path == "/" || path == "/assets/app.css" || path == "/assets/app.js" || path == "/assets/recording.js" ||
+	if read && (path == "/" || path == "/assets/app.css" || path == "/assets/locale.js" || path == "/assets/app.js" || path == "/assets/recording.js" ||
 		path == "/assets/campaigns.js" || path == "/assets/priority.js" || path == "/assets/rehearsals.js" ||
 		path == "/assets/core-tools.js" || path == "/assets/schedules.js" || path == "/assets/media-library.js" ||
 		path == "/assets/reports.js" || path == "/assets/work-history.js" ||
@@ -355,7 +355,7 @@ func (p portal) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if host[2] != "" {
 			hint += " · " + host[2]
 		}
-		html = bytes.Replace(html, []byte(marker), []byte(`<strong>`+hint+`</strong><input name="tenant" readonly value="`+host[1]+`"`), 1)
+		html = bytes.Replace(html, []byte(marker), []byte(`<strong translate="no">`+hint+`</strong><input name="tenant" readonly value="`+host[1]+`"`), 1)
 		copyResult(w, res, bytes.NewReader(html))
 		return
 	}

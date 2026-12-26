@@ -398,10 +398,42 @@ tbody tr:last-child td { border-bottom: 0; }
 .quality-answers:empty { display: none; }
 .quality-answers li + li { margin-top: .35rem; }
 
+.visitor-brand, .page-tools { flex-wrap: wrap; }
+.page-tools { display: flex; gap: .5rem; align-items: center; margin-inline-start: auto; max-width: 100%; }
+.page-tools select { width: auto; max-width: 100%; min-height: 2.3rem; padding: .3rem .45rem; font-size: .9rem; }
+.language-note { flex-basis: 100%; max-width: 32ch; font-size: .85rem; }
+.language-note:empty { display: none; }
+button.help-button {
+  display: inline-grid; place-items: center; border-radius: 50%; font-size: .95rem; line-height: 1;
+  color: var(--accent); width: 2rem; min-height: 2rem; padding: 0; vertical-align: middle;
+}
+[data-help] > button.help-button { margin-inline-start: .55rem; }
+.help-tip {
+  position: fixed; z-index: 100; padding: .7rem .9rem; pointer-events: none; color: white;
+  background: var(--rail); border-radius: .55rem; width: min(22rem, 100vw - 1.25rem); box-shadow: 0 4px 16px #141d3020;
+}
+dialog.help-dialog {
+  border-radius: .85rem; border: 1px solid var(--line); padding: 0 1.35rem 1.25rem; color: var(--ink);
+  width: min(36rem, 100vw - 2rem); max-height: 78dvh; overscroll-behavior: contain; overflow-wrap: anywhere;
+}
+.help-dialog::backdrop { background: #141d3066; }
+.help-dialog .help-bar {
+  background: var(--surface); position: sticky; top: 0; display: flex; align-items: center; gap: .75rem;
+  justify-content: space-between; padding-block: 1rem; border-bottom: 1px solid var(--line);
+}
+.help-dialog .tips-toggle { display: flex; gap: .5rem; align-items: center; margin-block: 1rem; }
+.tips-toggle input { width: 1.1rem; min-height: 1.1rem; }
+.help-dialog dt { margin-top: 1rem; font-weight: 700; }
+.help-dialog dd { margin: .2rem 0 0; color: var(--muted); }
+#report-explorer .criteria fieldset fieldset { border-inline-start: .2rem solid var(--accent); background: #f5f7fd; }
+#report-explorer .criteria-preview { margin: 0; border-radius: .5rem; padding: .65rem; background: #eef2ff; overflow-wrap: anywhere; font-weight: 600; }
+#report-explorer .criteria button { max-width: 100%; overflow-wrap: anywhere; }
+
 @media (max-width: 62rem) {
   .columns, .workflow-grid { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 43rem) {
+  #report-explorer .criteria fieldset { padding: .55rem .35rem; }
   .shell { grid-template-columns: minmax(0, 1fr); }
   .rail { padding: .85rem 1rem; gap: .5rem; }
   nav { display: flex; flex-wrap: wrap; }

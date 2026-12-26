@@ -643,6 +643,7 @@ func (app *application) routes() http.Handler {
 		mux.HandleFunc("GET /{$}", serveAsset("index.html", "text/html; charset=utf-8"))
 	}
 	mux.HandleFunc("GET /assets/app.css", serveAsset("app.css", "text/css; charset=utf-8"))
+	mux.HandleFunc("GET /assets/locale.js", localeAsset())
 	mux.HandleFunc("GET /assets/app.js", serveAsset("app.js", "text/javascript; charset=utf-8"))
 	if !app.system {
 		mux.HandleFunc("GET /assets/core-tools.js", serveAsset("core-tools.js", "text/javascript; charset=utf-8"))
